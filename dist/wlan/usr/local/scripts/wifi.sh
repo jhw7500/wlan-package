@@ -189,14 +189,50 @@ fwcfg_trips_scan_gate() {
     return 1
 }
 
+# #507: nss·antcfg 인자에서 --force 를 위치와 무관하게 떼어 낸다. 값(1·2·0xHHHH·on·off·마스크)은
+# '-' 로 시작하지 않으므로, 그 밖의 '-' 인자는 값 검증으로 넘기지 않고 모르는 옵션으로 거부한다.
+# $1=섹션(메시지용) 나머지=인자. 결과는 FWCFG_FORCE(0|1)와 FWCFG_ARGS. 0=정상, 1=모르는 옵션.
+fwcfg_take_args() {
+    local section="$1" a
+    shift
+    FWCFG_FORCE=0
+    FWCFG_ARGS=()
+    for a in "$@"; do
+        case "$a" in
+            --force) FWCFG_FORCE=1 ;;
+            -*)
+                echo "Error: unknown option '$a' (only --force is accepted); $IFACE.$section not changed" >&2
+                return 1
+                ;;
+            *) FWCFG_ARGS+=("$a") ;;
+        esac
+    done
+}
+
+# #507: 드라이버(7ed1efd)는 user_htstream 니블마다 1..하드웨어 상한만 받는다(mlan_misc.c:4926).
+# 88W9098(2x2)의 상한은 2 다 — 0.8.10 보드 실측에서 0x3222·0x2322·0x2232·0x2223·0x1101 은 SET 이
+# 거부됐고 0x2222·0x1111 은 받았다. 형식이 틀린 값은 1 을 돌려준다(산술 평가 전에 거른다).
+FWCFG_NSS_NIBBLE_MAX=2
+fwcfg_nss_nibbles_ok() {
+    local v shift_bits n
+    _wifi_fw_is_user_htstream_value "$1" || return 1
+    v=$(( $1 ))
+    for shift_bits in 0 4 8 12; do
+        n=$(( (v >> shift_bits) & 15 ))
+        [ "$n" -ge 1 ] && [ "$n" -le "$FWCFG_NSS_NIBBLE_MAX" ] || return 1
+    done
+}
+
 # 후보 JSON 을 만들어 wifi_init 과 같은 검증(wifi_fw_validate_<섹션>_config)과 imx93 게이트를
 # 통과할 때만 원자 기록한다. 값 형식 검사는 그 검증 함수가 쓰는 _wifi_fw_is_ant_path /
-# _wifi_fw_is_user_htstream_value 에 맡긴다 — CLI 와 소비자가 같은 판정을 쓴다.
+# _wifi_fw_is_user_htstream_value 에 맡긴다 — CLI 와 소비자가 같은 형식 판정을 쓴다.
+# antcfgnss 는 CLI 만 니블 범위(fwcfg_nss_nibbles_ok)를 더 본다(#507). 부팅 검증은 형식만 보고,
+# 범위 밖 값은 드라이버 SET 이 거부해 미반영 마커로 드러난다 — 기존 기기의 부팅 동작은 그대로 둔다.
 # $1=섹션(antcfg|antcfgnss) $2=동작(off|enable) $3=jq 필터($i,$v1,$v2) $4,$5=필터 값
 # 0=기록함, 1=거부·실패(JSON 불변). FWCFG_FORCE=1 이면 게이트 대상 키도 기록하고
 # FWCFG_GATE_FORCED=1 로 알린다. off 는 보드·검증·게이트를 보지 않는다(끄는 쪽은 항상 허용).
 fwcfg_update() {
-    local section="$1" action="$2" filter="$3" board="" tmp rc
+    local section="$1" action="$2" filter="$3" board="" tmp rc nss_value
     FWCFG_GATE_FORCED=0
     FWCFG_VERIFY_DROPPED=0
     if [ "$action" = enable ]; then
@@ -243,6 +279,14 @@ fwcfg_update() {
                 *) echo "Error: $IFACE.antcfgnss would be invalid for wifi_init (value: 0x-prefixed hex 0x1..0xFFFF, or 1/2); not changed" >&2 ;;
             esac
             return 1
+        fi
+        if [ "$section" = antcfgnss ]; then
+            nss_value=$(jq -r --arg i "$IFACE" '.[$i].antcfgnss.value // ""' "$tmp" 2>/dev/null)
+            if ! fwcfg_nss_nibbles_ok "$nss_value"; then
+                rm -f -- "$tmp"
+                echo "Error: $IFACE.antcfgnss value $nss_value needs every nibble (2G rx/tx, 5G rx/tx) in 1..$FWCFG_NSS_NIBBLE_MAX, the range the driver accepts; not changed" >&2
+                return 1
+            fi
         fi
         fwcfg_trips_scan_gate "$tmp" "$section" "$board"
         rc=$?
@@ -2365,7 +2409,7 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} stat interval {seconds} : set stat reset interval (persist)"
     echo "       wifi {0|1|mlan0|mlan1} mon [c|compact] [interval] [--summary-lines N] [--roam-display N]"
     echo "       wifi {0|1|mlan0|mlan1} mcs [on|off|reset|ht <7|15> vht <7|8|9> he <7|9|11>] : persist (다음 부팅의 연결 전 적용)"
-    echo "       wifi {0|1|mlan0|mlan1} nss [1|2|0xHHHH|on|off] [--force] : 인자 없으면 조회(JSON antcfgnss, live user_htstream, 실효 TX NSS 상한), 그 밖은 persist(다음 wifi_init 시작의 association 전 적용, imx93 전용)"
+    echo "       wifi {0|1|mlan0|mlan1} nss [1|2|0xHHHH|on|off] [--force] : 인자 없으면 조회(JSON antcfgnss, live user_htstream, 실효 TX NSS 상한), 그 밖은 persist(다음 wifi_init 시작의 association 전 적용, imx93 전용, 0xHHHH 는 니블마다 1..2)"
     echo "       wifi {0|1|mlan0|mlan1} antcfg [<tx> [<rx>]|on|off] [--force] : 인자 없으면 조회(JSON antcfg, live antcfg GET), 그 밖은 persist(imx93 부팅 게이트 대상 키는 --force 필요)"
     echo "       wifi {0|1|mlan0|mlan1} rate [<mode> <low> <high> <interval_ms>] : configured/live 조회 또는 다음 부팅값 persist"
     echo "       wifi {0|1|mlan0|mlan1} mode [b|g|a|n|ac|ax] : stage (radio-apply 성공 시 persist, mlan1은 ax 불가)"
@@ -5617,11 +5661,8 @@ case "$2" in
     # #504: 광고 NSS intent(antcfgnss) 조회·설정. SET 은 JSON 만 바꾼다(fwcfg_update 참고).
     case "$IFACE" in mlan0|mlan1) ;; *) usage ;; esac
     shift 2
-    FWCFG_FORCE=0
-    if [ "$#" -gt 0 ] && [ "${!#}" = --force ]; then
-        FWCFG_FORCE=1
-        set -- "${@:1:$#-1}"
-    fi
+    fwcfg_take_args antcfgnss "$@" || exit 1
+    set -- ${FWCFG_ARGS[@]+"${FWCFG_ARGS[@]}"}
     [ "$#" -le 1 ] || usage
     case "${1:-}" in
         ''|get)
@@ -5656,11 +5697,8 @@ case "$2" in
     # #504: FW Tx/Rx 안테나 경로(antcfg) 조회·설정. SET 은 JSON 만 바꾼다(fwcfg_update 참고).
     case "$IFACE" in mlan0|mlan1) ;; *) usage ;; esac
     shift 2
-    FWCFG_FORCE=0
-    if [ "$#" -gt 0 ] && [ "${!#}" = --force ]; then
-        FWCFG_FORCE=1
-        set -- "${@:1:$#-1}"
-    fi
+    fwcfg_take_args antcfg "$@" || exit 1
+    set -- ${FWCFG_ARGS[@]+"${FWCFG_ARGS[@]}"}
     case "${1:-}" in
         ''|get)
             { [ "$#" -le 1 ] && [ "$FWCFG_FORCE" = 0 ]; } || usage

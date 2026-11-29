@@ -1323,6 +1323,8 @@ wifi 0 antcfg off           # enabled 만 false (on 은 enabled 만 true)
   `--force` 로 기록하면 `wifi_init` 이 시작할 때마다 `local0.err` 를 남기고
   `/run/wifi/fwcfg_unapplied_mlan0` 에 `product_scan_profile` 을 기록한다. `off` 는 항상 허용하고,
   i.MX8MM 은 게이트 대상이 아니다.
+- `--force` 는 값 앞·뒤·사이 어느 자리에 두어도 된다(`nss` 도 같다). 값은 `-` 로 시작하지 않으므로,
+  그 밖에 `-` 로 시작하는 인자(`--froce`·`-f` 등)는 모르는 옵션으로 보고 JSON 을 바꾸지 않고 실패한다.
 - 인터페이스가 꺼져 있으면(`.<iface>.enabled` 가 true 가 아님, 템플릿 기본 mlan1) `wifi_init` 이
   라디오 기본값을 건너뛰므로, 켤 때까지 적용되지 않는다는 안내를 낸다.
 - 설정은 `radio-json.lock` 을 잡고 기록한다. OPC·라디오 CLI 가 같은 파일을 쓰는 중이면
@@ -1346,7 +1348,7 @@ association 전에 `mlanutl <iface> antcfgnss <value>`로 광고 NSS intent(`use
 | 키 | 타입 | 기본값 | 설명 |
 |----|------|--------|------|
 | `enabled` | bool | mlan0=`true`, mlan1=`false` | 적용 ON/OFF. imx93 mlan0 제품 기본은 `true` (부팅 게이트 대상은 아님 — antcfg 축만 검사) |
-| `value` | string | mlan0=`"0x1111"` | `0x` 접두 **필수**(드라이버가 강제 — 진수 혼동·파서 fail-open 차단). 지원 밴드 니블은 `1..hw 상한`(0은 드라이버가 거부) |
+| `value` | string | mlan0=`"0x1111"` | `0x` 접두 **필수**(드라이버가 강제 — 진수 혼동·파서 fail-open 차단). 지원 밴드 니블은 `1..hw 상한`(0은 드라이버가 거부). 88W9098(2x2)의 상한은 2 다 — 0.8.10 보드 실측에서 니블 하나라도 3 이나 0 인 값(`0x3222`·`0x2322`·`0x2232`·`0x2223`·`0x1101`)은 SET 이 거부됐다 |
 | `verify.user_htstream` | string | mlan0=`"0x1111"` | SET 후 read-back 기대값. 불일치는 로그+미반영 마커로만 남고 association 은 계속된다 |
 
 구버전 드라이버: `antcfgnss <value>` SET이 실패하거나 read-back(`antcfg`의
@@ -1377,6 +1379,10 @@ wifi 0 nss off        # enabled 만 false (on 은 enabled 만 true)
   거부한다(`off` 는 허용).
 - 결과 섹션이 `wifi_fw_validate_antcfgnss_config` 를 통과할 때만 기록한다. `0x` 없는 값·`0`·
   5자리 이상 16진은 JSON 을 바꾸지 않고 실패한다.
+- 그다음 니블마다 1..2 인지 본다(위 `value` 행의 실측 상한). 범위 밖 값(`0x3333`·`0x1101` 등)과,
+  그런 값이 저장된 채 켜는 `on` 도 JSON 을 바꾸지 않고 실패한다. 부팅 검증은 형식만 보므로 손으로
+  넣은 범위 밖 값은 부팅 때 SET 이 거부되어 미반영(`local0.err`, 미반영 마커)으로 남는다.
+- `--force` 위치와 모르는 옵션은 §11.4b 와 같다.
 - `mcs_tier.enabled=true` 이고 `ht 7` 이면 Tx니블이 2 이상이어도 실효 TX NSS 가 1 에 머문다는
   경고를 낸다(`wifi 0 mcs ht 15` 로 푼다).
 - `mlan1` 을 켜는 설정은 부팅 게이트 대상이라 `--force` 없이 거부한다(§11.4b 와 같은 동작).

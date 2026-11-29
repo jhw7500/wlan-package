@@ -410,5 +410,53 @@ check "K3 no disabled note for the enabled mlan0" lacks_text "Note: mlan0 is dis
 fresh; edit 'del(.mlan1.enabled)'; run 1 nss
 check "K4 a missing .mlan1.enabled counts as disabled, as in wifi_init" has_line "$N_MLAN1_DISABLED"
 
+# ===== L. #507: --force 는 위치와 무관, 그 밖의 '-' 인자는 모르는 옵션, nss 니블은 1..2 =====
+fresh; snap; run 0 nss --force 2
+check "L1 nss --force before the value rc=0" rc_is 0
+check "L1 nss --force before the value records 0x2222" \
+    sec_is mlan0 antcfgnss '{"enabled":true,"value":"0x2222","verify":{"user_htstream":"0x2222"}}'
+fresh; snap; run 0 antcfg --force 0x303
+check "L2 antcfg --force before tx writes mlan0.antcfg" sec_is mlan0 antcfg '{"enabled":true,"tx":"0x303","rx":""}'
+check "L2 --force before tx still reports the gate log and marker" has_line "$(w_gate mlan0.antcfg)"
+fresh; snap; run 0 antcfg 0x303 --force 0x303
+check "L3 antcfg --force between tx and rx writes both" sec_is mlan0 antcfg '{"enabled":true,"tx":"0x303","rx":"0x303"}'
+fresh; snap; run 1 nss --force 0x1111 --force
+check "L4 a repeated --force counts once" \
+    sec_is mlan1 antcfgnss '{"enabled":true,"value":"0x1111","verify":{"user_htstream":"0x1111"}}'
+for opt in --froce -f --force=1; do
+    fresh; snap; run 0 nss 2 "$opt"
+    check "L5 nss refuses unknown option '$opt', JSON unchanged" refused
+    check "L5 nss names the unknown option '$opt'" \
+        has_line "Error: unknown option '$opt' (only --force is accepted); mlan0.antcfgnss not changed"
+done
+fresh; snap; run 0 antcfg -f 0x303
+check "L6 antcfg refuses unknown option '-f', JSON unchanged" refused
+check "L6 antcfg names the unknown option" \
+    has_line "Error: unknown option '-f' (only --force is accepted); mlan0.antcfg not changed"
+# 드라이버 7ed1efd 는 니블마다 1..하드웨어 상한만 받는다(mlan_misc.c:4926). 88W9098(2x2)의 상한은 2 다 —
+# 0.8.10 보드 실측(#507): 0x3222·0x2322·0x2232·0x2223·0x1101 거부, 0x2222·0x1111 수락.
+for bad in 0x3222 0x2322 0x2232 0x2223 0x3333 0x1101 0x0111 0x2; do
+    fresh; snap; run 0 nss "$bad"
+    check "L7 nss '$bad' (a nibble outside 1..2) refused, JSON unchanged" refused
+done
+fresh; snap; run 0 nss 0x3333
+check "L7 nss 0x3333 explains the per-nibble range" \
+    has_line "Error: mlan0.antcfgnss value 0x3333 needs every nibble (2G rx/tx, 5G rx/tx) in 1..2, the range the driver accepts; not changed"
+for good in 0x1111 0x2222 0x2121 0x1212 0x1122; do
+    fresh; snap; run 0 nss "$good"
+    check "L8 nss '$good' (every nibble in 1..2) rc=0" rc_is 0
+done
+fresh; edit '.mlan0.antcfgnss.enabled = false | .mlan0.antcfgnss.value = "0x3333" | .mlan0.antcfgnss.verify.user_htstream = "0x3333"'
+snap; run 0 nss on
+check "L9 nss on refuses a stored value outside 1..2" refused
+check "L9 nss on explains the per-nibble range" \
+    has_line "Error: mlan0.antcfgnss value 0x3333 needs every nibble (2G rx/tx, 5G rx/tx) in 1..2, the range the driver accepts; not changed"
+fresh; edit '.mlan0.antcfgnss.enabled = false | .mlan0.antcfgnss.value = "0x2121" | .mlan0.antcfgnss.verify.user_htstream = "0x2121"'
+snap; run 0 nss on
+check "L10 nss on keeps accepting a stored value inside 1..2" rc_is 0
+fresh i.MX8MM; snap; run 0 nss 0x3333
+check "L11 imx8 refuses nss 0x3333" refused
+check "L11 imx8 reports the missing ABI, not the nibble range" lacks_text "needs every nibble"
+
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" = 0 ]
