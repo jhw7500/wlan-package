@@ -1289,6 +1289,35 @@ for _he_json in '{"mlan0":{"STANDARD":""},"global":{"STANDARD":"ax"}}' \
     expect_equal "he STANDARD rule: B2 cleared for $_he_json" "$(he_b0)" 00
 done
 
+# 두 STANDARD 가 모두 비면 _apply_dev_cap_mask 처럼 global.DEV_CAP_MASK 원시값을 본다(#513 보드 실기):
+# dev_cap_mask bit 16 이 0 이면 드라이버가 11ax 를 끈다. 그때도 GET 은 5 GHz 레코드를 주지만 SET 은
+# 종료 코드 0 으로 반영되지 않아(set_ignore) 적용하면 실패(1)가 된다 — 해당 없음(3)으로 두고 부르지 않는다.
+for _he_json in '{"mlan0":{"STANDARD":""},"global":{"STANDARD":"","DEV_CAP_MASK":"0xfffcffff"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xFFFCDFFF"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffeffff"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"-196609"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"4294770687"}}'; do
+    he_reset "$_he_json"; touch "$_he_tmpd/set_ignore"
+    _rc=0; wifi_init_apply_he_bw mlan0 20 || _rc=$?
+    expect_equal "he DEV_CAP_MASK rule: not applicable for $_he_json (rc)" "$_rc" 3
+    expect_equal "he DEV_CAP_MASK rule: no 11axcfg for $_he_json" "$(he_count 11axcfg)" 0
+done
+# bit 16 이 1 이면(bit 17 = 6 GHz 만 끈 값 포함) 11ax 는 켜져 있다. 값이 없거나 숫자로 못 읽으면 원시값을
+# 판단에 쓰지 않고, STANDARD 가 있으면 _apply_dev_cap_mask 처럼 원시값을 쓰지 않는다 — 모두 적용한다.
+for _he_json in '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xffffffff"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffdffff"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":""}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"bogus"}}' \
+                '{"mlan0":{"STANDARD":"ax"},"global":{"DEV_CAP_MASK":"0xfffcffff"}}' \
+                '{"mlan0":{},"global":{"STANDARD":"ax","DEV_CAP_MASK":"0xfffcffff"}}'; do
+    he_reset "$_he_json"
+    _rc=0; wifi_init_apply_he_bw mlan0 20 || _rc=$?
+    expect_equal "he DEV_CAP_MASK rule: applicable for $_he_json (rc)" "$_rc" 0
+    expect_equal "he DEV_CAP_MASK rule: B2 cleared for $_he_json" "$(he_b0)" 00
+done
+he_reset '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffcffff"}}'
+expect_equal "he DEV_CAP_MASK rule: snapshot is empty when 11ax is masked off" "$(wifi_init_he_bw_snapshot mlan0)" ""
+
 # 적용 대상인데 GET 불가·5 GHz HE 레코드가 아니면(결합 전 빈 HE TLV 포함) 못 읽음(4) — 해당 없음(3)과
 # 구분해 호출자가 경고를 남긴다(A-R1-001). SET 은 하지 않는다.
 he_reset; touch "$_he_tmpd/get_fail"
@@ -1372,6 +1401,13 @@ else
     _rc=0; apply_radio_mode_bw mlan0 || _rc=$?
     expect_equal "boot: unreadable HE record does not fail the boot step" "$_rc" 0
     expect_equal "boot: unreadable HE record leaves one warning" "$(grep -c 'local0\.warn .*11axcfg.*unreadable' "$_he_tmpd/log")" 1
+    # DEV_CAP_MASK 원시값이 11ax 를 끄면(#513) 부팅도 11axcfg 를 부르지 않고 HE 경고를 남기지 않는다.
+    he_reset '{"mlan0":{"STANDARD":"","radio":{"bw":"20"}},"global":{"STANDARD":"","DEV_CAP_MASK":"0xfffcffff"}}'
+    touch "$_he_tmpd/set_ignore"; : > "$_he_tmpd/log"
+    _rc=0; apply_radio_mode_bw mlan0 || _rc=$?
+    expect_equal "boot: DEV_CAP_MASK 11ax off keeps the boot step ok" "$_rc" 0
+    expect_equal "boot: DEV_CAP_MASK 11ax off skips 11axcfg" "$(he_count 11axcfg)" 0
+    expect_equal "boot: DEV_CAP_MASK 11ax off leaves no 11axcfg warning" "$(grep -c '11axcfg' "$_he_tmpd/log")" 0
     unset -f wlan_is_connected logger sleep apply_radio_mode_bw
 fi
 

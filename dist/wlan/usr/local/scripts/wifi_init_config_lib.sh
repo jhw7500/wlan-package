@@ -721,22 +721,47 @@ wifi_init_bw_to_he_b2() {
 # HE 능력 폭은 mlan0 의 11ax 연결에만 쓰인다(mlan1 은 제품에서 ax 미지원). 유효 STANDARD 는
 # wifi_init.sh 의 _apply_dev_cap_mask 와 같은 STANDARD 해석으로 정한다 — iface 값이 비면 global,
 # 4·5·6 은 n·ac·ax 별칭이고, dev_cap_mask 로 11ax 를 끄는 n·ac 일 때만 다루지 않는다(미지정·잘못된
-# 값은 dev_cap_mask 를 지워 칩 기본 = 11ax 이므로 다룬다). 두 STANDARD 가 모두 빌 때
-# _apply_dev_cap_mask 가 쓰는 global.DEV_CAP_MASK 원시값은 보지 않는다.
+# 값은 dev_cap_mask 를 지워 칩 기본 = 11ax 이므로 다룬다). 두 STANDARD 가 모두 비면
+# _apply_dev_cap_mask 처럼 global.DEV_CAP_MASK 원시값을 보고, 11ax 를 끄는 값이면 다루지 않는다(#513).
+# 그때도 11axcfg GET 은 5 GHz HE 레코드를 주지만 SET 은 종료 코드 0 으로 반영되지 않는다(보드 1 실기,
+# 커널 "FW don't support 5G AX") — 다루면 bw 20 적용이 실패한다.
 wifi_init_he_bw_applicable() { # $1 iface
-    local std
+    local json std devcap
     [ "$1" = mlan0 ] || return 1
+    json="${WIFI_INIT_CONF_JSON:-/usr/local/etc/wifi_init_conf.json}"
     std=$(jq -r --arg i "$1" '(.[$i].STANDARD // "" | tostring) as $s
         | if $s == "" then (.global.STANDARD // "" | tostring) else $s end | ascii_downcase' \
-        "${WIFI_INIT_CONF_JSON:-/usr/local/etc/wifi_init_conf.json}" 2>/dev/null) || std=""
+        "$json" 2>/dev/null) || std=""
     case "$std" in
         n|4|ac|5) return 1 ;;
+        "")
+            devcap=$(jq -r '.global.DEV_CAP_MASK // "" | tostring' "$json" 2>/dev/null) || devcap=""
+            if [ -n "$devcap" ] && wifi_devcap_disables_11ax "$devcap"; then
+                return 1
+            fi
+            return 0 ;;
         *)        return 0 ;;
     esac
 }
 
 # awk 공용: 두 자리 hex → 정수. POSIX awk(busybox 포함)에는 strtonum·비트 연산이 없다.
 _WIFI_HE_AWK_HX='function hx(s,   i, v) { v = 0; for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }'
+
+# dev_cap_mask 원시값이 11ax 를 끄는지: 0 = 끈다(bit 16 = 0), 1 = 켜 둔다 또는 숫자로 못 읽음.
+# 드라이버는 bit 16 이 0 이면 11ax 를, bit 17 이 0 이면 6 GHz 를 끈다(mlan wlan_update_fw_ext_cap).
+# moal woal_atoi 처럼 소문자 0x 뒤 16진수(대소문자 숫자)나 10진수(앞 - 허용)를 32비트로 읽는다.
+wifi_devcap_disables_11ax() { # $1 원시값
+    printf '%s\n' "$1" | awk "$_WIFI_HE_AWK_HX"'
+        NR > 1 { bad = 1 }
+        NR == 1 && /^0x[0-9a-fA-F]+$/ { v = hx(tolower(substr($0, 3))); ok = 1 }
+        NR == 1 && /^-?[0-9]+$/ { v = $0 + 0; ok = 1 }
+        END {
+            if (!ok || bad) exit 1
+            v = v % 4294967296
+            if (v < 0) v += 4294967296
+            exit (int(v / 65536) % 2 == 0) ? 0 : 1
+        }'
+}
 
 # 11axcfg GET 출력(헤더 한 줄 + hex 16바이트씩) → 55바이트 토큰 한 줄. 5 GHz HE 능력 레코드
 # (band 의 5G 비트, TLV id ff 00, ext id 0x23, TLV 길이가 레코드 안)가 아니면 실패한다.
