@@ -2234,6 +2234,11 @@ radio_apply_wait_settled() { # $1 iface, $2 deadline_ms
         st=$(WIFI_WPA_DEADLINE_MS="$2" wifi_wpa_child_exec wpa_cli -i "$1" status 2>/dev/null | sed -n 's/^wpa_state=//p')
         case "$st" in
             AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) ;;
+            '')
+                # 빈 응답은 마감에 잘렸을 수 있다(남은 시간 0 이하면 124, 아니면 timeout 이 자름).
+                # 마감이 지났으면 '진행 중 아님'으로 보지 않고 1 — 진행 중이던 결합 위에 능력을 바꾸지 않는다(A-R1-001).
+                [ "$(wifi_wpa_monotonic_ms)" -lt "$2" ] || return 1
+                return 0 ;;
             *) return 0 ;;
         esac
         RADIO_SETTLE_WAITED=1

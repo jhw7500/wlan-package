@@ -691,13 +691,20 @@ grep -qF '11axcfg (HE capability) restore failed' "$STATE_DIR/logger.log" && [ "
 check "T59 rollback HE restore not reflected → warning, 7" 7 "$rc" $?
 
 # ===== #513: bw-only 성공은 reassociate 뒤 새 결합 이벤트(CONNECTED)로 확인한다 =====
-# 데몬은 TERM 뒤 비동기로 끝나므로 잠깐 기다린다.
+# 데몬은 TERM 뒤 비동기로 끝나므로 잠깐 기다린다. 끝났지만 회수되지 않은 좀비(Z)는 남은 데몬이 아니다 —
+# 고아를 회수하지 않는 부모 아래에서 돌면 kill -0 이 좀비에도 성공해 정상 정리를 실패로 오인한다.
+pid_running() {
+  local st
+  [ -r "/proc/$1/stat" ] || return 1
+  st=$(sed -E 's/^.*\) ([A-Za-z]).*$/\1/' "/proc/$1/stat" 2>/dev/null)
+  [ -n "$st" ] && [ "$st" != Z ] && [ "$st" != X ]
+}
 no_stray_daemon() {
   local i p alive
   for i in 1 2 3 4 5 6 7 8 9 10; do
     alive=0
     if [ -f "$DAEMON_PIDS" ]; then
-      while read -r p; do kill -0 "$p" 2>/dev/null && alive=1; done < "$DAEMON_PIDS"
+      while read -r p; do pid_running "$p" && alive=1; done < "$DAEMON_PIDS"
     fi
     [ "$alive" = 0 ] && return 0
     sleep 0.1
@@ -804,6 +811,34 @@ bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
   grep -qF '11axcfg (HE capability) restore unverified' "$STATE_DIR/logger.log" && \
   ! grep -qF '11axcfg (HE capability) restore failed' "$STATE_DIR/logger.log"
 check "T67 rollback HE restore GET unreadable → 'unverified' warning (not 'failed'), 7" 7 "$rc" $?
+
+# T68: 결합이 끝까지 진행 중인데 마지막 status 가 마감에 잘려 빈 응답이 되어도 '진행 중 아님'으로 보지 않는다
+#      — 능력을 바꾸지 않고 8 (A-R1-001). status 1.2 s, 마감 2 s 면 두 번째 status 가 timeout 에 잘린다.
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+echo ASSOCIATING > "$STATE_DIR/wpa_state"; echo 1.2 > "$STATE_DIR/status_delay"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
+! grep -q "mlanutl mlan0 htcapinfo 0x05c20000$" "$CALL_LOG" && \
+  ! grep -q "reassociate" "$CALL_LOG" && \
+  [ -f /tmp/.radio_pending_mlan0.bw ]
+check "T68 association in progress + deadline-cut empty status → 8, no cap change, no reassociate" 8 "$rc" $?
+
+# T69: 데몬 잔존 검사는 끝났지만 회수되지 않은 좀비를 남은 데몬으로 세지 않는다
+#      (고아를 회수하지 않는 부모 아래에서 돌면 스텁 데몬이 좀비로 남는다).
+saved_pids="$DAEMON_PIDS"
+export DAEMON_PIDS="$TD/zombie.pids"
+( sleep 0.1 & echo $! > "$TD/zombie.pid"; exec sleep 3 ) &
+zparent=$!
+sleep 0.5
+zpid=$(cat "$TD/zombie.pid" 2>/dev/null)
+echo "$zpid" > "$DAEMON_PIDS"
+zstate=$(sed -E 's/^.*\) ([A-Za-z]).*$/\1/' "/proc/$zpid/stat" 2>/dev/null)
+no_stray_daemon; zrc=$?
+kill "$zparent" 2>/dev/null; wait "$zparent" 2>/dev/null
+export DAEMON_PIDS="$saved_pids"
+[ "$zstate" = Z ]
+check "T69 no_stray_daemon ignores an exited-but-unreaped zombie (state=${zstate:-none})" 0 "$zrc" $?
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
