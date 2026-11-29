@@ -22,6 +22,13 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 결합 진행 중
   - 미연결 보존
   - 감시기 실패 → 7
+- **STANDARD 가 모두 비고 `DEV_CAP_MASK` 원시값이 11ax 를 끈 구성에서 `bw 20` 이 실패하지 않는다**(#513, SemVer patch)
+  - HE 능력 폭 단계(#510)는 두 STANDARD 가 비면 적용 대상으로 보고, `DEV_CAP_MASK` 원시값은 보지 않았다.
+  - 드라이버는 `dev_cap_mask` bit 16 이 0 이면 11ax 를 끈다. 그래도 `11axcfg` GET 은 5 GHz 레코드를 주지만, SET 은 종료 코드 0 으로 끝나고 반영되지 않는다.
+  - 그래서 B2 를 내리는 `bw 20` 에서 radio-apply 가 종료 코드 12 로 끝났다(i.MX93 보드 실기). 부팅 경로는 경고를 남기고, OPC 는 같은 결과를 적용 실패로 돌려준다(코드 기준).
+  - 이제 두 STANDARD 가 비면 부팅의 `_apply_dev_cap_mask` 처럼 `global.DEV_CAP_MASK` 를 읽는다(드라이버처럼 소문자 `0x` 16진수나 10진수). bit 16 이 0 이면 HE 단계를 건너뛴다.
+  - 2.4 GHz 로 연결된 동안에도 `11axcfg` GET 은 5 GHz 레코드를 줘 HE 단계가 경고 없이 돈다(보드 실기, 코드 변경 없음).
+- **테스트**: `wifi_init_config_test.sh` 에 `DEV_CAP_MASK` 판정(16진·10진·음수, bit 16·17, STANDARD 우선)과 부팅 경로 시험을 더했다.
 
 ## 0.8.10 (2026-11-29)
 
