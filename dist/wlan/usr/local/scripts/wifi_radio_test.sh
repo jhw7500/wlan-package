@@ -6,11 +6,18 @@ set -u
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WIFI_SH="$SCRIPT_DIR/wifi.sh"
 TD=$(mktemp -d)
-trap 'rm -rf "$TD" /tmp/.radio_pending_mlan0.* /tmp/.radio_pending_mlan1.*' EXIT
+kill_stub_daemons() {
+  local p
+  [ -f "$TD/daemon.pids" ] || return 0
+  while read -r p; do kill "$p" 2>/dev/null; done < "$TD/daemon.pids"
+}
+trap 'kill_stub_daemons; rm -rf "$TD" /tmp/.radio_pending_mlan0.* /tmp/.radio_pending_mlan1.*' EXIT
 STUB="$TD/bin"
 export STATE_DIR="$TD/state"
 export CALL_LOG="$TD/calls.log"
 export WIFI_RUN_DIR="$TD/run"
+# wpa_cli -a 데몬 스텁이 PID 를 남기는 곳(남은 데몬 확인·정리용, #513)
+export DAEMON_PIDS="$TD/daemon.pids"
 mkdir -p "$STUB" "$STATE_DIR"
 # 11axcfg GET 기본 레코드(2026-11-28 보드 1 실측, 5 GHz, PHY byte0 0x04 = 40/80 MHz) — #510
 export HE_ORIG='02 ff 00 19 00 23 03 08 00 02 00 00 04 30 72 c9 fd 01 a0 0a 00 3d 00 f0 ff f0 ff a1 ff 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00'
@@ -68,11 +75,17 @@ case "${2:-}" in
     # GET: 헤더 + 16바이트씩. SET: conf 의 [Band]·[HECap] 바이트를 55바이트로 채워 저장.
     [ -f "$STATE_DIR/he" ] || echo "$HE_ORIG" > "$STATE_DIR/he"
     if [ $# -eq 2 ]; then
+      # he_get_fail_after_sets: SET 이 그 횟수 이상 있은 뒤의 GET 은 못 읽는다(롤백 '확인 불가' 시험, #513).
+      if [ -f "$STATE_DIR/he_get_fail_after_sets" ] && \
+         [ "$(cat "$STATE_DIR/he_set_count" 2>/dev/null || echo 0)" -ge "$(cat "$STATE_DIR/he_get_fail_after_sets")" ]; then
+        exit 1
+      fi
       echo "11axcfg: len=55"
       awk '{for (i = 1; i <= NF; i++) printf "%s%s", $i, (i % 16 == 0 || i == NF) ? "\n" : " "}' "$STATE_DIR/he"
       exit 0
     fi
     [ -f "$STATE_DIR/he_set_fail" ] && exit 1
+    echo $(( $(cat "$STATE_DIR/he_set_count" 2>/dev/null || echo 0) + 1 )) > "$STATE_DIR/he_set_count"
     # he_set_ignore_after_first: 첫 SET 뒤의 SET 은 rc 0 이지만 반영하지 않는다(복원 확인 시험, #510).
     if [ -f "$STATE_DIR/he_set_ignore_after_first" ] && [ -f "$STATE_DIR/he_set_done" ]; then exit 0; fi
     touch "$STATE_DIR/he_set_done"
@@ -86,8 +99,39 @@ esac
 EOF
 cat > "$STUB/wpa_cli" <<'EOF'
 #!/bin/bash
+# --daemon: `wpa_cli -a <action> -B -P <pidfile>` 데몬 흉내(#513, tests/test_wifi_connect_cli.py 스텁과
+# 같은 방식). $STATE_DIR/fire 가 생기면 action 에 CONNECTED(WPA_ID) 를 넘긴다.
+if [ "${1:-}" = "--daemon" ]; then
+  action="$2"; iface="$3"; pidfile="$4"
+  echo "$$" > "$pidfile"
+  echo "$$" >> "$DAEMON_PIDS"
+  while [ -d "$STATE_DIR" ]; do
+    if [ -f "$STATE_DIR/fire" ]; then
+      id=$(cat "$STATE_DIR/fire"); rm -f "$STATE_DIR/fire"
+      WPA_ID="$id" "$action" "$iface" CONNECTED
+    fi
+    sleep 0.05
+  done
+  exit 0
+fi
 echo "wpa_cli $*" >> "$CALL_LOG"
-case "${3:-}" in
+iface=""; action=""; pidfile=""; cmd=""; args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i) iface="$2"; shift ;;
+    -a) action="$2"; shift ;;
+    -P) pidfile="$2"; shift ;;
+    -B) ;;
+    *) if [ -z "$cmd" ]; then cmd="$1"; else args+=("$1"); fi ;;
+  esac
+  shift
+done
+if [ -n "$action" ]; then
+  [ -f "$STATE_DIR/monitor_fail" ] && exit 1
+  nohup "$0" --daemon "$action" "$iface" "$pidfile" >/dev/null 2>&1 &
+  exit 0
+fi
+case "$cmd" in
   abort_scan)
     n=$(cat "$STATE_DIR/abort_ok_remaining" 2>/dev/null || echo 0)
     if [ "$n" -gt 0 ]; then
@@ -99,8 +143,30 @@ case "${3:-}" in
   disconnect)  if [ -f "$STATE_DIR/disc_fail" ]; then echo FAIL; else echo OK; fi ;;
   reconfigure) if [ -f "$STATE_DIR/reconf_fail" ]; then echo FAIL; else echo OK; fi ;;
   reconnect)   if [ -f "$STATE_DIR/reconn_fail" ]; then echo FAIL; else echo OK; fi ;;
-  reassociate) if [ -f "$STATE_DIR/reassoc_fail" ]; then echo FAIL; else echo OK; fi ;;
-  status)      echo "wpa_state=$(cat "$STATE_DIR/wpa_state" 2>/dev/null || echo COMPLETED)" ;;
+  reassociate)
+    if [ -f "$STATE_DIR/reassoc_fail" ]; then echo FAIL; exit 0; fi
+    # 재결합 시점에 감시기가 이미 arm 돼 있었는지 남긴다(arm → 명령 순서, #513).
+    if ls "$WIFI_RUN_DIR"/*.connect-monitor.*/armed >/dev/null 2>&1; then
+      echo "armed-at-reassociate" >> "$CALL_LOG"
+    fi
+    # 기본은 재결합 성공 → CONNECTED(id 0). no_reassoc_event 면 이벤트가 없다(AP 가 freq_list 밖 등).
+    if [ ! -f "$STATE_DIR/no_reassoc_event" ]; then
+      echo 0 > "$STATE_DIR/fire.tmp" && mv -f "$STATE_DIR/fire.tmp" "$STATE_DIR/fire"
+    fi
+    echo OK ;;
+  status)
+    [ -f "$STATE_DIR/status_delay" ] && sleep "$(cat "$STATE_DIR/status_delay")"
+    echo "wpa_state=$(cat "$STATE_DIR/wpa_state" 2>/dev/null || echo COMPLETED)"
+    echo "freq=$(cat "$STATE_DIR/freq" 2>/dev/null || echo 5180)"
+    echo "id=0" ;;
+  dump)
+    [ -f "$STATE_DIR/global_freq_list" ] && echo "freq_list=$(cat "$STATE_DIR/global_freq_list")" ;;
+  get_network)
+    if [ "${args[1]:-}" = freq_list ] && [ -f "$STATE_DIR/net_freq_list" ]; then
+      cat "$STATE_DIR/net_freq_list"
+    else
+      echo FAIL
+    fi ;;
 esac
 exit 0
 EOF
@@ -623,6 +689,121 @@ touch "$STATE_DIR/reassoc_fail" "$STATE_DIR/he_set_ignore_after_first"
 bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
 grep -qF '11axcfg (HE capability) restore failed' "$STATE_DIR/logger.log" && [ "$(awk '{print $13}' "$STATE_DIR/he")" = 00 ]
 check "T59 rollback HE restore not reflected → warning, 7" 7 "$rc" $?
+
+# ===== #513: bw-only 성공은 reassociate 뒤 새 결합 이벤트(CONNECTED)로 확인한다 =====
+# 데몬은 TERM 뒤 비동기로 끝나므로 잠깐 기다린다.
+no_stray_daemon() {
+  local i p alive
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    alive=0
+    if [ -f "$DAEMON_PIDS" ]; then
+      while read -r p; do kill -0 "$p" 2>/dev/null && alive=1; done < "$DAEMON_PIDS"
+    fi
+    [ "$alive" = 0 ] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+# T60: 이미 COMPLETED 인데 reassociate 뒤 CONNECTED 가 없으면(재결합 없음) 성공이 아니다
+#      → 8, 미저장, staged 유지, 능력 롤백, 데몬 남지 않음
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+touch "$STATE_DIR/no_reassoc_event"
+: > "$CALL_LOG"
+out=$(bash "$WIFI_SH" 0 radio-apply 2 2>&1); rc=$?
+[ "$(jq -r '.mlan0.radio.bw // "none"' "$WIFI_INIT_CONF_JSON")" = "none" ] && \
+  [ -f /tmp/.radio_pending_mlan0.bw ] && \
+  grep -q "mlanutl mlan0 htcapinfo 0x05c20000 1" "$CALL_LOG" && \
+  [ "$(grep -c "wpa_cli -i mlan0 reassociate" "$CALL_LOG")" = 2 ] && \
+  printf '%s' "$out" | grep -q "no new association" && \
+  no_stray_daemon
+# reassociate 2회 = 적용 + 롤백. 롤백의 wpa_cli 가 지난 대기 마감에 막히면 1회가 된다.
+check "T60 COMPLETED + no reassoc event → 8, no commit, rollback (reassociate again)" 8 "$rc" $?
+
+# T61: 정상 재결합(CONNECTED 도착) → 0 + commit. 감시기는 reassociate 전에 붙고 arm 돼 있어야 하며
+#      끝나면 데몬이 남지 않는다
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+mon_line=$(grep -n -- "wpa_cli -i mlan0 -a " "$CALL_LOG" | head -1 | cut -d: -f1)
+re_line=$(grep -n "wpa_cli -i mlan0 reassociate" "$CALL_LOG" | head -1 | cut -d: -f1)
+[ -n "$mon_line" ] && [ -n "$re_line" ] && [ "$mon_line" -lt "$re_line" ] && \
+  grep -q "armed-at-reassociate" "$CALL_LOG" && \
+  [ "$(jq -r '.mlan0.radio.bw' "$WIFI_INIT_CONF_JSON")" = "40" ] && \
+  no_stray_daemon
+check "T61 reassoc event → 0 + commit, monitor armed before reassociate, no stray daemon" 0 "$rc" $?
+
+# T62: 재결합이 없고 현재 freq 가 freq_list 밖이면 원인을 출력과 로그로 알린다
+fresh_json
+bash "$WIFI_SH" 0 bw 20 >/dev/null 2>&1
+touch "$STATE_DIR/no_reassoc_event"
+echo 5240 > "$STATE_DIR/freq"; echo 5180 > "$STATE_DIR/global_freq_list"
+out=$(bash "$WIFI_SH" 0 radio-apply 2 2>&1); rc=$?
+printf '%s' "$out" | grep -q "5240 is outside freq_list" && \
+  grep -q "outside freq_list" "$STATE_DIR/logger.log"
+check "T62 no reassoc + freq outside freq_list → 8 + cause shown/logged" 8 "$rc" $?
+
+# T63: 결합 대기는 실제 시간으로 끝난다 — status 응답이 느려도 timeout 2 s 근처에서 8
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+echo SCANNING > "$STATE_DIR/wpa_state"; echo 0.5 > "$STATE_DIR/status_delay"
+touch "$STATE_DIR/no_reassoc_event"
+t0=$(date +%s%N)
+bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
+el=$(( ($(date +%s%N) - t0) / 1000000 ))
+[ "$el" -lt 6000 ]
+check "T63 wall-clock deadline with slow status → 8 within 6 s (took ${el} ms)" 8 "$rc" $?
+
+# T64: 결합이 진행 중(ASSOCIATING)이면 능력을 바꾸지 않고 기다린다 — 끝까지 안정되지 않으면 적용 없이 8
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+echo ASSOCIATING > "$STATE_DIR/wpa_state"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
+! grep -q "mlanutl mlan0 htcapinfo 0x05c20000$" "$CALL_LOG" && \
+  ! grep -q "reassociate" "$CALL_LOG" && \
+  [ -f /tmp/.radio_pending_mlan0.bw ]
+check "T64 association in progress → 8, no cap change, no reassociate" 8 "$rc" $?
+
+# T65: 연결 안 된 상태(SCANNING)에서 결합이 안 되면 지금처럼 8, 롤백, 미저장, staged 유지(보존 시험)
+fresh_json
+bash "$WIFI_SH" 0 bw 20 >/dev/null 2>&1
+echo SCANNING > "$STATE_DIR/wpa_state"; touch "$STATE_DIR/no_reassoc_event"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
+grep -q "mlanutl mlan0 htcapinfo 0x05c20000 1" "$CALL_LOG" && \
+  [ "$(jq -r '.mlan0.radio.bw // "none"' "$WIFI_INIT_CONF_JSON")" = "none" ] && \
+  [ -f /tmp/.radio_pending_mlan0.bw ] && \
+  no_stray_daemon
+check "T65 not connected → 8 + rollback + no commit (preserved)" 8 "$rc" $?
+
+# T66: 이벤트 감시기를 붙이지 못하면 reassociate 하지 않고 7 + 롤백, staged 유지
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+touch "$STATE_DIR/monitor_fail"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
+! grep -q "wpa_cli -i mlan0 reassociate" "$CALL_LOG" || \
+  [ "$(grep -c "wpa_cli -i mlan0 reassociate" "$CALL_LOG")" = 1 ]
+cond1=$?
+grep -q "mlanutl mlan0 htcapinfo 0x05c20000 1" "$CALL_LOG" && [ -f /tmp/.radio_pending_mlan0.bw ] && [ "$cond1" = 0 ]
+check "T66 monitor attach fail → 7 + rollback, staged kept" 7 "$rc" $?
+
+# T67: 롤백 때 HE 복원 SET 뒤 GET 을 못 읽으면 '확인 불가' 경고만 남긴다 — '복원 실패' 로 떨어지지 않는다
+#      (#513 완료 조건: 그 분기를 지우면 이 시험이 실패해야 한다). SET 1회째 = 적용, 2회째 = 롤백 복원.
+fresh_json
+json_edit '.mlan0.STANDARD = "ax"'
+bash "$WIFI_SH" 0 bw 20 >/dev/null 2>&1
+touch "$STATE_DIR/reassoc_fail"
+echo 2 > "$STATE_DIR/he_get_fail_after_sets"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+[ "$(cat "$STATE_DIR/he_set_count" 2>/dev/null)" = 2 ] && \
+  grep -qF '11axcfg (HE capability) restore unverified' "$STATE_DIR/logger.log" && \
+  ! grep -qF '11axcfg (HE capability) restore failed' "$STATE_DIR/logger.log"
+check "T67 rollback HE restore GET unreadable → 'unverified' warning (not 'failed'), 7" 7 "$rc" $?
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

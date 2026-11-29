@@ -3,6 +3,26 @@
 wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약과 전체 버전 목록은
 `dist/wlan/DEBIAN/control`의 Description 필드를 참조하세요.
 
+## Unreleased
+
+- **radio-apply 가 bw 를 바꾼 뒤 실제 새 결합을 확인하고, 확인하지 못하면 성공으로 보고하지 않는다**(#513, SemVer patch)
+  - 지금까지 bw 만 바꾸는 경로는 능력을 바꾼 뒤 `wpa_cli reassociate` 하고 `wpa_state=COMPLETED` 만 기다렸다.
+  - 그래서 AP 가 런타임 freq_list 밖 채널에 있어 재결합이 일어나지 않아도 rc 0 으로 끝나고 JSON 에 저장했다. 새 능력은 링크에 실리지 않았다.
+  - 이제 `wifi connect` 의 wpa_cli 이벤트 감시기를 매번 새로 붙여 arm 한 뒤 reassociate 하고, CONNECTED 이벤트가 와야 성공으로 본다.
+- **동작 변경**:
+  - 이미 연결된 상태에서 재결합이 일어나지 않으면 rc 0 대신 `8` 로 끝난다. 능력을 되돌리고 JSON 에 저장하지 않는다. 현재 채널이 freq_list 밖이면 원인을 출력과 로그로 알린다.
+  - 결합 대기(`radio-apply [timeout_s]`, 기본 15 s)는 재결합 요청 뒤 실제 시간으로 잰다. 지금까지는 횟수로 세어 보드에서 약 17 s 걸렸고, status 응답이 늦으면 상한이 없었다.
+  - 결합이 진행 중일 때 실행하면 끝날 때까지 기다린다. 마감까지 안 끝나면 아무것도 바꾸지 않고 `8` 로 끝난다.
+  - mode 경로의 판정(disconnect 뒤 COMPLETED)과 OPC(`opc_wlan_apply.sh`)는 그대로다. OPC 는 결합을 기다리지 않고 저장한다.
+- **테스트**: `wifi_radio_test.sh` 의 wpa_cli 스텁에 `-a` 데몬 모드와 status `id`·`freq` 를 넣고 T60~T66 을 더했다.
+  - 새 결합 없음 → 8·롤백·재결합 다시 요청
+  - 감시기 arm 순서와 정리
+  - freq_list 원인 안내
+  - 실제 시간 마감
+  - 결합 진행 중
+  - 미연결 보존
+  - 감시기 실패 → 7
+
 ## 0.8.10 (2026-11-29)
 
 > SemVer **patch** — 무선 기능 묶음(#503·#504·#505·#510). imx93 드라이버를 wlan-driver-v2 7ed1efd 로 바꿔 monitor 모드 radiotap 의 HE GI·형식·대역폭·LDPC 표시를 바로잡고, `wifi N nss`·`wifi N antcfg` 로 광고 NSS 와 FW 안테나 경로를 조회·설정하며, ax 에서 `bw 20` 이 HE 능력의 5 GHz 40/80 MHz 비트도 내려 AP→보드 수신 폭까지 20 MHz 로 묶는다. WebUI 인계 문서·스키마에 현장 전송 제한(대역폭·MCS 상한)과 시험용 고정 전송률의 구분을 적었다.
