@@ -2223,6 +2223,50 @@ rollback_radio_live() { # $1 iface
     # reassociate가 reconnect보다 부드럽고 cap 변경 반영이 확실 (실기 검증)
     wifi_wpa_run_child wpa_cli -i "$1" reassociate >/dev/null 2>&1 || wifi_wpa_run_child wpa_cli -i "$1" reconnect >/dev/null 2>&1
 }
+
+# radio-apply bw-only: 결합이 진행 중(인증~그룹 키)이면 끝날 때까지 기다린다. 진행 중이던 결합이
+# 옛 능력으로 끝나 arm 뒤 CONNECTED 로 잘못 인정되지 않게 한다(#513). $2 = 마감(단조 ms).
+# 0 = 진행 중 아님, 1 = 마감까지 진행 중. 한 번이라도 기다렸으면 RADIO_SETTLE_WAITED=1.
+radio_apply_wait_settled() { # $1 iface, $2 deadline_ms
+    local st
+    RADIO_SETTLE_WAITED=""
+    while :; do
+        st=$(WIFI_WPA_DEADLINE_MS="$2" wifi_wpa_child_exec wpa_cli -i "$1" status 2>/dev/null | sed -n 's/^wpa_state=//p')
+        case "$st" in
+            AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) ;;
+            '')
+                # 빈 응답은 마감에 잘렸을 수 있다(남은 시간 0 이하면 124, 아니면 timeout 이 자름).
+                # 마감이 지났으면 '진행 중 아님'으로 보지 않고 1 — 진행 중이던 결합 위에 능력을 바꾸지 않는다(A-R1-001).
+                [ "$(wifi_wpa_monotonic_ms)" -lt "$2" ] || return 1
+                return 0 ;;
+            *) return 0 ;;
+        esac
+        RADIO_SETTLE_WAITED=1
+        wifi_wpa_run_child sleep 0.1
+        [ "$(wifi_wpa_monotonic_ms)" -lt "$2" ] || return 1
+    done
+}
+
+# radio-apply: 새 결합이 확인되지 않았을 때의 원인 힌트. 현재 freq 가 네트워크·전역 freq_list 밖이면
+# wpa_supplicant 는 그 BSS 로 다시 붙지 않는다('skip - frequency not allowed', 2026-11-28 실측).
+# stdout = 한 줄(해당 없으면 빈값).
+radio_apply_freq_hint() { # $1 iface, $2 network id, $3 current freq
+    local net_list global_list list
+    case "$3" in ''|*[!0-9]*) return 0 ;; esac
+    net_list=""
+    case "$2" in
+        ''|*[!0-9]*) ;;
+        *) net_list=$(wifi_wpa_child_close; wpa_cli -i "$1" get_network "$2" freq_list 2>/dev/null) ;;
+    esac
+    global_list=$(wifi_wpa_child_close; wpa_cli -i "$1" dump 2>/dev/null | sed -n 's/^freq_list=//p' | head -1)
+    for list in "$net_list" "$global_list"; do
+        case "$list" in ''|FAIL*) continue ;; esac
+        case " $list " in
+            *" $3 "*) ;;
+            *) printf 'current freq %s is outside freq_list (%s)' "$3" "$list"; return 0 ;;
+        esac
+    done
+}
 # ------------------------------------
 
 # .{iface}.radio.{mode,bw}를 단일 jq 호출로 원자 commit (빈 인자는 생략).
@@ -2326,8 +2370,8 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} rate [<mode> <low> <high> <interval_ms>] : configured/live 조회 또는 다음 부팅값 persist"
     echo "       wifi {0|1|mlan0|mlan1} mode [b|g|a|n|ac|ax] : stage (radio-apply 성공 시 persist, mlan1은 ax 불가)"
     echo "       wifi {0|1|mlan0|mlan1} bw [20|40|80|auto|default] : stage (radio-apply 성공 시 persist; default=AP 따라)"
-    echo "       wifi {0|1|mlan0|mlan1} radio-apply [timeout_s] : runtime (적용 성공 시 commit, 실패 시 라이브 롤백+재연결)"
-    echo "         radio-apply exit: 0=ok 2=usage 3=env 4=bandcfg 5=htcapinfo 6=vhtcfg 7=wpa_cli 8=assoc-timeout 9=json/commit 11=b/g+5G-freq 12=11axcfg"
+    echo "       wifi {0|1|mlan0|mlan1} radio-apply [timeout_s] : runtime (새 결합 확인 시 commit, 실패 시 라이브 롤백+재연결; timeout_s = 재결합 요청 뒤 실제 시간, 기본 15)"
+    echo "         radio-apply exit: 0=ok 2=usage 3=env 4=bandcfg 5=htcapinfo 6=vhtcfg 7=wpa_cli 8=assoc-timeout/no-new-assoc 9=json/commit 11=b/g+5G-freq 12=11axcfg"
     echo "       wifi {0|1|mlan0|mlan1} radio-discard : staged mode/bw 변경 취소"
     echo "       wifi txpwr {0|1|2|3|no|default|low|org|conf_file_name} : persist"
     echo "       wifi cal {0|1|2|None|WlanCalData_ext.conf|WlanCalData_ext_RD.conf|*} : persist"
@@ -5773,8 +5817,10 @@ case "$2" in
     # 트랜잭션 시퀀스. 실패 시 적용 전 스냅샷으로 라이브 롤백 + 재연결.
     # mode 변경: disconnect → bandcfg(재시도) → cap → reconfigure → reconnect
     # bw-only: cap(htcapinfo/vhtcfg, mlan0 ax 는 11axcfg HE 5G 폭 비트까지) → reassociate  (무중단, #510)
-    # → assoc 대기 → commit(또는 bw=default면 radio.bw 삭제)
-    # exit: 0=ok 2=usage 3=env 4=bandcfg 5=htcapinfo 6=vhtcfg 7=wpa_cli 8=assoc-timeout 9=json/commit 11=b/g+5G-freq 12=11axcfg
+    #          성공 = reassociate 뒤 새 결합 이벤트(CONNECTED) + COMPLETED. 이미 COMPLETED 여도 이벤트가
+    #          없으면 재결합이 없었던 것으로 보고 8(#513)
+    # → assoc 대기(실제 시간 ASSOC_TIMEOUT) → commit(또는 bw=default면 radio.bw 삭제)
+    # exit: 0=ok 2=usage 3=env 4=bandcfg 5=htcapinfo 6=vhtcfg 7=wpa_cli 8=assoc-timeout/no-new-assoc 9=json/commit 11=b/g+5G-freq 12=11axcfg
     if [ "$IFACE" != "mlan0" ] && [ "$IFACE" != "mlan1" ]; then
         echo "Error: radio-apply supports mlan0/mlan1 only" >&2
         exit 2
@@ -5807,7 +5853,8 @@ case "$2" in
         exit 9
     fi
     RADIO_JSON_LOCKED=1
-    trap 'wifi_wpa_run_child sync' EXIT
+    # bw-only 재결합 확인용 wpa_cli 이벤트 감시기도 어떤 종료 경로에서든 정리한다(#513, 안 붙였으면 no-op).
+    trap 'connect_event_monitor_cleanup; wifi_wpa_run_child sync' EXIT
     # JSON 파손이 '설정 없음(exit 0)'으로 위장하지 않도록 유효성 선검사
     if ! wifi_wpa_run_child jq -e . "$WIFI_INIT_CONF_JSON" >/dev/null 2>&1; then
         echo "Error: invalid JSON in $WIFI_INIT_CONF_JSON" >&2
@@ -5953,25 +6000,80 @@ case "$2" in
             echo "nothing to apply for $IFACE (mode already live, no bw change)"
             exit 0
         fi
+        # 결합이 진행 중이면 끝날 때까지 기다린다 — 진행 중이던 결합이 옛 능력으로 끝나 아래 이벤트
+        # 확인을 거짓으로 통과하지 않게(#513). 마감까지 안 끝나면 아무것도 바꾸지 않고 8.
+        if ! radio_apply_wait_settled "$IFACE" "$(( $(wifi_wpa_monotonic_ms) + ASSOC_TIMEOUT * 1000 ))"; then
+            echo "Error: association on $IFACE still in progress after ${ASSOC_TIMEOUT}s — nothing applied (staged changes kept)" >&2
+            wifi_wpa_run_child logger -p local0.err "[$tag:$LINENO] [$IFACE] radio-apply: association still in progress, nothing applied"
+            exit 8
+        fi
+        # 기다리는 동안 새 native scan 이 시작됐을 수 있다 — cap 변경 전에 다시 멈춘다.
+        if [ -n "$RADIO_SETTLE_WAITED" ] && ! wifi_wpa_abort_scan_quiesce "$IFACE"; then
+            echo "Error: native scan did not quiesce for $IFACE" >&2
+            exit 6
+        fi
         # 위 가드로 R_BW는 항상 non-empty — apply_bw_or_exit 무조건 호출
         apply_bw_or_exit "$IFACE" "$R_BW_CAP"
-        if ! wpa_cli_ok "$IFACE" reassociate; then
-            echo "Error: wpa_cli reassociate failed for $IFACE" >&2
+        # 이미 COMPLETED 면 상태만으로는 reassociate 가 실제로 재결합했는지 모른다 — AP 가 freq_list 밖이면
+        # 재결합 없이 COMPLETED 그대로다(#513). connect 의 이벤트 감시기를 붙여 arm 한 뒤 reassociate 하고,
+        # arm 뒤 CONNECTED 가 와야 성공으로 본다. wpa_cli -a 는 같은 id 의 CONNECTED 를 DISCONNECTED 없이 다시
+        # 받으면 action 에 넘기지 않으므로(2026-11-29 보드 실측) 감시기는 매번 새로, 명령 바로 앞에서 붙인다.
+        if ! connect_event_monitor_start "$IFACE" "$ASSOC_TIMEOUT"; then
+            echo "Error: cannot attach wpa_cli event monitor for $IFACE" >&2
             rollback_radio_live "$IFACE"
             exit 7
         fi
+        if ! connect_event_monitor_arm || ! wpa_cli_ok "$IFACE" reassociate; then
+            echo "Error: wpa_cli reassociate failed for $IFACE" >&2
+            connect_event_monitor_cleanup
+            rollback_radio_live "$IFACE"
+            exit 7
+        fi
+        RADIO_EVENT_CHECK=1
     fi
 
     WPA_STATE=""
-    # 0.1s grid 폴링 — connect와 동일 (상한 ASSOC_TIMEOUT초 유지; ASSOC_TIMEOUT은 위에서 정수 검증됨)
-    for ((_i = 1; _i <= ASSOC_TIMEOUT * 10; _i++)); do
-        WPA_STATE=$(wifi_wpa_child_close; wpa_cli -i "$IFACE" status 2>/dev/null | sed -n 's/^wpa_state=//p')
-        [ "$WPA_STATE" = "COMPLETED" ] && break
+    ASSOC_OK=""
+    # 마지막으로 읽힌 상태. 마감 근처의 status 는 시간 제한에 잘려 빈값일 수 있어 따로 둔다.
+    RADIO_LAST_STATE=""; RADIO_LAST_ID=""; RADIO_LAST_FREQ=""
+    # 결합 대기는 실제 시간으로 잰다 — 횟수 루프는 status 응답(wpa_ctrl 최대 10 s)이 늦으면 상한이 없고,
+    # 회당 오버헤드로 '15 s' 가 보드에서 약 17.2 s 였다(#513). 마감 = 재결합 요청 직후 + ASSOC_TIMEOUT.
+    RADIO_DEADLINE_MS=$(( $(wifi_wpa_monotonic_ms) + ASSOC_TIMEOUT * 1000 ))
+    WIFI_WPA_DEADLINE_MS="$RADIO_DEADLINE_MS"
+    while :; do
+        if [ -n "${RADIO_EVENT_CHECK:-}" ]; then
+            # arm 뒤 CONNECTED(connected-id) + 같은 id 의 COMPLETED. 대상 망은 가리지 않는다(HAS_TARGET=0).
+            HAS_TARGET=0
+            HAS_TARGET_ID=0
+            if connect_association_poll_matches; then ASSOC_OK=1; break; fi
+            if [ -n "$WPA_STATE" ]; then
+                RADIO_LAST_STATE="$WPA_STATE"; RADIO_LAST_ID="$CUR_ID"; RADIO_LAST_FREQ="$CUR_FREQ"
+            fi
+        else
+            WPA_STATE=$(wifi_wpa_child_exec wpa_cli -i "$IFACE" status 2>/dev/null | sed -n 's/^wpa_state=//p')
+            if [ "$WPA_STATE" = "COMPLETED" ]; then ASSOC_OK=1; break; fi
+            [ -z "$WPA_STATE" ] || RADIO_LAST_STATE="$WPA_STATE"
+        fi
         wifi_wpa_run_child sleep 0.1
+        # 마감이 지났으면 status 를 더 부르지 않는다(시간 제한으로 빈 응답만 남는다).
+        [ "$(wifi_wpa_monotonic_ms)" -lt "$RADIO_DEADLINE_MS" ] || break
     done
-    if [ "$WPA_STATE" != "COMPLETED" ]; then
-        echo "Error: association not completed within ${ASSOC_TIMEOUT}s (state=${WPA_STATE:-unknown})" >&2
-        wifi_wpa_run_child logger -p local0.err "[$tag:$LINENO] [$IFACE] radio-apply: assoc timeout (state=${WPA_STATE:-unknown})"
+    # 롤백의 wpa_cli 가 지난 마감에 막히지 않게 먼저 푼다.
+    unset WIFI_WPA_DEADLINE_MS
+    connect_event_monitor_cleanup
+    if [ -z "$ASSOC_OK" ]; then
+        WPA_STATE="$RADIO_LAST_STATE"
+        if [ -n "${RADIO_EVENT_CHECK:-}" ] && [ "$WPA_STATE" = "COMPLETED" ]; then
+            RADIO_HINT=$(wifi_wpa_child_call radio_apply_freq_hint "$IFACE" "$RADIO_LAST_ID" "$RADIO_LAST_FREQ")
+            echo "Error: no new association confirmed within ${ASSOC_TIMEOUT}s — still COMPLETED but no CONNECTED event after reassociate (new capabilities are not on the link)" >&2
+            if [ -n "$RADIO_HINT" ]; then
+                echo "       $RADIO_HINT — wpa_supplicant will not reassociate to this AP; fix freq_list and retry" >&2
+            fi
+            wifi_wpa_run_child logger -p local0.err "[$tag:$LINENO] [$IFACE] radio-apply: no new association confirmed (state=COMPLETED, no CONNECTED event)${RADIO_HINT:+; $RADIO_HINT}"
+        else
+            echo "Error: association not completed within ${ASSOC_TIMEOUT}s (state=${WPA_STATE:-unknown})" >&2
+            wifi_wpa_run_child logger -p local0.err "[$tag:$LINENO] [$IFACE] radio-apply: assoc timeout (state=${WPA_STATE:-unknown})"
+        fi
         rollback_radio_live "$IFACE"
         echo "(previous settings restored; staged changes kept — fix and retry radio-apply, or radio-discard)" >&2
         exit 8
