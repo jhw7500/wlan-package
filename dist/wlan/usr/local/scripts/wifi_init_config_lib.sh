@@ -482,7 +482,9 @@ wifi_change_guard_acquire() {
     local iface="$1" mode="${2:-shared}" run_dir="${WIFI_RUN_DIR:-/run/wifi}"
     command -v flock >/dev/null 2>&1 || return 1
     [ -d "$run_dir" ] || mkdir -p "$run_dir" || return 1
-    exec 6>"$run_dir/${iface}.change.lock" || return 1
+    # POSIX sh(opc_wlan_apply.sh)는 특수 내장 exec 의 리다이렉션 실패에 셸째 끝난다.
+    # command 를 붙이면 실패를 돌려받는다(#507). 아래 잠금들도 같다.
+    command exec 6>"$run_dir/${iface}.change.lock" || return 1
     case "$mode" in
         exclusive) ( exec 7>&- 8>&- 9>&-; flock -n -x 6 ) ;;
         shared) ( exec 7>&- 8>&- 9>&-; flock -n -s 6 ) ;;
@@ -497,7 +499,7 @@ wifi_wpa_conf_lock_acquire() {
     command -v flock >/dev/null 2>&1 || return 1
     [ -d "$run_dir" ] || mkdir -p "$run_dir" || return 1
     lock_file="$run_dir/${iface}.wpa-conf.lock"
-    exec 9>"$lock_file" || return 1
+    command exec 9>"$lock_file" || return 1
     if [ "$mode" = try ]; then
         ( exec 6>&- 7>&- 8>&-; flock -n -x 9 )
     else
@@ -521,12 +523,40 @@ wifi_wpa_monotonic_ms() {
 
 # Radio writers use one JSON file for both interfaces. Keep FD 8 on the
 # transaction owner only, after the per-interface conf/transition locks.
+# 0=잡음, 1=다른 트랜잭션이 잡고 있음, 2=잠금을 준비하지 못함(#507). 2 의 원인은
+# WIFI_RADIO_JSON_LOCK_ERROR 에 둔다. flock 이 1 밖의 값으로 끝나면(util-linux 의 다른 오류)
+# 충돌이 아니므로 2 다. 호출부는 wifi_radio_json_lock_failure 로 알린다.
 wifi_radio_json_lock_acquire() {
-    local run_dir="${WIFI_RUN_DIR:-/run/wifi}"
-    command -v flock >/dev/null 2>&1 || return 1
-    wifi_wpa_run_child mkdir -p "$run_dir" || return 1
-    exec 8>"$run_dir/radio-json.lock" || return 1
+    local run_dir="${WIFI_RUN_DIR:-/run/wifi}" rc
+    WIFI_RADIO_JSON_LOCK_ERROR=""
+    if ! command -v flock >/dev/null 2>&1; then
+        WIFI_RADIO_JSON_LOCK_ERROR="flock not found"
+        return 2
+    fi
+    if ! wifi_wpa_run_child mkdir -p "$run_dir"; then
+        WIFI_RADIO_JSON_LOCK_ERROR="cannot create $run_dir"
+        return 2
+    fi
+    if ! command exec 8>"$run_dir/radio-json.lock"; then
+        WIFI_RADIO_JSON_LOCK_ERROR="cannot open $run_dir/radio-json.lock"
+        return 2
+    fi
     ( exec 6>&- 7>&- 9>&-; flock -n -x 8 )
+    rc=$?
+    case "$rc" in
+        0|1) return "$rc" ;;
+    esac
+    WIFI_RADIO_JSON_LOCK_ERROR="flock failed (exit $rc)"
+    return 2
+}
+
+# wifi_radio_json_lock_acquire 의 실패 rc 를 알리는 문구. 충돌(1)만 busy 라고 쓴다(#507).
+wifi_radio_json_lock_failure() {
+    if [ "$1" = 1 ]; then
+        printf '%s' "radio JSON transaction busy"
+    else
+        printf 'radio JSON lock unavailable (%s)' "${WIFI_RADIO_JSON_LOCK_ERROR:-unknown}"
+    fi
 }
 
 # Replace the current child shell with an external command.  Direct command
@@ -605,7 +635,7 @@ wifi_scan_transition_lock_acquire() {
     command -v flock >/dev/null 2>&1 || return 1
     [ -d "$run_dir" ] || wifi_wpa_run_child mkdir -p "$run_dir" || return 1
     lock_file="$run_dir/${iface}.scan-transition.lock"
-    exec 7>"$lock_file" || return 1
+    command exec 7>"$lock_file" || return 1
     ( exec 9>&-; exec 6>&- 8>&-; flock -w "$timeout" -x 7 )
 }
 

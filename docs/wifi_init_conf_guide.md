@@ -1328,7 +1328,8 @@ wifi 0 antcfg off           # enabled 만 false (on 은 enabled 만 true)
 - 인터페이스가 꺼져 있으면(`.<iface>.enabled` 가 true 가 아님, 템플릿 기본 mlan1) `wifi_init` 이
   라디오 기본값을 건너뛰므로, 켤 때까지 적용되지 않는다는 안내를 낸다.
 - 설정은 `radio-json.lock` 을 잡고 기록한다. OPC·라디오 CLI 가 같은 파일을 쓰는 중이면
-  JSON 을 바꾸지 않고 실패한다.
+  JSON 을 바꾸지 않고 `radio JSON transaction busy` 로 실패한다. 잠금 파일을 열 수 없는 등
+  잠금을 준비하지 못하면 `radio JSON lock unavailable (<원인>)` 으로 실패한다(radio-apply·OPC 도 같은 문구).
 
 ### 11.4c antcfgnss - 광고 NSS intent (user_htstream)
 

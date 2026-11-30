@@ -388,6 +388,8 @@ exec 5>"$WIFI_RUN_DIR/radio-json.lock"
 flock -x 5
 snap; run 0 nss 2
 check "J1 nss SET is refused while the radio JSON lock is held" refused
+check "J1 says the transaction is busy" \
+    has_line "Error: radio JSON transaction busy; mlan0.antcfgnss not changed"
 snap; run 0 antcfg off
 check "J2 antcfg off is refused while the radio JSON lock is held" refused
 snap; run 0 nss
@@ -395,6 +397,15 @@ check "J3 nss GET does not need the radio JSON lock" rc_is 0
 exec 5>&-
 snap; run 0 nss 2
 check "J4 nss SET works again once the lock is released" rc_is 0
+# #507: 잠금 충돌만 busy 다. 잠금 파일을 열 수 없으면 원인을 알린다. 디렉터리·flock 실패는 nss 가
+# 먼저 잡는 change guard 에서 걸리므로 wifi_init_config_test.sh 가 함수 단위로 본다.
+fresh; rm -f "$WIFI_RUN_DIR/radio-json.lock"; mkdir "$WIFI_RUN_DIR/radio-json.lock"
+snap; run 0 nss 2
+check "J5 nss SET is refused when the radio JSON lock cannot be opened" refused
+check "J5 names the lock file instead of calling it busy" \
+    has_line "Error: radio JSON lock unavailable (cannot open $WIFI_RUN_DIR/radio-json.lock); mlan0.antcfgnss not changed"
+check "J5 does not say busy" lacks_text "transaction busy"
+rmdir "$WIFI_RUN_DIR/radio-json.lock"
 
 # ===== K. 꺼진 인터페이스는 wifi_init 이 라디오 기본값을 건너뛴다 — 적용되지 않는다고 알린다 =====
 N_MLAN1_DISABLED="Note: mlan1 is disabled (.mlan1.enabled is not true); wifi_init skips its radio defaults, so this setting is applied only after the interface is enabled"

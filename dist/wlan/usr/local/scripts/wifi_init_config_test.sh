@@ -1419,6 +1419,54 @@ else
 fi
 rm -rf "$_he_tmpd"
 
+# ===== #507: radio JSON 잠금은 충돌(1)과 준비 실패(2, 원인)를 가른다 =====
+# 진입점(nss·radio-apply·OPC)은 같은 run 디렉터리·flock 을 쓰는 앞 잠금에서 먼저 걸리므로,
+# 디렉터리·flock 실패는 함수 단위로 고정한다. 별도 프로세스라 fd 8·PATH 가 새지 않는다.
+_rj_tmpd=$(mktemp -d)
+rj_probe() { # $1=run dir, $2=normal|flock65|noflock → "rc=N reason=R text=T"
+    bash -c '
+        . "$1"
+        export WIFI_RUN_DIR="$2"
+        case "$3" in
+            flock65) mkdir -p "$4/stub" && printf "#!/bin/sh\nexit 65\n" > "$4/stub/flock" \
+                       && chmod +x "$4/stub/flock" && PATH="$4/stub:$PATH" ;;
+            noflock) mkdir -p "$4/nobin" && ln -sf "$(command -v mkdir)" "$4/nobin/mkdir" && PATH="$4/nobin" ;;
+        esac
+        rc=0
+        wifi_radio_json_lock_acquire || rc=$?
+        printf "rc=%s reason=%s text=%s\n" "$rc" "$WIFI_RADIO_JSON_LOCK_ERROR" \
+            "$([ "$rc" = 0 ] || wifi_radio_json_lock_failure "$rc")"
+    ' _ "$LIB" "$1" "$2" "$_rj_tmpd"
+}
+mkdir -p "$_rj_tmpd/run-ok"
+expect_equal "radio JSON lock: a free lock → 0" \
+    "$(rj_probe "$_rj_tmpd/run-ok" normal)" "rc=0 reason= text="
+mkdir -p "$_rj_tmpd/run-busy"
+flock "$_rj_tmpd/run-busy/radio-json.lock" -c 'sleep 5' &
+_rj_holder=$!
+sleep 0.2
+expect_equal "radio JSON lock: held by another transaction → 1 busy" \
+    "$(rj_probe "$_rj_tmpd/run-busy" normal)" "rc=1 reason= text=radio JSON transaction busy"
+kill "$_rj_holder" 2>/dev/null || true
+wait "$_rj_holder" 2>/dev/null || true
+mkdir -p "$_rj_tmpd/run-dir/radio-json.lock"
+expect_equal "radio JSON lock: an unopenable lock file → 2 with its path" \
+    "$(rj_probe "$_rj_tmpd/run-dir" normal 2>/dev/null)" \
+    "rc=2 reason=cannot open $_rj_tmpd/run-dir/radio-json.lock text=radio JSON lock unavailable (cannot open $_rj_tmpd/run-dir/radio-json.lock)"
+: > "$_rj_tmpd/file"
+expect_equal "radio JSON lock: a run directory that cannot be created → 2" \
+    "$(rj_probe "$_rj_tmpd/file/run" normal 2>/dev/null)" \
+    "rc=2 reason=cannot create $_rj_tmpd/file/run text=radio JSON lock unavailable (cannot create $_rj_tmpd/file/run)"
+mkdir -p "$_rj_tmpd/run-65"
+expect_equal "radio JSON lock: a flock error other than a conflict → 2" \
+    "$(rj_probe "$_rj_tmpd/run-65" flock65)" \
+    "rc=2 reason=flock failed (exit 65) text=radio JSON lock unavailable (flock failed (exit 65))"
+mkdir -p "$_rj_tmpd/run-noflock"
+expect_equal "radio JSON lock: no flock → 2" \
+    "$(rj_probe "$_rj_tmpd/run-noflock" noflock)" \
+    "rc=2 reason=flock not found text=radio JSON lock unavailable (flock not found)"
+rm -rf "$_rj_tmpd"
+
 echo "PASS: $PASS_COUNT"
 echo "FAIL: $FAIL_COUNT"
 

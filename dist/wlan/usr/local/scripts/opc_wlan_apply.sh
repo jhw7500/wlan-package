@@ -133,8 +133,12 @@ fi
 wifi_scan_transition_lock_acquire "$IFACE" \
     || { echo "opc_wlan_apply: failed to lock scan transition for $IFACE" >&2; exit 4; }
 if [ -n "$MODE$BW" ]; then
-    wifi_radio_json_lock_acquire \
-        || { echo "opc_wlan_apply: radio JSON transaction busy" >&2; exit 4; }
+    wifi_radio_json_lock_acquire
+    JSON_LOCK_RC=$?
+    if [ "$JSON_LOCK_RC" -ne 0 ]; then
+        echo "opc_wlan_apply: $(wifi_radio_json_lock_failure "$JSON_LOCK_RC")" >&2
+        exit 4
+    fi
 fi
 
 # boot snapshot Mode A 또는 실제 다중블록 conf는 SSID 일괄교체가 기본 SSID를
