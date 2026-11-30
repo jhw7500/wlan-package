@@ -956,7 +956,7 @@ fallback이 활성화된 경우 새 연결 예산은 기본 15초(1~15), 복원 
 - 빈 문자열과 `"none"`은 "사용 안 함"이라는 유효한 설정이므로 게이트를 거치지 않고 그대로 보존한다.
 - **되살릴 수 없는 값(없는 파일, 할당 불가 MAC)은 보존하지 않고 템플릿 기본값을 남긴다** (`logger.warn`). 공장 초기화가 고장을 이월하지 않게 하기 위함이며, 특히 `MOD_PARA`가 없는 파일을 가리키면 `moal` insmod가 실패해 무선이 아예 올라오지 않는다.
 - **선택된 production CAL은 `wifi_cal_backup.sh reset`에서 형식까지 재검증한다.** custom marker가 있으면 정상 active/backup을 유지하고 active 손상 시 backup에서 복구하며, 둘 다 손상되면 reset을 실패시켜 reboot을 막는다. 선택되지 않은 custom CAL(active/backup/marker)은 제거하고, package 이름의 CAL은 독립 `/opt/wlan/config/wlan/` baseline으로 active와 `.bak`을 함께 재시드해 과거 bytes가 부활하지 않게 한다.
-- **`.mac`은 `base`만 보존하고 `target`은 초기화된다.** `base`는 유닛의 기준 MAC(`write_mac.sh` / `eth_mac_get.sh`가 기록)이지만 `target`은 `wifi mac <iface> target <MAC>`으로 정하는 런타임 설정이다. 리셋 후 `resolve_mac`은 `dynamic → target → base` 순으로 폴백하므로 보존된 `base`가 쓰인다. 함께 초기화되는 `.link` 파일은 다음 부팅에 `resolve_mac` → `update_mac.sh` 경로로 `base`에서 다시 만들어진다(`.link` 정리 절차는 [공장 초기화의 `.link` 정리](#클론-mac-잔재--mac_clone_require_peer) 참고).
+- **`.mac`은 `base`만 보존하고 `target`은 초기화된다.** `base`는 유닛의 기준 MAC(`wifi <iface> mac base <MAC>` 이 부르는 `write_mac.sh`가 기록)이지만 `target`은 `wifi <iface> mac target <MAC>`으로 정하는 런타임 설정이다. 리셋 후 `resolve_mac`은 `dynamic → target → base` 순으로 폴백하므로 보존된 `base`가 쓰인다. 함께 초기화되는 `.link` 파일은 다음 부팅에 `resolve_mac` → `update_mac.sh` 경로로 `base`에서 다시 만들어진다(`.link` 정리 절차는 [공장 초기화의 `.link` 정리](#클론-mac-잔재--mac_clone_require_peer) 참고).
 - 위 10개를 제외한 나머지 키(`STANDARD`, `connect_threshold`, `.wbridge.*`, `.mac.*.target` 등)는 종전대로 전부 템플릿 값으로 초기화된다.
 - 테스트: `wifi_conf_preserve_test.sh` (하드웨어/root 불필요)
 

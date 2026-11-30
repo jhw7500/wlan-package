@@ -251,7 +251,6 @@ usr/local/scripts/comment_line.sh
 usr/local/scripts/devinfo_record.py
 usr/local/scripts/diag-9098-11ax.sh
 usr/local/scripts/emmc_fdisk.sh
-usr/local/scripts/eth_mac_get.sh
 usr/local/scripts/factory_reset.sh
 usr/local/scripts/fake-hwclock.sh
 usr/local/scripts/file_manager.sh
