@@ -51,7 +51,12 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **postinst 의 설정 마이그레이션 세 곳이 바꿀 것이 없으면 설치본을 다시 쓰지 않고 바꿨다는 로그도 남기지 않는다**(#507, SemVer patch)
   - `migrate_product_antcfg`·`normalize_legacy_mcs_tier`·`cleanup_retired_roaming_keys` 는 결과가 설치본과 같아도 늘 다시 쓰고 `migrated product antcfg compatibility values` 같은 로그를 남겼다. 이미 이전된 기기를 재설치할 때마다 마이그레이션이 일어난 것처럼 보였다.
   - 이제 새 결과를 설치본과 비교해(`jq -S -c`, 객체 키 순서 무관) 같으면 건너뛴다. 비교하지 못하면 종전대로 쓴다. 바꿀 값이 있을 때의 동작과 로그는 그대로다. 설치본의 권한은 바로 앞 `json_merge` 가 다시 쓸 때 맞춘다.
+  - antcfg 는 이 비교만으로 멈추지 않았다. 템플릿의 빈 `mlan1.antcfg.verify` 를 `json_merge` 가 설치마다 다시 넣고 `wifi_fw_migrate_product_antcfg_json` 이 지워 결과가 늘 달랐다. 템플릿에서 이 빈 `verify` 를 뺐다. 빈 `verify` 가 남은 설치본은 다음 설치 때 한 번 정리되고, 그 뒤로는 다시 쓰지 않는다.
+  - 공장초기화는 템플릿을 그대로 복사하고 마이그레이션을 거치지 않는다. 지금까지는 그 뒤 mlan1 antcfg 를 켜면 빈 `verify` 가 검증에 걸려, 다음 패키지 설치가 지우기 전까지 부팅이 SET 을 건너뛰었다(`invalid antcfg section`). 이제는 `verify` 가 없어 SET 뒤 GET 을 로그로 남기는 종전 동작이다. imx93 은 제품 스캔 프로파일이 mlan1 antcfg 활성을 막는다.
+  - `scripts/gen_config_defaults.py` 의 handoff 허용목록에서 `mlanN.antcfg.verify.*` 를 뺐다. 템플릿에 `antcfg.verify` 가 다시 들어오면 `--check` 가 실패한다.
 - **테스트**: `wifi_fw_config_test.sh` 가 postinst 의 세 함수 원문을 꺼내 돌린다. 이미 이전된 설치본은 inode·내용이 그대로이고 로그가 없는지, 바꿀 값이 있으면 다시 쓰고 로그를 남기는지 본다.
+  - `JSON_MERGE_JQ`·`json_merge` 원문으로 출하 템플릿을 실제 설치 순서대로 두 번 설치한다. 두 번째 설치에서 세 마이그레이션 모두 호출 앞뒤로 쓰지도 기록하지도 않는지(imx93·imx8mm), 빈 `verify` 가 남은 설치본은 한 번만 다시 쓰는지, antcfg 마이그레이션이 템플릿의 경로를 지우지 않는지 본다.
+  - `wifi_nss_antcfg_test.sh` 의 E5 는 빈 `verify` 를 직접 넣어 시험한다.
 
 ## 0.8.10 (2026-11-29)
 

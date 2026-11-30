@@ -200,16 +200,12 @@ def header_candidates(header_text, tops):
 # handoff §3 에 행이 없어도 되는 템플릿 leaf (mlanN 정규화 경로 문자열).
 # 항목을 늘릴 땐 왜 WebUI 인수인계에서 빼는지 사유를 함께 적을 것.
 HANDOFF_COVERAGE_ALLOWLIST = {
-    # antcfg/antcfgnss 의 검증·위임 계약 필드. §3 에 대표 요약 행이 이미 있고
-    # (`antcfg.verify.*` / `antcfgnss.verify.user_htstream`), 전부 UI편집=no 라
-    # 낱개 행을 더 실어도 WebUI
-    # 인수인계에 보탬이 없다. 게다가 이 leaf 들은 mlan0/mlan1 한쪽에만 존재해서
-    # (mlan0 = antcfgnss.verify, mlan1 = antcfg.verify)
-    # `mlan0=X / mlan1=(없음)` 을 적을 셀 포맷이 §3 에 없다.
+    # antcfgnss 의 검증 계약 필드. §3 에 대표 요약 행(`antcfgnss.verify.user_htstream`)이 이미 있고
+    # UI편집=no 라 낱개 행을 더 실어도 WebUI 인수인계에 보탬이 없다. 게다가 이 leaf 는 mlan0 에만
+    # 있어서 `mlan0=X / mlan1=(없음)` 을 적을 셀 포맷이 §3 에 없다.
     # 템플릿의 iface 비대칭이 해소되면 여기서 빼고 §3 에 정식 행으로 실을 것.
-    "mlanN.antcfg.verify.physical_rx",
-    "mlanN.antcfg.verify.physical_tx",
-    "mlanN.antcfg.verify.user_htstream",
+    # `antcfg.verify.*` 는 여기 두지 않는다 — 템플릿에 들어가면 json_merge 가 설치마다 다시 넣고
+    # 제품 antcfg 마이그레이션이 지워 재설치마다 설정을 다시 쓴다(#507). 이 검사가 그걸 막는다.
     "mlanN.antcfgnss.verify.user_htstream",
 }
 # 템플릿에 의도적으로 없는 런타임 생성 필드. 이 목록 밖의 미해결 표 행은 typo/유령

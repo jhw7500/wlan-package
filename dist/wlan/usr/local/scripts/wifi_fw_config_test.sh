@@ -798,6 +798,70 @@ pi_case "postinst roaming cleanup, retired key present" cleanup_retired_roaming_
     "removed retired roaming keys"
 expect_eq "postinst roaming cleanup, retired key present: key removed" false \
     "$(jq -r '.mlan0.roaming | has("LOAD_BASED_ROAM")' "$PI_FILE")"
+
+# ===== 실제 설치 순서(json_merge → 세 마이그레이션)에서도 재설치가 쓰지도 기록하지도 않는다(#507) =====
+# 위 경우들은 json_merge 를 거치지 않는다. postinst 는 json_merge 로 템플릿을 설치본에 깊게 병합한 뒤
+# 마이그레이션을 부르므로, 템플릿이 마이그레이션이 지우는 키를 가지면 병합이 매번 되살리고
+# 마이그레이션이 매번 지워 같은 내용을 다시 쓴다. json_merge 는 내용이 같아도 매번 다시 쓰므로
+# 판정은 마이그레이션 호출마다 그 직전·직후로 한다. 출하 템플릿과 postinst 원문을 쓴다.
+{
+    sed -n "/^JSON_MERGE_JQ='/,/^'\$/p" "$POSTINST"
+    pi_fn json_merge
+} | sed "s#$PI_LIB_PATH#$LIB#g" >> "$PI_DEFS"
+expect_eq "postinst JSON_MERGE_JQ extracted" "1 1" \
+    "$(grep -c "^JSON_MERGE_JQ='" "$PI_DEFS") $(grep -c 'def cpaths' "$PI_DEFS")"
+grep -q '^json_merge() {' "$PI_DEFS" \
+    && pass "postinst function extracted: json_merge" \
+    || fail "postinst function extracted: json_merge"
+
+# pi_install <설치본> <보드>: json_merge 와 세 마이그레이션을 postinst 순서로 돌리고, 마이그레이션마다
+# "<함수> kept|rewritten <로그 줄 수>" 를 한 줄씩 출력한다.
+pi_install() {
+    local file="$1" board="$2" fn log ino0 ino1 sum0 sum1
+    pi_run "$file.merge.log" json_merge "$TEMPLATE" "$file" || { echo "json_merge failed"; return 1; }
+    for fn in migrate_product_antcfg normalize_legacy_mcs_tier cleanup_retired_roaming_keys; do
+        log="$file.$fn.log"
+        : > "$log"
+        ino0=$(stat -c %i "$file"); sum0=$(sha256sum < "$file")
+        if [ "$fn" = migrate_product_antcfg ]; then
+            pi_run "$log" "$fn" "$file" "$board"
+        else
+            pi_run "$log" "$fn" "$file"
+        fi
+        ino1=$(stat -c %i "$file"); sum1=$(sha256sum < "$file")
+        if [ "$ino0" = "$ino1" ] && [ "$sum0" = "$sum1" ]; then
+            printf '%s kept %s\n' "$fn" "$(wc -l < "$log")"
+        else
+            printf '%s rewritten %s\n' "$fn" "$(wc -l < "$log")"
+        fi
+    done
+}
+for _board in imx93 imx8mm; do
+    _dir="$WORK/pi-order/$_board"
+    mkdir -p "$_dir"
+    pi_install "$_dir/wifi_init_conf.json" "$_board" > "$_dir/install1.txt"
+    pi_install "$_dir/wifi_init_conf.json" "$_board" > "$_dir/install2.txt"
+    for _fn in migrate_product_antcfg normalize_legacy_mcs_tier cleanup_retired_roaming_keys; do
+        expect_eq "postinst install order, reinstall ($_board): $_fn keeps the file and logs nothing" \
+            "$_fn kept 0" "$(grep "^$_fn " "$_dir/install2.txt")"
+    done
+done
+_dir="$WORK/pi-order/stale-empty-verify"
+mkdir -p "$_dir"
+jq '.mlan1.antcfg.verify = {physical_tx: "", physical_rx: "", user_htstream: ""}' \
+    "$WORK/pi-order/imx93/wifi_init_conf.json" > "$_dir/wifi_init_conf.json"
+pi_install "$_dir/wifi_init_conf.json" imx93 > "$_dir/install1.txt"
+pi_install "$_dir/wifi_init_conf.json" imx93 > "$_dir/install2.txt"
+expect_eq "postinst install order, stale empty mlan1 verify: antcfg rewrites once" \
+    "migrate_product_antcfg rewritten 1" "$(grep '^migrate_product_antcfg ' "$_dir/install1.txt")"
+expect_eq "postinst install order, stale empty mlan1 verify: then settles" \
+    "migrate_product_antcfg kept 0" "$(grep '^migrate_product_antcfg ' "$_dir/install2.txt")"
+# 템플릿이 마이그레이션이 지우는 경로를 가지면 위의 왕복이 생긴다. 어느 경로가 문제인지 바로 보이게 한다.
+for _board in imx93 imx8mm; do
+    expect_eq "antcfg migration removes no path of the shipped template ($_board)" '[]' \
+        "$(wifi_fw_migrate_product_antcfg_json "$TEMPLATE" "$_board" \
+            | jq -c --slurpfile t "$TEMPLATE" '($t[0] | [path(..)]) - [path(..)]')"
+done
 awk '/wifi_fw_apply_antcfg /{a=NR} /wifi_fw_apply_antcfgnss /{b=NR} END{exit !(a && b && b>a)}' \
     "$WIFI_INIT" \
     && pass "wifi_init applies antcfgnss after antcfg (ordering constraint)" \
