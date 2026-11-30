@@ -840,6 +840,31 @@ export DAEMON_PIDS="$saved_pids"
 [ "$zstate" = Z ]
 check "T69 no_stray_daemon ignores an exited-but-unreaped zombie (state=${zstate:-none})" 0 "$zrc" $?
 
+# T70·T71(#507): radio JSON 잠금 — 다른 트랜잭션이 잡고 있으면 busy, 잠금 파일을 열 수 없으면
+# 원인을 알린다. 둘 다 live 호출 전에 exit 9 로 멈춘다.
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+mkdir -p "$WIFI_RUN_DIR"
+flock "$WIFI_RUN_DIR/radio-json.lock" -c 'sleep 10' &
+_holder=$!
+sleep 0.1
+: > "$CALL_LOG"
+out=$(bash "$WIFI_SH" 0 radio-apply 5 2>&1); rc=$?
+kill "$_holder" 2>/dev/null || true
+wait "$_holder" 2>/dev/null || true
+printf '%s\n' "$out" | grep -qx 'Error: radio JSON transaction busy' && [ ! -s "$CALL_LOG" ]
+check "T70 held radio JSON lock → 9 busy before live calls" 9 "$rc" $?
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+rm -f "$WIFI_RUN_DIR/radio-json.lock"
+mkdir -p "$WIFI_RUN_DIR/radio-json.lock"
+: > "$CALL_LOG"
+out=$(bash "$WIFI_SH" 0 radio-apply 5 2>&1); rc=$?
+rmdir "$WIFI_RUN_DIR/radio-json.lock"
+printf '%s\n' "$out" | grep -qx "Error: radio JSON lock unavailable (cannot open $WIFI_RUN_DIR/radio-json.lock)" \
+  && ! printf '%s\n' "$out" | grep -q 'transaction busy' && [ ! -s "$CALL_LOG" ]
+check "T71 unopenable radio JSON lock → 9 with the cause, not busy" 9 "$rc" $?
+
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" = "0" ]

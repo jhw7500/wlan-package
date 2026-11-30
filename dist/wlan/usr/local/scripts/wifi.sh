@@ -252,9 +252,11 @@ fwcfg_update() {
     fi
     # OPC·라디오 CLI 도 이 파일을 읽고 고쳐 쓴다(FD8 radio-json.lock). 읽기~기록 구간이 겹치면
     # 한쪽 변경이 사라지므로 같은 잠금을 잡는다(비차단, 프로세스 끝까지 유지).
-    if ! wifi_radio_json_lock_acquire; then
+    wifi_radio_json_lock_acquire
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
         exec 8>&-
-        echo "Error: radio JSON transaction busy; $IFACE.$section not changed" >&2
+        echo "Error: $(wifi_radio_json_lock_failure "$rc"); $IFACE.$section not changed" >&2
         return 1
     fi
     tmp=$(safe_tmp_for "$WIFI_INIT_CONF_JSON") || return 1
@@ -2340,7 +2342,7 @@ radio_apply_freq_hint() { # $1 iface, $2 network id, $3 current freq
 # 두 키를 별도 호출로 쓰면 첫 키만 기록되고 둘째가 실패하는 부분 커밋
 # 윈도우가 생기므로 한 번에 기록한다.
 update_json_radio() {
-    local iface="$1" mode="$2" bw="$3" tmp filter own_json_lock=0
+    local iface="$1" mode="$2" bw="$3" tmp filter own_json_lock=0 lock_rc
     [ -z "$mode" ] && [ -z "$bw" ] && return 0
     if [ ! -f "$WIFI_INIT_CONF_JSON" ]; then
         echo "Error: $WIFI_INIT_CONF_JSON not found" >&2
@@ -2353,9 +2355,11 @@ update_json_radio() {
     # radio-apply already owns FD8 before reading/applying settings. Other
     # direct callers acquire the same lock here before their JSON read.
     if [ "${RADIO_JSON_LOCKED:-0}" != 1 ]; then
-        if ! wifi_radio_json_lock_acquire; then
+        wifi_radio_json_lock_acquire
+        lock_rc=$?
+        if [ "$lock_rc" -ne 0 ]; then
             exec 8>&-
-            echo "Error: radio JSON transaction busy" >&2
+            echo "Error: $(wifi_radio_json_lock_failure "$lock_rc")" >&2
             return 1
         fi
         own_json_lock=1
@@ -5979,8 +5983,10 @@ case "$2" in
         echo "Error: scan/association transition busy for $IFACE" >&2
         exit 6
     fi
-    if ! wifi_radio_json_lock_acquire; then
-        echo "Error: radio JSON transaction busy" >&2
+    wifi_radio_json_lock_acquire
+    _json_lock_rc=$?
+    if [ "$_json_lock_rc" -ne 0 ]; then
+        echo "Error: $(wifi_radio_json_lock_failure "$_json_lock_rc")" >&2
         exit 9
     fi
     RADIO_JSON_LOCKED=1

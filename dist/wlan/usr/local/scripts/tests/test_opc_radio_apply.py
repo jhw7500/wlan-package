@@ -370,10 +370,49 @@ class OpcRadioApplyTests(unittest.TestCase):
         with (run_dir / "radio-json.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             result = self.run_helper("mlan1", "freq", "5180", "mode", "ac", "bw", "40")
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("opc_wlan_apply: radio JSON transaction busy", result.stderr)
         self.assertEqual(self.driver("mlan1"), INITIAL_DRIVER)
         self.assertEqual(self.config.read_bytes(), before)
         self.assertEqual(self.calls(), [])
+
+    def test_unopenable_radio_json_lock_reports_the_cause_without_killing_the_helper(self):
+        # #507: a POSIX sh exits on a failed `exec 8>file`. The helper must keep
+        # control, refuse with its exit code, and say why instead of "busy".
+        run_dir = Path(self.env["WIFI_RUN_DIR"])
+        (run_dir / "radio-json.lock").mkdir(parents=True)
+        before = self.config.read_bytes()
+        result = self.run_helper("mlan1", "freq", "5180", "mode", "ac", "bw", "40")
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("opc_wlan_apply: radio JSON lock unavailable (cannot open "
+                      + str(run_dir / "radio-json.lock") + ")", result.stderr)
+        self.assertNotIn("transaction busy", result.stderr)
+        self.assertEqual(self.driver("mlan1"), INITIAL_DRIVER)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_unopenable_interface_locks_fail_with_their_message_instead_of_killing_the_helper(self):
+        # #507: the same POSIX sh exit applied to every lock the helper opens.
+        cases = (("mlan1.change.lock", "opc_wlan_apply: configuration/connection change busy for mlan1"),
+                 ("mlan1.wpa-conf.lock", "opc_wlan_apply: failed to lock "),
+                 ("mlan1.scan-transition.lock", "opc_wlan_apply: failed to lock scan transition for mlan1"))
+        run_dir = Path(self.env["WIFI_RUN_DIR"])
+        for name, message in cases:
+            with self.subTest(lock=name):
+                lock = run_dir / name
+                lock.mkdir(parents=True)
+                try:
+                    before = self.config.read_bytes()
+                    profile_before = self.profile("mlan1").read_text()
+                    result = self.run_helper("mlan1", "freq", "5180", "mode", "ac", "bw", "40")
+                    self.assertEqual(result.returncode, 4, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(self.driver("mlan1"), INITIAL_DRIVER)
+                    self.assertEqual(self.config.read_bytes(), before)
+                    self.assertEqual(self.profile("mlan1").read_text(), profile_before)
+                    self.assertEqual(self.calls(), [])
+                finally:
+                    lock.rmdir()
 
     def test_mode_only_revalidates_concurrent_frequency_change_under_conf_lock(self):
         run_dir = Path(self.env["WIFI_RUN_DIR"])
