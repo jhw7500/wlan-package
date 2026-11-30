@@ -755,6 +755,16 @@ json_merge() {
   fi
 }
 
+# 새 JSON($1)이 설치본($2)과 내용이 같으면(객체 키 순서 무관) 0 을 돌려준다. 비교하지 못하면 1 을
+# 돌려 호출부가 종전대로 쓰게 한다. 마이그레이션이 바꿀 것이 없는데도 설치본을 다시 쓰고
+# "바꿨다"는 로그를 남기지 않게 한다(#507).
+json_content_unchanged() {
+  local new cur
+  new=$(printf '%s\n' "$1" | jq -S -c . 2>/dev/null) || return 1
+  cur=$(jq -S -c . "$2" 2>/dev/null) || return 1
+  [ -n "$new" ] && [ "$new" = "$cur" ]
+}
+
 migrate_product_antcfg() {
   local active="$1" board_type="${2:-imx93}" migrated
   [ -f "$active" ] || return 0
@@ -772,6 +782,7 @@ migrate_product_antcfg() {
     logger -p local0.err "[$tag:$LINENO] [$KEY] product antcfg migration failed"
     return 1
   }
+  json_content_unchanged "$migrated" "$active" && return 0
   atomic_json_install "$migrated" "$active" || {
     logger -p local0.err "[$tag:$LINENO] [$KEY] migrated antcfg config commit failed"
     return 1
@@ -844,6 +855,7 @@ normalize_legacy_mcs_tier() {
     logger -p local0.err "[$tag:$LINENO] [$KEY] legacy numeric MCS normalization failed"
     return 1
   }
+  json_content_unchanged "$normalized" "$active" && return 0
   atomic_json_install "$normalized" "$active" || {
     logger -p local0.err "[$tag:$LINENO] [$KEY] normalized MCS config commit failed"
     return 1
@@ -887,6 +899,10 @@ cleanup_retired_roaming_keys() {
       .mlan1.roaming.POST_ROAM_ARP_OPTIMIZATION
     )' \
     "$active" > "$tmp"; then
+    if json_content_unchanged "$(cat "$tmp")" "$active"; then
+      rm -f "$tmp"
+      return 0
+    fi
     chmod 0644 "$tmp"
     chown root:root "$tmp" 2>/dev/null || true
     mv "$tmp" "$active"

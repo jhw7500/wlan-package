@@ -698,6 +698,106 @@ expect_rc "imx8 skips imx93-only product scan profile" 0 \
 grep -q 'migrate_product_antcfg /usr/local/etc/wifi_init_conf.json "$BOARD_TYPE" || exit 1' "$POSTINST" \
     && pass "postinst gates product antcfg migration by detected board" \
     || fail "postinst does not gate product antcfg migration by detected board"
+
+# ===== postinst 마이그레이션 세 곳은 바꿀 것이 없으면 쓰지도 기록하지도 않는다(#507 항목 2) =====
+# json_merge 가 설치마다 설치본을 다시 쓰므로 "쓰기 없음"은 postinst 함수 단위로만 볼 수 있다.
+# postinst 의 함수 원문을 꺼내 돌린다. 바꾸는 것은 lib 경로(호스트에 /usr/local/scripts 가 없다)와
+# chown·sync 대역(root 가 아니면 chown root 가 실패한다)뿐이다. 세 함수 모두 임시 파일을 mv 해
+# 쓰므로 썼다면 inode 가 바뀐다. 바꿀 것이 있는 입력의 경우가 이 검출의 양성 대조다.
+PI_DEFS="$WORK/postinst-migrations.sh"
+PI_LIB_PATH=/usr/local/scripts/wifi_fw_config_lib.sh
+pi_fn() {
+    awk -v head="$1() {" '$0 == head {p = 1} p {print} p && $0 == "}" {exit}' "$POSTINST"
+}
+for _fn in json_content_unchanged atomic_json_install migrate_product_antcfg \
+           normalize_legacy_mcs_tier cleanup_retired_roaming_keys; do
+    pi_fn "$_fn"
+done | sed "s#$PI_LIB_PATH#$LIB#g" > "$PI_DEFS"
+for _fn in atomic_json_install migrate_product_antcfg normalize_legacy_mcs_tier \
+           cleanup_retired_roaming_keys; do
+    grep -q "^$_fn() {" "$PI_DEFS" \
+        && pass "postinst function extracted: $_fn" \
+        || fail "postinst function extracted: $_fn"
+done
+expect_eq "postinst migrations source the repo lib in the test" 2 \
+    "$(grep -c "^  \. $LIB\$" "$PI_DEFS")"
+
+# pi_run <로그 파일> <함수> <인자...>: 대역을 깐 bash 에서 꺼낸 함수를 돌리고 종료 코드를 돌려준다.
+pi_run() {
+    local capture="$1"
+    shift
+    LOGGER_CAPTURE="$capture" bash -c \
+        'tag=postinst; KEY=PKG; chown() { :; }; sync() { :; }; . "$1"; shift; "$@"' \
+        _ "$PI_DEFS" "$@" >/dev/null 2>&1
+}
+# pi_setup <경우> <jq 식>: 템플릿에 식을 적용한 설치본을 경우마다 다른 디렉터리에 만든다.
+pi_setup() {
+    local dir="$WORK/pi/$1"
+    mkdir -p "$dir"
+    jq "$2" "$TEMPLATE" > "$dir/wifi_init_conf.json" && printf '%s\n' "$dir/wifi_init_conf.json"
+}
+# pi_case <이름> <함수> <설치본> <바뀌어야 하면 1> <바꿨을 때의 로그 문구> [함수의 나머지 인자...]
+pi_case() {
+    local name="$1" fn="$2" file="$3" changes="$4" msg="$5" log rc ino0 sum0 ino1 sum1
+    shift 5
+    log="$file.logger"
+    : > "$log"
+    ino0=$(stat -c %i "$file"); sum0=$(sha256sum < "$file")
+    pi_run "$log" "$fn" "$file" "$@"
+    rc=$?
+    ino1=$(stat -c %i "$file"); sum1=$(sha256sum < "$file")
+    expect_eq "$name: rc" 0 "$rc"
+    if [ "$changes" = 1 ]; then
+        [ "$ino1" != "$ino0" ] && [ "$sum1" != "$sum0" ] \
+            && pass "$name: rewrites the installed file" \
+            || fail "$name: rewrites the installed file"
+        grep -Fq "$msg" "$log" \
+            && pass "$name: logs the change" \
+            || fail "$name: logs the change"
+    else
+        [ "$ino1" = "$ino0" ] && [ "$sum1" = "$sum0" ] \
+            && pass "$name: leaves the installed file untouched" \
+            || fail "$name: leaves the installed file untouched (inode $ino0 -> $ino1)"
+        [ -s "$log" ] \
+            && fail "$name: logs nothing (got: $(head -n 1 "$log"))" \
+            || pass "$name: logs nothing"
+    fi
+    expect_eq "$name: no temporary file left" 1 \
+        "$(find "$(dirname "$file")" -maxdepth 1 -name 'wifi_init_conf.json*' ! -name '*.logger' | wc -l)"
+}
+
+PI_FILE=$(pi_setup antcfg-done-imx93 '.')
+wifi_fw_migrate_product_antcfg_json "$TEMPLATE" imx93 > "$PI_FILE"
+pi_case "postinst antcfg migration, already migrated (imx93)" migrate_product_antcfg "$PI_FILE" 0 \
+    "migrated product antcfg compatibility values" imx93
+PI_FILE=$(pi_setup antcfg-done-imx8mm '.')
+wifi_fw_migrate_product_antcfg_json "$TEMPLATE" imx8mm > "$PI_FILE"
+pi_case "postinst antcfg migration, already migrated (imx8mm)" migrate_product_antcfg "$PI_FILE" 0 \
+    "migrated product antcfg compatibility values" imx8mm
+PI_FILE=$(pi_setup antcfg-legacy '.mlan0.antcfg = {enabled: true, tx: "0x0101", rx: "0x0101"}')
+pi_case "postinst antcfg migration, legacy physical 1x1" migrate_product_antcfg "$PI_FILE" 1 \
+    "migrated product antcfg compatibility values" imx93
+expect_eq "postinst antcfg migration, legacy physical 1x1: antcfg cleared" 'false  ' \
+    "$(jq -r '.mlan0.antcfg | "\(.enabled) \(.tx) \(.rx)"' "$PI_FILE")"
+
+PI_FILE=$(pi_setup mcs-done '.')
+wifi_fw_normalize_legacy_mcs_json "$TEMPLATE" > "$PI_FILE"
+pi_case "postinst MCS normalization, already normalized" normalize_legacy_mcs_tier "$PI_FILE" 0 \
+    "normalized legacy numeric MCS values"
+PI_FILE=$(pi_setup mcs-legacy '.mlan0.mcs_tier.ht = 7')
+pi_case "postinst MCS normalization, legacy numeric ht" normalize_legacy_mcs_tier "$PI_FILE" 1 \
+    "normalized legacy numeric MCS values"
+expect_eq "postinst MCS normalization, legacy numeric ht: ht is a string" 'string 7' \
+    "$(jq -r '.mlan0.mcs_tier.ht | "\(type) \(.)"' "$PI_FILE")"
+
+PI_FILE=$(pi_setup roam-clean '.')
+pi_case "postinst roaming cleanup, no retired key" cleanup_retired_roaming_keys "$PI_FILE" 0 \
+    "removed retired roaming keys"
+PI_FILE=$(pi_setup roam-retired '.mlan0.roaming.LOAD_BASED_ROAM = true')
+pi_case "postinst roaming cleanup, retired key present" cleanup_retired_roaming_keys "$PI_FILE" 1 \
+    "removed retired roaming keys"
+expect_eq "postinst roaming cleanup, retired key present: key removed" false \
+    "$(jq -r '.mlan0.roaming | has("LOAD_BASED_ROAM")' "$PI_FILE")"
 awk '/wifi_fw_apply_antcfg /{a=NR} /wifi_fw_apply_antcfgnss /{b=NR} END{exit !(a && b && b>a)}' \
     "$WIFI_INIT" \
     && pass "wifi_init applies antcfgnss after antcfg (ordering constraint)" \
