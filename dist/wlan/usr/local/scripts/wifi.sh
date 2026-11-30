@@ -4344,12 +4344,21 @@ case "$2" in
             exit 1
         fi
         INTERVAL_SEC=$((10#$INTERVAL_SEC))
-        jq --argjson v "$INTERVAL_SEC" \
-            --arg iface "$IFACE" \
-            '.[$iface].logger.stat_reset_interval_sec = $v' \
-            "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"
-        mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
-        echo "stat_reset_interval_sec set to ${INTERVAL_SEC}s for $IFACE in $WIFI_INIT_CONF_JSON"
+        # jq 나 mv 가 실패하면(깨진·없는 설정, 임시 파일을 못 씀) 원래 파일을 그대로 두고
+        # 실패를 알린다. 결과를 보지 않고 mv 하면 빈 출력이 설정 파일 전체를 덮었다(#525).
+        # 빈 설정·공백뿐인 설정은 jq 가 아무것도 내지 않고 0 으로 끝나므로 출력이 비었는지도 본다.
+        if jq --argjson v "$INTERVAL_SEC" \
+                --arg iface "$IFACE" \
+                '.[$iface].logger.stat_reset_interval_sec = $v' \
+                "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" \
+           && [ -s "${WIFI_INIT_CONF_JSON}.tmp" ] \
+           && mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"; then
+            echo "stat_reset_interval_sec set to ${INTERVAL_SEC}s for $IFACE in $WIFI_INIT_CONF_JSON"
+        else
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: failed to update stat_reset_interval_sec in $WIFI_INIT_CONF_JSON" >&2
+            exit 1
+        fi
         ;;
       *)
         echo "Usage: wifi <iface> stat reset [mac]"
