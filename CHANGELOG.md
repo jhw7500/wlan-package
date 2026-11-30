@@ -45,7 +45,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **radio JSON 잠금 실패를 원인과 관계없이 busy 로 알리지 않고, `/bin/sh` 의 OPC 헬퍼가 잠금 파일을 열지 못해도 셸째 끝나지 않는다**(#507, SemVer patch)
   - `wifi_radio_json_lock_acquire` 는 flock 없음, run 디렉터리 생성 실패, 잠금 파일 열기 실패, `flock -n` 충돌을 모두 1 로 돌려줬다. 호출부 네 곳(nss·antcfg, radio 커밋, radio-apply, OPC)은 늘 `radio JSON transaction busy` 를 냈다.
   - 이제 충돌은 1, 준비 실패는 2 와 원인(`WIFI_RADIO_JSON_LOCK_ERROR`)이다. flock 이 1 밖의 값으로 끝나면 충돌이 아니므로 2 다. 호출부는 충돌만 busy 로, 그 밖은 `radio JSON lock unavailable (<원인>)` 로 알린다. 종료 코드는 그대로다(radio-apply 9, OPC 4, CLI 1).
-  - 잠금 함수 네 개(change guard·wpa conf·radio JSON·scan transition)가 `exec N>파일` 로 열었다. POSIX sh(`opc_wlan_apply.sh`, dash·busybox sh·sh 로 실행한 bash)는 이 리다이렉션이 실패하면 셸째 끝나 메시지도 종료 코드 4 도 없이 2 로 끝났다. 이제 `command exec` 로 열어 실패를 돌려받는다.
+  - 잠금 함수 네 개(change guard·wpa conf·radio JSON·scan transition)가 `exec N>파일` 로 열었다. POSIX sh(`opc_wlan_apply.sh`, dash·busybox sh·sh 로 실행한 bash)는 이 리다이렉션이 실패하면 셸째 끝나 메시지도 종료 코드 4 도 없이 끝났다(종료 코드는 dash 2, busybox sh 와 sh 로 실행한 bash 1). 이제 `command exec` 로 열어 실패를 돌려받는다.
   - change guard·wpa conf·scan transition 잠금의 실패 문구 구분은 이번 범위가 아니다. 같은 run 디렉터리·flock 문제는 이 앞 잠금들에서 먼저 걸린다.
 - **테스트**: `wifi_init_config_test.sh` 에 radio JSON 잠금 반환값·원인 6가지를, `wifi_nss_antcfg_test.sh` 에 J5(잠금 파일 열기 실패)를, `wifi_radio_test.sh` 에 T70·T71(radio-apply 충돌·열기 실패)을, `test_opc_radio_apply.py` 에 dash 로 돈 헬퍼가 잠금 네 개를 열지 못해도 종료 코드 4 와 문구를 내는 시험을 더했다.
 - **`wifi <iface> roam th`·`roam diff` 가 개행이 붙은 값과 정수 범위를 넘는 긴 숫자를 거부한다**(#520, SemVer patch)
@@ -62,6 +62,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **테스트**: `wifi_fw_config_test.sh` 가 postinst 의 세 함수 원문을 꺼내 돌린다. 이미 이전된 설치본은 inode·내용이 그대로이고 로그가 없는지, 바꿀 값이 있으면 다시 쓰고 로그를 남기는지 본다.
   - `JSON_MERGE_JQ`·`json_merge` 원문으로 출하 템플릿을 실제 설치 순서대로 두 번 설치한다. 두 번째 설치에서 세 마이그레이션 모두 호출 앞뒤로 쓰지도 기록하지도 않는지(imx93·imx8mm), 빈 `verify` 가 남은 설치본은 한 번만 다시 쓰는지, antcfg 마이그레이션이 템플릿의 경로를 지우지 않는지 본다.
   - `wifi_nss_antcfg_test.sh` 의 E5 는 빈 `verify` 를 직접 넣어 시험한다.
+- **문서**: WebUI 인계 문서가 업그레이드 때 비어 있는 `mlan0.antcfgnss` 만 `0x1111` 로 채우고 운영자 값과 `wifi 0 nss off` 는 보존한다고 적고, `antcfgnss.enabled` 의 "imx93 mlan0 `true` 고정" 을 기본값 `true`·`wifi 0 nss off` 로 끌 수 있음으로 고쳤다(#507). 가이드 §11.4b 는 연결 해제 상태 antcfg SET 의 `user_htstream` 재계산을 0.8.10 보드 실측(`0x303 0x303` 뒤 `0x2222`)으로 적고, 연결 중 SET 서술은 현재 드라이버로 확인되지 않았다고 고쳤다.
 
 ## 0.8.10 (2026-11-29)
 
