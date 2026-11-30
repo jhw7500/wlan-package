@@ -331,7 +331,6 @@ dist/wlan/usr/local/scripts/devinfo_record.py
 dist/wlan/usr/local/scripts/diag-9098-11ax.sh
 dist/wlan/usr/local/scripts/emmc_fdisk.sh
 dist/wlan/usr/local/scripts/emmc_test.sh
-dist/wlan/usr/local/scripts/eth_mac_get.sh
 dist/wlan/usr/local/scripts/factory_reset.sh
 dist/wlan/usr/local/scripts/fake-hwclock.sh
 dist/wlan/usr/local/scripts/file_manager.sh

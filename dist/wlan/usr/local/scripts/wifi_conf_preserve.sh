@@ -10,7 +10,7 @@
 #   .global.TXPWRLIMIT_PATH  TX 파워 리밋 파일 fallback
 #   .mlanN.CAL_DATA_CFG      인터페이스별 캘리브레이션 (global보다 우선)
 #   .mlanN.TXPWRLIMIT_PATH   인터페이스별 TX 파워 리밋 (global보다 우선)
-#   .mac.<iface>.base        인터페이스 기준 MAC (write_mac.sh/eth_mac_get.sh가 기록)
+#   .mac.<iface>.base        인터페이스 기준 MAC (write_mac.sh가 기록)
 #
 # .mac은 base만 보존한다. base는 그 유닛의 기준 MAC이지만 target은 `wifi mac <iface> target`로
 # 정하는 런타임 설정이라 초기화 대상이다 (wifi_init.sh resolve_mac: dynamic → target → base).

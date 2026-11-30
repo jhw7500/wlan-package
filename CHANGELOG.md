@@ -75,6 +75,12 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **동작 변경**: 위 두 `DEV_CAP_MASK` 구성에서 부팅·radio-apply·OPC 의 HE 폭 단계가 `11axcfg` 를 부르지 않는다(해당 없음). STANDARD 가 있는 구성(제품 기본)은 그대로다. bw 만 바꾼 radio-apply 의 롤백은 bandcfg 를 SET 하지 않고, bandcfg 를 못 읽었다는 경고도 남기지 않는다.
 - **테스트**: `wifi_init_config_test.sh` 에 해당 없음 사례(공백·탭 값 5가지, bit 10 값 2가지, 5 GHz 를 끈 값의 스냅샷)와 적용 사례(bit 13 만 끈 값, 대문자 `0X`, STANDARD 가 있는 bit 10 값)를 더했다. `wifi_radio_test.sh` 에 T72~T75 를 더했다(bw-only 롤백의 bandcfg SET·경고 없음, mode 경로 복원 실패 출력, mode 경로 SNAP_BAND 경고 보존).
 - **문서**: WebUI 인계 문서의 HE 폭 규칙에 bit 10 과 공백·탭 처리를 적었다.
+- **`wifi <iface> stat interval` 이 설정을 갱신하지 못하면 원래 설정 파일을 그대로 두고 실패를 알린다**(#525, SemVer patch)
+  - jq 의 결과를 보지 않고 임시 파일을 `mv` 해, 설정 JSON 이 깨졌거나 없으면 `wifi_init_conf.json` 이 0바이트가 되고 성공 문구와 종료 코드 0 이 나왔다.
+  - 이제 jq 가 내용을 내고 `mv` 까지 성공할 때만 성공을 알린다. 빈 설정·공백뿐인 설정은 jq 가 아무것도 내지 않고 0 으로 끝나므로 실패로 본다. 실패하면 임시 파일을 지우고 종료 코드 1 로 끝나며, 설정 파일이 없으면 새로 만들지 않는다.
+- **호출처가 없는 `eth_mac_get.sh` 를 패키지에서 뺀다**(#529, SemVer patch)
+  - 유일한 호출(`wifi_logger.sh`)이 2025-09 에 주석 처리되고 2025-12 에 지워진 뒤에도 출하됐다. jq 가 실패하면 설정 파일을 비우거나, MAC 을 읽지 못하면 `.mac.eth0.base` 에 빈 값을 쓸 수 있었다. `.mac.<iface>.base` 는 `wifi <iface> mac base <MAC>` 이 부르는 `write_mac.sh` 가 기록한다.
+- **테스트**: `test_wifi_iface_log_stat_reset.py` 에 깨진 설정·빈 설정·없는 설정·쓸 수 없는 디렉터리·`mv` 실패 시험을 더했다.
 
 ## 0.8.10 (2026-11-29)
 

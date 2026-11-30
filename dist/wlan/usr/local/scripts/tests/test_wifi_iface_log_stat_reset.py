@@ -274,3 +274,78 @@ def test_stat_interval_stores_values_in_range(tmp_path, value, stored):
     assert cp.returncode == 0, cp.stderr
     assert json.loads(conf.read_text())["mlan0"]["logger"]["stat_reset_interval_sec"] == stored
     assert cp.stdout.strip().startswith(f"stat_reset_interval_sec set to {stored}s for mlan0")
+
+
+# jq 결과를 보지 않고 mv 하면 빈 출력이 설정 파일 전체를 덮었다(#525).
+def test_stat_interval_keeps_a_broken_conf(tmp_path):
+    wifi, conf = _interval_wifi(tmp_path)
+    conf.write_text('{"mlan0": {"logger": ')
+    before = conf.read_bytes()
+
+    cp = wifi.run("mlan0", "stat", "interval", "60")
+
+    assert cp.returncode == 1
+    assert "Error: failed to update stat_reset_interval_sec" in cp.stderr
+    assert "set to" not in cp.stdout
+    assert conf.read_bytes() == before
+    assert not conf.with_name(conf.name + ".tmp").exists()
+
+
+# 빈 설정은 #525 의 원래 결함이 남기던 상태다. jq 는 빈 입력에 아무것도 내지 않고 0 으로 끝난다.
+@pytest.mark.parametrize("content", ["", "  \n"])
+def test_stat_interval_keeps_an_empty_conf(tmp_path, content):
+    wifi, conf = _interval_wifi(tmp_path)
+    conf.write_text(content)
+
+    cp = wifi.run("mlan0", "stat", "interval", "60")
+
+    assert cp.returncode == 1
+    assert "set to" not in cp.stdout
+    assert conf.read_text() == content
+    assert not conf.with_name(conf.name + ".tmp").exists()
+
+
+def test_stat_interval_keeps_the_conf_when_the_replace_fails(tmp_path):
+    wifi, conf = _interval_wifi(tmp_path)
+    before = conf.read_bytes()
+    _exe(tmp_path / "bin" / "mv", "#!/bin/sh\nexit 1\n")
+
+    cp = wifi.run("mlan0", "stat", "interval", "60")
+
+    assert cp.returncode == 1
+    assert "Error: failed to update stat_reset_interval_sec" in cp.stderr
+    assert "set to" not in cp.stdout
+    assert conf.read_bytes() == before
+    assert not conf.with_name(conf.name + ".tmp").exists()
+
+
+def test_stat_interval_does_not_create_a_missing_conf(tmp_path):
+    wifi, conf = _interval_wifi(tmp_path)
+    conf.unlink()
+
+    cp = wifi.run("mlan0", "stat", "interval", "60")
+
+    assert cp.returncode == 1
+    assert "set to" not in cp.stdout
+    assert not conf.exists()
+    assert not conf.with_name(conf.name + ".tmp").exists()
+
+
+@needs_non_root
+def test_stat_interval_reports_an_unwritable_directory(tmp_path):
+    wifi = Wifi(tmp_path)
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    conf = ro / "wifi_init_conf.json"
+    conf.write_text('{"mlan0": {"logger": {"stat_reset_interval_sec": 3600}}}\n')
+    before = conf.read_bytes()
+    wifi.env["WIFI_INIT_CONF_JSON"] = str(conf)
+    ro.chmod(0o555)
+    try:
+        cp = wifi.run("mlan0", "stat", "interval", "60")
+    finally:
+        ro.chmod(0o755)
+
+    assert cp.returncode == 1
+    assert "set to" not in cp.stdout
+    assert conf.read_bytes() == before
