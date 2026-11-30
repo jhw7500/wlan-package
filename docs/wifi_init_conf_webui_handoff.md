@@ -563,9 +563,10 @@ wireless profile/radio helper write 포함)은 busy(코드 6)로 거부하고 �
 | `enabled` | MCS tier 제한 활성화 | bool | `true` | true\|false | imx93 mlan0=no / 그 외 caution | boot + link verify/reconnect | association 전 SET 후 GET 검증. imx93 mlan0 제품 기본은 true — 부팅 게이트 대상은 아니라(antcfg 축만 검사) 현장 조정은 가능하나, ht 를 내리면 VHT·HE TX NSS 까지 함께 깎인다 |
 | `ht` | MCS HT tier 값 | string | `mlan0="15" / mlan1="7"` | `"7"`\|`"15"` | imx93 mlan0=no / 그 외 caution | boot | imx93 mlan0은 `"15"` 고정 — mcs_tier 는 순수 MCS 상한만 담당하고 NSS 제한은 antcfgnss 니블이 전담한다. `"7"` 로 내리면 HT 뿐 아니라 **VHT·HE TX NSS 까지 1 로 떨어진다**(실측). mlan1은 `"7"`. 양쪽 iface 필수 |
 | `vht` | MCS VHT tier 값 | string | `7` | `"7"`\|`"8"`\|`"9"` | imx93 mlan0=no / 그 외 caution | boot | imx93 mlan0은 `"7"` 고정 |
-| `he` | MCS HE tier 값 | string | `mlan0="both 7" / mlan1=""` | mlan0=`"both 7"`\|`"both 9"`\|`"both 11"`; mlan1=`""` | imx93 mlan0=no / 그 외 caution | boot | imx93 mlan0은 `"both 7"` 고정. mlan1(ac)은 HE 미지원 |
+| `he` | MCS HE tier 값 | string | `mlan0="both 7" / mlan1=""` | mlan0=`"both 7"`\|`"both 9"`\|`"both 11"`; mlan1=`""` | imx93 mlan0=no / 그 외 caution | boot | imx93 mlan0은 `"both 7"` 고정. mlan1(ac)은 HE 미지원. HE 는 **mlan0 에서 11ax 가 켜질 때만** 적용한다 — `mlan0.STANDARD`, 비면 `global.STANDARD`, 둘 다 비면 `global.DEV_CAP_MASK` 원시값(bit 16 = 0 이면 11ax 꺼짐, bit 10 = 0 이면 5 GHz 꺼짐 — 둘 중 하나면 HE 없음, 못 읽음·없음=칩 기본=11ax) 순으로 읽고(`n`·`ac` 는 11ax 아님), mlan1 은 `STANDARD` 와 무관하게 늘 HE 없음(#516) |
 
 **비고 (mcs_tier)** — 소비: `wifi_init.sh`, `wifi_event.sh`, `wifi_apply_enabled.sh`, `wifi.sh`.
+HE 적용 판정은 위 `he` 행의 규칙을 설정 검증·적용·연결 뒤 확인·`wifi_event@` 기동 조건이 한 함수로 공유한다. UI 는 `mlan0.STANDARD` 가 비어 있어도 `global.STANDARD`·`DEV_CAP_MASK` 로 11ax 가 켜지면 `he` 를 필수 입력으로 다룬다.
 `enabled=true`인데 필드가 partial/invalid이면 해당 MCS section을 경고 후 skip한다. HT/VHT 또는 명확한
 비영 HE 불일치는 supplicant 시작을 차단한다. 단, mlan0의 association 전 HE Tx/Rx가 모두 0x0000이면
 pending으로 기록한다. 첫 연결 GET이 FW 기본값이면 connected SET으로 다음 association 값을 저장하고

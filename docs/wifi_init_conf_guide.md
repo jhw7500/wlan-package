@@ -1559,6 +1559,15 @@ mlan0 / mlan1에 개별 적용한다. 섹션이 있으면 `mode`/`low_thresh`/`h
 
 > **인터페이스 capability**: mlan0은 ax이므로 HT/VHT/HE를 검증한다. mlan1은 ac까지만 지원하므로
 > HT/VHT만 적용하고 HE 설정과 `11axcfg` 판정에서 제외한다.
+>
+> **HE 적용 판정(#516)**: HE 는 mlan0 에서 11ax 가 켜질 때만 적용한다. 부팅의 `dev_cap_mask` 와 같은 순서로
+> 읽는다 — `mlan0.STANDARD`, 비어 있으면 `global.STANDARD`, 둘 다 비면 `global.DEV_CAP_MASK` 원시값
+> (bit 16 = 0 이면 11ax 꺼짐, bit 10 = 0 이면 5 GHz 꺼짐 — 둘 중 하나면 HE 없음, 못 읽거나 없으면 칩 기본 =
+> 11ax). 5 GHz 를 끈 구성은 2.4 GHz 11ax 가 켜져도 HE 상한을 다루지 않는다 — 확인에 쓰는 `11axcfg` 의 5 GHz
+> HE 레코드를 드라이버가 바꾸지 않기 때문이다(보드 실측). `n`·`ac`(`4`·`5`)는 11ax 가 아니고 `ax`·`6` 과
+> 알 수 없는 값은 11ax 다. mlan1 은 `STANDARD` 값과 무관하게 HE 를 적용하지 않는다. 이 판정은 설정 검증·
+> 적용·연결 뒤 확인·`wifi_event@` 기동 조건과 HE 폭 단계가 모두 같은 함수(`wifi_iface_he_applicable`)로 한다.
+> 11ax 가 아니면 `he` 값은 무시하고 `STANDARD=<유효값> has no HE support` 경고를 남긴다.
 
 **적용 시점**: 부팅 시 association 전에 SET한다. SET return code만 신뢰하지 않고
 `mcstiercfg` GET을 검증하며 mlan0 HE는 `11axcfg` map도 함께 확인한다. HT/VHT가 다르거나

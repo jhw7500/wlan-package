@@ -654,8 +654,28 @@ wifi_fw_apply_rate() {
     wifi_fw_log local0.info "[$iface] rate_adapt live after pre-association SET: $(printf '%s' "$live" | tr '\n' ' ')"
 }
 
+# mcs_tier 의 HE 적용 여부 — init lib 의 wifi_iface_he_applicable 한 곳을 쓴다(#516).
+# wifi_event.sh·postinst 는 이 lib 만 불러오므로, 함수가 없을 때만 옆 디렉터리(없으면 설치 경로)의
+# init lib 을 불러온다. 끝내 못 불러오면 경고를 남기고 HE 를 적용하지 않는다.
+_wifi_fw_he_applies() { # $1 json, $2 iface
+    local dir
+    if ! declare -f wifi_iface_he_applicable >/dev/null 2>&1; then
+        dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
+        if [ -n "$dir" ] && [ -f "$dir/wifi_init_config_lib.sh" ]; then
+            . "$dir/wifi_init_config_lib.sh"
+        elif [ -f /usr/local/scripts/wifi_init_config_lib.sh ]; then
+            . /usr/local/scripts/wifi_init_config_lib.sh
+        fi
+    fi
+    if ! declare -f wifi_iface_he_applicable >/dev/null 2>&1; then
+        wifi_fw_log local0.warn "[$2] wifi_init_config_lib.sh not loadable; treating HE as not applicable"
+        return 1
+    fi
+    wifi_iface_he_applicable "$2" "$1"
+}
+
 wifi_fw_validate_mcs_config() {
-    local json="$1" iface="$2" enabled standard ht vht he
+    local json="$1" iface="$2" enabled he_on="" ht vht he
     _wifi_fw_has_section "$json" "$iface" mcs_tier || return 2
     enabled=$(jq -r --arg i "$iface" '.[$i].mcs_tier.enabled // false' "$json" 2>/dev/null)
     [ "$enabled" = true ] || return 2
@@ -666,14 +686,14 @@ wifi_fw_validate_mcs_config() {
         and ([.[$i].mcs_tier.ht,.[$i].mcs_tier.vht,.[$i].mcs_tier.he] | all(type == "string"))
     ' "$json" >/dev/null 2>&1 || return 1
 
-    standard=$(jq -r --arg i "$iface" '.[$i].STANDARD // "" | ascii_downcase' "$json" 2>/dev/null)
+    _wifi_fw_he_applies "$json" "$iface" && he_on=1
     ht=$(jq -r --arg i "$iface" '.[$i].mcs_tier.ht' "$json" 2>/dev/null)
     vht=$(jq -r --arg i "$iface" '.[$i].mcs_tier.vht' "$json" 2>/dev/null)
     he=$(jq -r --arg i "$iface" '.[$i].mcs_tier.he' "$json" 2>/dev/null)
 
     case "$ht" in 7|15) ;; *) return 1 ;; esac
     case "$vht" in 7|8|9) ;; *) return 1 ;; esac
-    if [ "$standard" = ax ] || [ "$standard" = 6 ]; then
+    if [ "$he_on" = 1 ]; then
         case "$he" in 'both 7'|'both 9'|'both 11') ;; *) return 1 ;; esac
     fi
 }
@@ -722,10 +742,10 @@ _wifi_fw_mcs_he_unobservable() {
 }
 
 _wifi_fw_verify_mcs_get() {
-    local standard="$1" ht="$2" vht="$3" he="$4" mcs_get="$5" ax_get="$6"
+    local he_on="$1" ht="$2" vht="$3" he="$4" mcs_get="$5" ax_get="$6"
 
     _wifi_fw_verify_mcs_base_get "$ht" "$vht" "$mcs_get" || return 1
-    if [ "$standard" = ax ] || [ "$standard" = 6 ]; then
+    if [ "$he_on" = 1 ]; then
         _wifi_fw_verify_mcs_he_get "$he" "$mcs_get" "$ax_get" || return 1
     fi
 }
@@ -792,7 +812,7 @@ wifi_fw_mcs_clear_reassociate() {
 }
 
 wifi_fw_apply_mcs_verified() {
-    local json="$1" iface="$2" standard ht vht he attempt mcs_get ax_get="" validation_rc
+    local json="$1" iface="$2" standard he_on="" ht vht he attempt mcs_get ax_get="" validation_rc
     local -a args
     if ! _wifi_fw_has_section "$json" "$iface" mcs_tier; then
         wifi_fw_mcs_clear_pending "$iface" 2>/dev/null || true
@@ -809,12 +829,13 @@ wifi_fw_apply_mcs_verified() {
         esac
     fi
 
-    standard=$(jq -r --arg i "$iface" '.[$i].STANDARD // "" | ascii_downcase' "$json")
+    _wifi_fw_he_applies "$json" "$iface" && he_on=1
+    standard=$(_wifi_iface_effective_standard "$iface" "$json" 2>/dev/null) || standard=""
     ht=$(jq -r --arg i "$iface" '.[$i].mcs_tier.ht' "$json")
     vht=$(jq -r --arg i "$iface" '.[$i].mcs_tier.vht' "$json")
     he=$(jq -r --arg i "$iface" '.[$i].mcs_tier.he' "$json")
     args=(ht "$ht" vht "$vht")
-    if [ "$standard" = ax ] || [ "$standard" = 6 ]; then
+    if [ "$he_on" = 1 ]; then
         args+=(he both "${he##* }")
     elif [ -n "$he" ]; then
         wifi_fw_log local0.warn "[$iface] STANDARD=$standard has no HE support; ignoring configured he='$he'"
@@ -828,12 +849,12 @@ wifi_fw_apply_mcs_verified() {
         wifi_fw_log local0.info "[$iface] mcstiercfg SET attempt $attempt/$WIFI_MCS_VERIFY_ATTEMPTS: ${args[*]}"
         if "$WIFI_MLANUTL" "$iface" mcstiercfg "${args[@]}" >/dev/null 2>&1; then
             mcs_get=$("$WIFI_MLANUTL" "$iface" mcstiercfg 2>&1 || true)
-            if [ "$standard" = ax ] || [ "$standard" = 6 ]; then
+            if [ "$he_on" = 1 ]; then
                 ax_get=$("$WIFI_MLANUTL" "$iface" 11axcfg 2>&1 || true)
             else
                 ax_get=""
             fi
-            if _wifi_fw_verify_mcs_get "$standard" "$ht" "$vht" "$he" "$mcs_get" "$ax_get"; then
+            if _wifi_fw_verify_mcs_get "$he_on" "$ht" "$vht" "$he" "$mcs_get" "$ax_get"; then
                 wifi_fw_mcs_clear_pending "$iface" 2>/dev/null || true
                 wifi_fw_log local0.info "[$iface] mcstiercfg verified before association on attempt $attempt"
                 _wifi_fw_unapplied_clear "$iface" mcs_tier
@@ -849,7 +870,7 @@ wifi_fw_apply_mcs_verified() {
     # supplicant 시작을 막지 않고 per-iface pending을 남겨 첫 CONNECTED/ROAMED 이벤트에서
     # 검증하고, 필요 시 connected SET+reassociate 1회로 확정한다. HT/VHT도 다르거나
     # SET/GET 자체가 실패한 경우는 기존처럼 fatal.
-    if { [ "$standard" = ax ] || [ "$standard" = 6 ]; } \
+    if [ "$he_on" = 1 ] \
        && _wifi_fw_verify_mcs_base_get "$ht" "$vht" "$mcs_get" \
        && _wifi_fw_mcs_he_unobservable "$mcs_get"; then
         if wifi_fw_mcs_defer "$iface"; then
@@ -870,7 +891,7 @@ wifi_fw_apply_mcs_verified() {
 # `wifi <iface> connect`로 한 번만 수행한다. 실패는 wifi_init/reboot로 전파하지 않고
 # 링크와 pending을 보존한다.
 _wifi_fw_verify_mcs_connected_locked() {
-    local json="$1" iface="$2" standard ht vht he mcs_get ax_get="" validation_rc
+    local json="$1" iface="$2" he_on="" ht vht he mcs_get ax_get="" validation_rc
     local -a args
 
     wifi_fw_mcs_pending "$iface" || return 0
@@ -886,16 +907,16 @@ _wifi_fw_verify_mcs_connected_locked() {
         return 1
     fi
 
-    standard=$(jq -r --arg i "$iface" '.[$i].STANDARD // "" | ascii_downcase' "$json")
+    _wifi_fw_he_applies "$json" "$iface" && he_on=1
     ht=$(jq -r --arg i "$iface" '.[$i].mcs_tier.ht' "$json")
     vht=$(jq -r --arg i "$iface" '.[$i].mcs_tier.vht' "$json")
     he=$(jq -r --arg i "$iface" '.[$i].mcs_tier.he' "$json")
     mcs_get=$("$WIFI_MLANUTL" "$iface" mcstiercfg 2>&1 || true)
-    if [ "$standard" = ax ] || [ "$standard" = 6 ]; then
+    if [ "$he_on" = 1 ]; then
         ax_get=$("$WIFI_MLANUTL" "$iface" 11axcfg 2>&1 || true)
     fi
 
-    if _wifi_fw_verify_mcs_get "$standard" "$ht" "$vht" "$he" "$mcs_get" "$ax_get"; then
+    if _wifi_fw_verify_mcs_get "$he_on" "$ht" "$vht" "$he" "$mcs_get" "$ax_get"; then
         wifi_fw_mcs_clear_pending "$iface" 2>/dev/null || true
         wifi_fw_log local0.info "[$iface] deferred mcstiercfg verified after association (GET-only)"
         return 0
@@ -911,7 +932,7 @@ _wifi_fw_verify_mcs_connected_locked() {
     fi
 
     args=(ht "$ht" vht "$vht")
-    if [ "$standard" = ax ] || [ "$standard" = 6 ]; then
+    if [ "$he_on" = 1 ]; then
         args+=(he both "${he##* }")
     fi
     wifi_fw_log local0.warn "[$iface] association reset MCS tier; staging connected SET for one-time reassociation: ${args[*]}"
@@ -922,10 +943,10 @@ _wifi_fw_verify_mcs_connected_locked() {
 
     mcs_get=$("$WIFI_MLANUTL" "$iface" mcstiercfg 2>&1 || true)
     ax_get=""
-    if [ "$standard" = ax ] || [ "$standard" = 6 ]; then
+    if [ "$he_on" = 1 ]; then
         ax_get=$("$WIFI_MLANUTL" "$iface" 11axcfg 2>&1 || true)
     fi
-    if ! _wifi_fw_verify_mcs_get "$standard" "$ht" "$vht" "$he" "$mcs_get" "$ax_get"; then
+    if ! _wifi_fw_verify_mcs_get "$he_on" "$ht" "$vht" "$he" "$mcs_get" "$ax_get"; then
         wifi_fw_log local0.err "[$iface] connected mcstiercfg recovery SET not observable; no reassociation, pending retained"
         return 1
     fi

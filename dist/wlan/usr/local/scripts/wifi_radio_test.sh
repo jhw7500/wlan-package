@@ -349,6 +349,16 @@ out=$(bash "$WIFI_SH" 0 mode ac 2>&1); rc=$?
 echo "$out" | grep -q "Warning: STANDARD=n"
 check "T19 STANDARD conflict warning" 0 "$rc" $?
 
+# T19b: iface STANDARD="" 는 global 로 넘어간다(#516) — 사전 경고와 Effective STANDARD 표시
+fresh_json
+jq '.mlan0.STANDARD = "" | .global.STANDARD = "ac"' "$WIFI_INIT_CONF_JSON" > "$WIFI_INIT_CONF_JSON.t" && mv "$WIFI_INIT_CONF_JSON.t" "$WIFI_INIT_CONF_JSON"
+out=$(bash "$WIFI_SH" 0 mode ax 2>&1); rc=$?
+echo "$out" | grep -q "Warning: STANDARD=ac caps FW capability below mode=ax"
+check "T19b empty iface STANDARD falls through to global (warning)" 0 "$rc" $?
+out=$(bash "$WIFI_SH" 0 mode get 2>&1)
+echo "$out" | sed -n '/Effective STANDARD/{n;p}' | grep -qx "ac"
+check "T19b empty iface STANDARD falls through to global (display)" 0 0 $?
+
 # T20: 대문자 입력 정규화 (bw AUTO)
 fresh_json
 bash "$WIFI_SH" 0 bw AUTO >/dev/null 2>&1; rc=$?

@@ -5893,7 +5893,8 @@ case "$2" in
         echo "--- Staged (radio-apply 대기) ---"
         echo "${MODE_PEND:-(none)}"
         echo "--- Effective STANDARD (dev_cap_mask, 부팅 적용) ---"
-        jq -r ".${IFACE}.STANDARD // .global.STANDARD // \"(not set: chip max)\"" \
+        jq -r "(.${IFACE}.STANDARD // \"\") as \$s | if \$s != \"\" then \$s else (.global.STANDARD // \"\") end
+            | if . == \"\" then \"(not set: chip max)\" else . end" \
             "$WIFI_INIT_CONF_JSON" 2>/dev/null || echo "(JSON/jq not available)"
         echo "--- Live bandcfg ($IFACE) ---"
         mlanutl "$IFACE" bandcfg 2>/dev/null || echo "(bandcfg not available)"
@@ -5909,7 +5910,7 @@ case "$2" in
         exit 2
     fi
     # STANDARD(dev_cap_mask)가 더 낮으면 FW cap이 잘려 bandcfg가 거부됨 — 사전 경고
-    EFF_STD=$(jq -r ".${IFACE}.STANDARD // .global.STANDARD // empty" "$WIFI_INIT_CONF_JSON" 2>/dev/null)
+    EFF_STD=$(jq -r "(.${IFACE}.STANDARD // \"\") as \$s | if \$s != \"\" then \$s else (.global.STANDARD // \"\") end" "$WIFI_INIT_CONF_JSON" 2>/dev/null)
     if [ -n "$EFF_STD" ] && [ "$(mode_rank "$MODE_VAL")" -gt "$(mode_rank "$EFF_STD")" ]; then
         echo "Warning: STANDARD=$EFF_STD caps FW capability below mode=$MODE_VAL." >&2
         echo "         radio-apply will fail (exit 4) until 'wifi $NUM standard $MODE_VAL' + reboot." >&2
