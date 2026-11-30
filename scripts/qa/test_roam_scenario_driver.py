@@ -55,6 +55,15 @@ class ScheduleParsing(unittest.TestCase):
     def test_rejects_non_numeric_diff(self):
         self.assertNotEqual(call("validate_schedule_line", "-85", "20", "x").returncode, 0)
 
+    def test_diff_range_matches_the_wifi_cli(self):
+        """`wifi <if> roam diff` 는 0..30 만 받는다. 넓게 받으면 CLI 가 거부한 구간이 돈다(#522)."""
+        self.assertEqual(call("validate_schedule_line", "-85", "20", "0").returncode, 0)
+        self.assertEqual(call("validate_schedule_line", "-85", "20", "30").returncode, 0)
+        for diff in ("31", "50"):
+            r = call("validate_schedule_line", "-85", "20", diff)
+            self.assertNotEqual(r.returncode, 0, diff)
+            self.assertIn("diff_th out of range (0..30)", r.stderr)
+
     def test_parse_schedule_ignores_comments_and_blanks(self):
         with self.subTest("mixed file"):
             path = Path(self._tmp("sched.tsv", """
@@ -176,6 +185,16 @@ class Gates(unittest.TestCase):
         r = run_driver("--iface", "mlan0", "--schedule", p, "--ack")
         self.assertEqual(r.returncode, 65)
 
+    def test_dry_run_rejects_a_diff_the_cli_would_refuse(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "wide.tsv")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("-85 5 31\n")
+        r = run_driver("--iface", "mlan0", "--schedule", p, "--dry-run")
+        self.assertEqual(r.returncode, 65)
+        self.assertIn("schedule rejected", r.stderr)
+
 
 
 class RemoteSafety(unittest.TestCase):
@@ -294,9 +313,25 @@ class RestoreScope(unittest.TestCase):
                 "exit 0\n"
             )
             stub.chmod(0o755)
+        # `wifi roam diff` 는 timeout 아래에서 불린다. 앞의 STUB_WIFI_FAIL 번은 STUB_WIFI_RC
+        # (기본 6 = 변경 가드 점유)로 실패하고 그 뒤는 성공한다. 다른 명령은 그대로 넘긴다.
+        timeout = d / "timeout"
+        timeout.write_text(
+            "#!/bin/sh\n"
+            "shift\n"
+            'if [ "$1" = /usr/local/bin/wifi ]; then\n'
+            '  echo "wifi $*" >> "$STUB_LOG"\n'
+            '  c="${STUB_WIFI_COUNT:-/dev/null}"; n=$(cat "$c" 2>/dev/null); n=$(( ${n:-0} + 1 ))\n'
+            '  echo "$n" > "$c"\n'
+            '  [ "$n" -le "${STUB_WIFI_FAIL:-0}" ] && exit "${STUB_WIFI_RC:-6}"\n'
+            "  exit 0\n"
+            "fi\n"
+            'exec "$@"\n'
+        )
+        timeout.chmod(0o755)
         return d, log
 
-    def _run(self, body: str) -> tuple[subprocess.CompletedProcess, str]:
+    def _run(self, body: str, env: dict | None = None) -> tuple[subprocess.CompletedProcess, str]:
         d, log = self._stubs()
         script = d / "harness.sh"
         script.write_text(
@@ -305,11 +340,13 @@ class RestoreScope(unittest.TestCase):
             'RESTORE_UNIT="u.service"\n'
             'RESTORE_ORIG_DIFF="7"\n'
             "RESTORE_WAS_ACTIVE=1\n"
+            "RESTORE_DIFF_RETRY_SEC=0\n"
             + body
         )
         r = subprocess.run(
             ["bash", str(script)], capture_output=True, text=True, timeout=30,
-            env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "STUB_LOG": str(log)},
+            env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "STUB_LOG": str(log),
+                 "STUB_WIFI_COUNT": str(d / "wifi.count"), **(env or {})},
         )
         return r, log.read_text()
 
@@ -390,12 +427,96 @@ class RestoreScope(unittest.TestCase):
                       f"복원이 중간에 죽었다(SIGPIPE) — 남은 감사 로그:\n{trail}")
         self.assertIn("start u.service", log.read_text())
 
+    def test_restore_retries_a_busy_diff_th_after_the_unit_is_back(self):
+        """적용 실패로 일찍 복원에 들어오면 변경 가드가 아직 잡혀 있을 수 있다(종료 코드 6).
+
+        유닛·네트워크를 먼저 되돌린 뒤 DIFF_TH 를 다시 시도해 원래 값으로 돌려놓는다.
+        """
+        r, calls = self._run("restore\n", env={"STUB_WIFI_FAIL": "2"})
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        lines = calls.splitlines()
+        wifi = [i for i, l in enumerate(lines) if l.startswith("wifi ")]
+        self.assertEqual(len(wifi), 3, calls)
+        self.assertLess(lines.index("systemctl start u.service"), wifi[1], calls)
+        self.assertIn("DIFF_TH=7, all networks enabled", r.stdout)
+
+    def test_restore_does_not_claim_a_diff_th_that_stays_busy(self):
+        """끝내 되돌리지 못한 DIFF_TH 를 복원됐다고 하지 않는다 — 시험값이 설정에 남는다."""
+        r, calls = self._run("RESTORE_DIFF_TRIES=3\nrestore\n", env={"STUB_WIFI_FAIL": "99"})
+        self.assertEqual(r.returncode, 70, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertEqual(sum(l.startswith("wifi ") for l in calls.splitlines()), 3, calls)
+        self.assertIn("restore failed: DIFF_TH is not back to 7", r.stderr)
+        self.assertNotIn("DIFF_TH=7,", r.stdout)
+        self.assertIn("DIFF_TH NOT restored", r.stdout)
+        self.assertIn("start u.service", calls)
+
+    def test_restore_does_not_retry_a_non_busy_diff_th_failure(self):
+        r, calls = self._run("restore\n", env={"STUB_WIFI_FAIL": "99", "STUB_WIFI_RC": "1"})
+        self.assertEqual(r.returncode, 70, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertEqual(sum(l.startswith("wifi ") for l in calls.splitlines()), 1, calls)
+
     def test_session_watchdog_tracks_process_liveness(self):
         alive = call("harness_session_alive", str(os.getpid()))
         self.assertEqual(alive.returncode, 0, alive.stderr)
         # 존재할 수 없는 pid — 절단된 ssh 세션과 같은 상태
         dead = call("harness_session_alive", "2147483647")
         self.assertEqual(dead.returncode, 1, dead.stderr)
+
+class DiffApplication(unittest.TestCase):
+    """구간의 DIFF_TH 를 바꾸지 못하면 그 구간을 돌리지 않는다(#522).
+
+    CLI 가 값을 거부해도(범위·잠금·시간 초과) 종료 코드를 버리면 구간이 이전 DIFF_TH 로
+    돌고, 결과 줄에는 요청한 diff_th 가 찍힌다. `timeout` 을 가짜로 바꿔 CLI 호출의
+    성패를 정한다.
+    """
+
+    def _apply(self, rc: int) -> tuple[subprocess.CompletedProcess, str]:
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        log = d / "calls"
+        stub = d / "timeout"
+        stub.write_text(
+            '#!/bin/sh\necho "$@" >> "$STUB_LOG"\n'
+            '[ "$STUB_RC" = 0 ] || echo "Error: configuration/connection change busy for mlan0" >&2\n'
+            'exit "$STUB_RC"\n'
+        )
+        stub.chmod(0o755)
+        cmd = f"source {shlex.quote(str(DRIVER))}; IFACE=mlan0; apply_diff_th 12"
+        r = subprocess.run(
+            ["bash", "-c", cmd], capture_output=True, text=True, timeout=30,
+            env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}",
+                 "STUB_LOG": str(log), "STUB_RC": str(rc)},
+        )
+        return r, log.read_text() if log.exists() else ""
+
+    def test_a_refused_value_is_reported_and_fails(self):
+        r, calls = self._apply(1)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("roam diff 12 적용 실패", r.stderr)
+        self.assertEqual(calls, "20 /usr/local/bin/wifi mlan0 roam diff 12\n")
+
+    def test_a_refused_value_reports_the_cli_exit_code_and_error(self):
+        """거부 원인(범위·잠금·시간 초과)을 가르도록 종료 코드와 CLI 오류를 남긴다."""
+        r, _ = self._apply(6)
+        self.assertIn("rc=6: Error: configuration/connection change busy for mlan0", r.stderr)
+
+    def test_an_applied_value_passes_quietly(self):
+        r, calls = self._apply(0)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("적용 실패", r.stderr)
+        self.assertEqual(calls, "20 /usr/local/bin/wifi mlan0 roam diff 12\n")
+
+    def test_the_run_loop_stops_instead_of_ignoring_the_failure(self):
+        body = DRIVER.read_text(encoding="utf-8")
+        self.assertTrue(
+            'apply_diff_th "$diff" || exit 71' in body,
+            "구간마다 DIFF_TH 적용 결과를 보고, 실패하면 남은 구간을 멈춰야 한다",
+        )
+        self.assertFalse(
+            'roam diff "$diff" >/dev/null 2>&1 || true' in body,
+            "DIFF_TH 적용 실패를 버리면 다른 조건으로 구간이 돈다",
+        )
+
 
 class ModuleWiring(unittest.TestCase):
     """직접 실행(`python3 <file>`)이 pytest 와 같은 수의 테스트를 돌려야 한다.

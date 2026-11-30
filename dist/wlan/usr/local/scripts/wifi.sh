@@ -4336,8 +4336,11 @@ case "$2" in
         INTERVAL_SEC="$4"
         # 0은 매 iteration마다 통계를 리셋시켜 stat.log가 영영 누적되지 않는다
         # ("positive"라고 안내하면서 0을 통과시키던 버그). 10#은 08 같은 8진수 오인 방지.
-        if ! [[ "$INTERVAL_SEC" =~ ^[0-9]+$ ]] || [ "$((10#$INTERVAL_SEC))" -lt 1 ]; then
-            echo "Error: interval must be a positive integer (seconds)" >&2
+        # 범위는 산술이 아니라 [ 로 보고 && 로 잇는다. 산술은 64비트에서 값이 돌아
+        # 2^64+1 이 1초로 저장됐고(#521), [ 는 넘치는 값을 오류로 내므로 거부가 된다.
+        # 상한 2147483647초(약 68년)는 '사실상 리셋 안 함'으로 쓰기에 충분하다.
+        if ! { [[ "$INTERVAL_SEC" =~ ^[0-9]+$ ]] && [ "$INTERVAL_SEC" -ge 1 ] 2>/dev/null && [ "$INTERVAL_SEC" -le 2147483647 ] 2>/dev/null; }; then
+            echo "Error: interval must be an integer in 1..2147483647 (seconds)" >&2
             exit 1
         fi
         INTERVAL_SEC=$((10#$INTERVAL_SEC))
