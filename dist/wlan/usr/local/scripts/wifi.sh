@@ -4185,7 +4185,10 @@ case "$2" in
             exit 0
         fi
         # 음수 정수 -100..-1 만 허용 (양수/비정수/범위밖 거부)
-        if ! echo "$RSSI" | grep -qE '^-[0-9]+$' || [ "$RSSI" -lt -100 ] || [ "$RSSI" -gt -1 ]; then
+        # 문자열 전체를 [[ =~ ]] 로 보고 범위 조건은 && 로 잇는다. grep 은 줄 단위라 개행이 붙은
+        # 값('-150\n')을 통과시켰고, || 로 이으면 [ 가 정수로 못 읽는 값(개행·자릿수 초과)의
+        # 오류가 '범위 안'으로 읽혀 그대로 저장됐다(#520). && 에서는 그 오류가 거부가 된다.
+        if ! { [[ "$RSSI" =~ ^-[0-9]+$ ]] && [ "$RSSI" -ge -100 ] 2>/dev/null && [ "$RSSI" -le -1 ] 2>/dev/null; }; then
             echo "Error: rssi must be a negative integer in -100..-1 (got '$RSSI')" >&2
             exit 1
         fi
@@ -4232,7 +4235,8 @@ case "$2" in
         fi
         # 0..30 정수만 허용 (음수/비정수/범위밖 거부). DIFF_TH 는 '현재 AP 대비 최소 RSSI
         # 이득'이라 음수는 의미가 없고(더 나쁜 AP로 로밍), 30 이상은 사실상 로밍 금지다.
-        if ! echo "$DIFF" | grep -qE '^[0-9]+$' || [ "$DIFF" -gt 30 ]; then
+        # 문자열 전체 검사와 && 조건은 roam th 와 같은 이유다(#520).
+        if ! { [[ "$DIFF" =~ ^[0-9]+$ ]] && [ "$DIFF" -le 30 ] 2>/dev/null; }; then
             echo "Error: diff must be an integer in 0..30 (got '$DIFF')" >&2
             exit 1
         fi

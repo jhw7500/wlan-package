@@ -48,6 +48,11 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 잠금 함수 네 개(change guard·wpa conf·radio JSON·scan transition)가 `exec N>파일` 로 열었다. POSIX sh(`opc_wlan_apply.sh`, dash·busybox sh·sh 로 실행한 bash)는 이 리다이렉션이 실패하면 셸째 끝나 메시지도 종료 코드 4 도 없이 2 로 끝났다. 이제 `command exec` 로 열어 실패를 돌려받는다.
   - change guard·wpa conf·scan transition 잠금의 실패 문구 구분은 이번 범위가 아니다. 같은 run 디렉터리·flock 문제는 이 앞 잠금들에서 먼저 걸린다.
 - **테스트**: `wifi_init_config_test.sh` 에 radio JSON 잠금 반환값·원인 6가지를, `wifi_nss_antcfg_test.sh` 에 J5(잠금 파일 열기 실패)를, `wifi_radio_test.sh` 에 T70·T71(radio-apply 충돌·열기 실패)을, `test_opc_radio_apply.py` 에 dash 로 돈 헬퍼가 잠금 네 개를 열지 못해도 종료 코드 4 와 문구를 내는 시험을 더했다.
+- **`wifi <iface> roam th`·`roam diff` 가 개행이 붙은 값과 정수 범위를 넘는 긴 숫자를 거부한다**(#520, SemVer patch)
+  - 두 명령은 값을 `echo | grep` 으로 줄 단위로 검사하고 범위 비교를 `||` 로 이었다. 그래서 끝에 개행이 붙은 값(`$'-150\n'`)이나 자릿수가 많은 값(`-99999999999999999999`)은 `[` 의 정수 오류가 범위 안으로 읽혀, -150·99 같은 범위 밖 값과 그 긴 숫자가 `roaming.DEFAULT_TH_2G`·`DEFAULT_TH_5G`·`DIFF_TH` 에 저장됐다.
+  - 이제 값 문자열 전체를 `[[ =~ ]]` 로 보고 범위 조건을 `&&` 로 이어, 그런 값은 종료 코드 1 로 거부하고 JSON 을 바꾸지 않는다. 앞자리 0(`-070` → -70, `08` → 8)은 지금처럼 받는다.
+- **동작 변경**: 개행이 붙은 값은 범위 안이어도(`$'-70\n'`, `$'3\n'`) 거부한다.
+- **테스트**: 새 `wifi_roam_cli_test.sh` 가 두 명령의 정상 값·경계·거부·SIGHUP 반영·조회를 확인한다.
 
 ## 0.8.10 (2026-11-29)
 
