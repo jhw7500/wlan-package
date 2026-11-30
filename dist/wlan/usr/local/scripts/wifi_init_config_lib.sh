@@ -754,7 +754,8 @@ wifi_init_bw_to_he_b2() {
 # 값은 dev_cap_mask 를 지워 칩 기본 = 11ax 이므로 다룬다). 두 STANDARD 가 모두 비면
 # _apply_dev_cap_mask 처럼 global.DEV_CAP_MASK 원시값을 보고, 11ax 를 끄는 값이면 다루지 않는다(#513).
 # 그때도 11axcfg GET 은 5 GHz HE 레코드를 주지만 SET 은 종료 코드 0 으로 반영되지 않는다(보드 1 실기,
-# 커널 "FW don't support 5G AX") — 다루면 bw 20 적용이 실패한다.
+# 커널 "FW don't support 5G AX") — 다루면 bw 20 적용이 실패한다. 5 GHz 를 끄는 값(bit 10 = 0)도
+# 다루지 않는다 — 드라이버가 BAND_A 를 빼 5 GHz AX 가 없어지므로 같은 SET 이 거부된다(#516).
 wifi_init_he_bw_applicable() { # $1 iface
     local json std devcap
     [ "$1" = mlan0 ] || return 1
@@ -766,7 +767,8 @@ wifi_init_he_bw_applicable() { # $1 iface
         n|4|ac|5) return 1 ;;
         "")
             devcap=$(jq -r '.global.DEV_CAP_MASK // "" | tostring' "$json" 2>/dev/null) || devcap=""
-            if [ -n "$devcap" ] && wifi_devcap_disables_11ax "$devcap"; then
+            if [ -n "$devcap" ] && { wifi_devcap_bit_clear "$devcap" 16 ||
+                                     wifi_devcap_bit_clear "$devcap" 10; }; then
                 return 1
             fi
             return 0 ;;
@@ -777,11 +779,14 @@ wifi_init_he_bw_applicable() { # $1 iface
 # awk 공용: 두 자리 hex → 정수. POSIX awk(busybox 포함)에는 strtonum·비트 연산이 없다.
 _WIFI_HE_AWK_HX='function hx(s,   i, v) { v = 0; for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }'
 
-# dev_cap_mask 원시값이 11ax 를 끄는지: 0 = 끈다(bit 16 = 0), 1 = 켜 둔다 또는 숫자로 못 읽음.
-# 드라이버는 bit 16 이 0 이면 11ax 를, bit 17 이 0 이면 6 GHz 를 끈다(mlan wlan_update_fw_ext_cap).
-# moal woal_atoi 처럼 소문자 0x 뒤 16진수(대소문자 숫자)나 10진수(앞 - 허용)를 32비트로 읽는다.
-wifi_devcap_disables_11ax() { # $1 원시값
-    printf '%s\n' "$1" | awk "$_WIFI_HE_AWK_HX"'
+# dev_cap_mask 원시값의 한 비트가 0 인지: 0 = 0 이다, 1 = 1 이다 또는 숫자로 못 읽음.
+# 드라이버는 bit 16 이 0 이면 11ax 를, bit 17 이 0 이면 6 GHz 를 끄고(mlan wlan_update_fw_ext_cap),
+# bit 10 이 0 이면 5 GHz(BAND_A)를 끈다(mlan DISABLE_5G_MASK).
+# moal 처럼 값의 공백·탭을 모두 지운 뒤(moal_init.c 설정 줄 읽기), woal_atoi 처럼 소문자 0x 뒤
+# 16진수(대소문자 숫자)나 10진수(앞 - 허용)를 32비트로 읽는다(#516).
+wifi_devcap_bit_clear() { # $1 원시값, $2 비트 번호(0-31)
+    printf '%s\n' "$1" | awk -v p="$((1 << $2))" "$_WIFI_HE_AWK_HX"'
+        { gsub(/[ \t]/, "") }
         NR > 1 { bad = 1 }
         NR == 1 && /^0x[0-9a-fA-F]+$/ { v = hx(tolower(substr($0, 3))); ok = 1 }
         NR == 1 && /^-?[0-9]+$/ { v = $0 + 0; ok = 1 }
@@ -789,7 +794,7 @@ wifi_devcap_disables_11ax() { # $1 원시값
             if (!ok || bad) exit 1
             v = v % 4294967296
             if (v < 0) v += 4294967296
-            exit (int(v / 65536) % 2 == 0) ? 0 : 1
+            exit (int(v / p) % 2 == 0) ? 0 : 1
         }'
 }
 
