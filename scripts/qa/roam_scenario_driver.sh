@@ -55,6 +55,11 @@ RESTORE_UNIT=""
 RESTORE_ORIG_DIFF=""
 RESTORE_WAS_ACTIVE=0
 RESTORE_INJ_PID=""
+# `wifi roam diff` 는 변경 가드를 기다리지 않고 잡아, 다른 변경이 진행 중이면 곧바로
+# 종료 코드 6 으로 끝난다. 적용 실패로 일찍 복원에 들어오면 그 가드가 아직 잡혀 있을
+# 수 있으므로, DIFF_TH 원복은 종료 코드 6 일 때만 이 횟수·간격으로 다시 시도한다.
+RESTORE_DIFF_TRIES=10
+RESTORE_DIFF_RETRY_SEC=2
 # 하네스를 띄운 ssh 세션. 사라지면 관측자가 없으므로 즉시 복원하고 끝낸다.
 HARNESS_PARENT="$PPID"
 
@@ -175,17 +180,20 @@ scan_candidates() { wpa scan_results 2>/dev/null | awk 'NR>1 && NF>=5 {print $1,
 # 구간의 DIFF_TH 를 CLI 로 바꾼다. CLI 가 거부하면(범위·잠금·시간 초과) 그 구간은 이전
 # DIFF_TH 로 돌고 결과 줄과 실제 조건이 달라지므로, 알리고 실패를 돌려준다(#522).
 apply_diff_th() {
-    local diff="$1"
-    if ! timeout 20 /usr/local/bin/wifi "$IFACE" roam diff "$diff" >/dev/null 2>&1; then
-        echo "!! roam diff $diff 적용 실패 — 남은 구간을 중단하고 복원한다" >&2 || true
-        return 1
-    fi
+    local diff="$1" err rc
+    err="$(timeout 20 /usr/local/bin/wifi "$IFACE" roam diff "$diff" 2>&1 >/dev/null)" && return 0 || rc=$?
+    # 거부 원인(범위·잠금·시간 초과)을 가르도록 종료 코드와 CLI 오류의 마지막 줄을 남긴다.
+    err="${err##*$'\n'}"
+    err="${err:0:200}"
+    rlog "apply: roam diff $diff rc=$rc $err"
+    echo "!! roam diff $diff 적용 실패(rc=$rc${err:+: $err}) — 남은 구간을 중단하고 복원한다" >&2 || true
+    return 1
 }
 
 # 복원 경로. **최상위 함수 + 전역 상태**여야 한다 — EXIT 트랩은 main 반환 뒤에 돌고,
 # 그때 main 의 local 은 이미 사라져 있다.
 restore() {
-    local rc=$? step_rc
+    local rc=$? step_rc diff_rc=0 try=1
     trap - EXIT INT TERM HUP
     rlog "restore: enter rc=$rc"
     echo "== restore ==" || true
@@ -197,8 +205,8 @@ restore() {
 
     if [ -n "$RESTORE_ORIG_DIFF" ]; then
         timeout 20 /usr/local/bin/wifi "$IFACE" roam diff "$RESTORE_ORIG_DIFF" >/dev/null 2>&1 \
-            && step_rc=0 || step_rc=$?
-        rlog "restore: diff_th=$RESTORE_ORIG_DIFF rc=$step_rc"
+            && diff_rc=0 || diff_rc=$?
+        rlog "restore: diff_th=$RESTORE_ORIG_DIFF rc=$diff_rc"
     fi
 
     wpa enable_network all >/dev/null 2>&1 && step_rc=0 || step_rc=$?
@@ -211,8 +219,27 @@ restore() {
         [ "$step_rc" = 0 ] || { echo "restore failed for $RESTORE_UNIT" >&2 || true; rc=70; }
     fi
 
+    # 변경 가드가 잡혀 있어(종료 코드 6) DIFF_TH 를 되돌리지 못했으면, 네트워크·유닛을 먼저
+    # 되돌린 뒤 여기서 다시 시도한다. 그래도 실패하면 복원됐다고 하지 않는다 — 시험값이
+    # 설정 파일에 남아 재부팅 뒤에도 유지되기 때문이다.
+    while [ "$diff_rc" = 6 ] && [ "$try" -lt "$RESTORE_DIFF_TRIES" ]; do
+        sleep "$RESTORE_DIFF_RETRY_SEC" || true
+        try=$((try + 1))
+        timeout 20 /usr/local/bin/wifi "$IFACE" roam diff "$RESTORE_ORIG_DIFF" >/dev/null 2>&1 \
+            && diff_rc=0 || diff_rc=$?
+        rlog "restore: diff_th=$RESTORE_ORIG_DIFF retry=$try rc=$diff_rc"
+    done
+    if [ "$diff_rc" != 0 ]; then
+        echo "restore failed: DIFF_TH is not back to $RESTORE_ORIG_DIFF (rc=$diff_rc)" >&2 || true
+        rc=70
+    fi
+
     rlog "restore: leave rc=$rc"
-    echo "DIFF_TH=$RESTORE_ORIG_DIFF, all networks enabled, $RESTORE_UNIT restored" || true
+    if [ "$diff_rc" = 0 ]; then
+        echo "DIFF_TH=$RESTORE_ORIG_DIFF, all networks enabled, $RESTORE_UNIT restored" || true
+    else
+        echo "DIFF_TH NOT restored (wanted $RESTORE_ORIG_DIFF), all networks enabled, $RESTORE_UNIT restored" || true
+    fi
     exit "$rc"
 }
 
