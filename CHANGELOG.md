@@ -62,7 +62,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **테스트**: `wifi_fw_config_test.sh` 가 postinst 의 세 함수 원문을 꺼내 돌린다. 이미 이전된 설치본은 inode·내용이 그대로이고 로그가 없는지, 바꿀 값이 있으면 다시 쓰고 로그를 남기는지 본다.
   - `JSON_MERGE_JQ`·`json_merge` 원문으로 출하 템플릿을 실제 설치 순서대로 두 번 설치한다. 두 번째 설치에서 세 마이그레이션 모두 호출 앞뒤로 쓰지도 기록하지도 않는지(imx93·imx8mm), 빈 `verify` 가 남은 설치본은 한 번만 다시 쓰는지, antcfg 마이그레이션이 템플릿의 경로를 지우지 않는지 본다.
   - `wifi_nss_antcfg_test.sh` 의 E5 는 빈 `verify` 를 직접 넣어 시험한다.
-- **문서**: WebUI 인계 문서가 업그레이드 때 비어 있는 `mlan0.antcfgnss` 만 `0x1111` 로 채우고 운영자 값과 `wifi 0 nss off` 는 보존한다고 적고, `antcfgnss.enabled` 의 "imx93 mlan0 `true` 고정" 을 기본값 `true`·`wifi 0 nss off` 로 끌 수 있음으로 고쳤다(#507). 가이드 §11.4b 는 연결 해제 상태 antcfg SET 의 `user_htstream` 재계산을 0.8.10 보드 실측(`0x303 0x303` 뒤 `0x2222`)으로 적고, 연결 중 SET 서술은 현재 드라이버로 확인되지 않았다고 고쳤다.
+- **문서**: WebUI 인계 문서가 업그레이드 때 비어 있는 `mlan0.antcfgnss` 만 `0x1111` 로 채우고 운영자 값과 `wifi 0 nss off` 는 보존한다고 적고, `antcfgnss.enabled` 의 "imx93 mlan0 `true` 고정" 을 기본값 `true`·`wifi 0 nss off` 로 끌 수 있음으로 고쳤다(#507). 가이드 §11.4b 는 연결 해제 상태 antcfg SET 의 `user_htstream` 재계산을 0.8.10 보드 실측(`0x303 0x303` 뒤 `0x2222`)으로 적고, 연결 중 SET 서술은 현재 드라이버로 확인되지 않았다고 고쳤다. 스키마의 antcfgnss 설명도 같은 사실(제품값 `0x1111`·ht 15, mlan0 `enabled` 는 기본 `true`·`wifi 0 nss off` 로 끌 수 있음, mlan1 은 `false` 고정)로 맞췄다.
 
 ## 0.8.10 (2026-11-29)
 
