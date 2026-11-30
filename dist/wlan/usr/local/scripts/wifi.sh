@@ -599,6 +599,29 @@ update_json_roaming_int() {
     fi
 }
 
+# JSON wbridge.optimize.wlan_txqueuelen 정수 설정 수정 (--argjson 숫자 타입 — schema integer 유지)
+update_json_wbridge_txq() {
+    local value="$1"
+
+    if [ ! -f "$WIFI_INIT_CONF_JSON" ]; then
+        echo "Error: $WIFI_INIT_CONF_JSON not found" >&2
+        return 1
+    fi
+
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "Error: jq not installed" >&2
+        return 1
+    fi
+
+    if jq --argjson v "$value" '.wbridge.optimize.wlan_txqueuelen = $v' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+        mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+    else
+        rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+        echo "Error: JSON wbridge update failed for wbridge.optimize.wlan_txqueuelen" >&2
+        return 1
+    fi
+}
+
 # GOOD_SIGNAL_RESET_GATE 의 코드 정책 사본. enable만 JSON 설정이고 delta/grace는 고정값이다.
 # tests/test_roam_goodsignal_gate.py가 Python 상수와의 drift를 차단한다.
 GATE_DEF_ENABLE=true
@@ -2385,6 +2408,7 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} br factory-profile [show|eth0-ip|peer-route] [apply] : 공장 초기화 토폴로지 조회/설정 (dry-run 기본)"
     echo "       wifi {0|1|mlan0|mlan1} br route {find [<subnet>]|set <ip>|auto [<subnet>]} : eth 지연연결 후 peer host route 탐색/등록"
     echo "       wifi {0|1|mlan0|mlan1} br {moal|pcap|tpacket} : wbridge engine+bridge_iface persist"
+    echo "       wifi {0|1|mlan0|mlan1} br txq [64..10000] : moal STA 브리지 무선 송신 큐 길이 조회/설정 (persist+runtime)"
     echo "       wifi {0|1|mlan0|mlan1} txpwr {0|1|2|3|no|default|low|org|custom_file_name} : persist+runtime"
     echo "       wifi {0|1|mlan0|mlan1} config {conf} {value} : persist"
     echo "       wifi {0|1|mlan0|mlan1} spoof {0|1|dynamic|static} : persist"
@@ -3914,6 +3938,7 @@ if [ "$IFACE" = mlan0 ] || [ "$IFACE" = mlan1 ]; then
         br)
             case "${3:-}" in
                 status) CHANGE_GUARD=0 ;;
+                txq) [ -n "${4:-}" ] || CHANGE_GUARD=0 ;;
                 profile|factory-profile)
                     [ "${5:-}" = apply ] || CHANGE_GUARD=0 ;;
                 route)
@@ -4016,6 +4041,74 @@ case "$2" in
         _factory_profile "${4:-}" "${5:-}" "${6:-}"
     elif [ "$3" == "route" ]; then
         _bridge_route "${4:-}" "${5:-}" "$IFACE"
+    elif [ "$3" == "txq" ]; then
+        # wifi 0 br txq     → 설정값(wbridge.optimize.wlan_txqueuelen)과 현재 큐 길이 표시
+        # wifi 0 br txq 512 → persist + 조건이 맞으면 무재시작 runtime 적용
+        if [ "$IFACE" != "mlan0" ] && [ "$IFACE" != "mlan1" ]; then
+            echo "Error: br txq supports mlan0/mlan1 only" >&2
+            exit 1
+        fi
+        if [ ! -f "$WIFI_INIT_CONF_JSON" ]; then
+            echo "Error: $WIFI_INIT_CONF_JSON not found" >&2
+            exit 1
+        fi
+        if ! command -v jq >/dev/null 2>&1; then
+            echo "Error: jq not installed" >&2
+            exit 1
+        fi
+        TXQ="${4:-}"
+        if ! TXQ_OLD=$(jq -r '.wbridge.optimize.wlan_txqueuelen // "unset"' "$WIFI_INIT_CONF_JSON"); then
+            echo "Error: failed to read wbridge.optimize.wlan_txqueuelen from $WIFI_INIT_CONF_JSON" >&2
+            exit 1
+        fi
+        if [ -z "$TXQ" ]; then
+            TXQ_RT=$(ip -o link show dev "$IFACE" 2>/dev/null | sed -n 's/.* qlen \([0-9][0-9]*\).*/\1/p' | head -n 1)
+            echo "$IFACE wbridge.optimize.wlan_txqueuelen = ${TXQ_OLD} (config)"
+            if [ -z "$TXQ_RT" ]; then
+                echo "runtime: n/a"
+            else
+                echo "runtime: ${TXQ_RT}"
+                if [ "$TXQ_OLD" != "$TXQ_RT" ]; then
+                    echo "Note: runtime differs from config; applied at bridge start (engine=moal, optimize enabled, STA) or by 'wifi $IFACE br txq <N>'"
+                fi
+            fi
+            exit 0
+        fi
+        # 문자열 전체를 [[ =~ ]] 로 본다 — grep 은 줄 단위라 개행이 붙은 값('5\n')을 통과시키고,
+        # 그러면 뒤의 숫자 비교가 오류로 거짓이 되어 64 미만 값이 저장됐다.
+        # 앞자리 0 은 거부한다 — 범위 검사는 10진수로 읽지만 ip 는 8진수로 읽는다(0064 → 52).
+        if ! [[ "$TXQ" =~ ^[1-9][0-9]*$ ]] || [ "${#TXQ}" -gt 5 ] || [ "$TXQ" -lt 64 ] || [ "$TXQ" -gt 10000 ]; then
+            echo "Error: txq must be an integer in 64..10000 (got '$TXQ')" >&2
+            exit 1
+        fi
+        update_json_wbridge_txq "$TXQ" || exit 1
+        echo "$IFACE wbridge.optimize.wlan_txqueuelen: ${TXQ_OLD} -> ${TXQ} (persist)"
+        # runtime 은 moal STA 브리지가 실제로 도는 경우에만 건드린다 — 그 밖엔 다음 브리지 시작 때 적용.
+        TXQ_WHY=""
+        TXQ_ENGINE=$(jq -r '.wbridge.engine // ""' "$WIFI_INIT_CONF_JSON" 2>/dev/null)
+        TXQ_BRIF=$(jq -r '.wbridge.bridge_iface // ""' "$WIFI_INIT_CONF_JSON" 2>/dev/null)
+        TXQ_OPT=$(jq -r '.wbridge.optimize.enabled // false' "$WIFI_INIT_CONF_JSON" 2>/dev/null)
+        if [ "$TXQ_ENGINE" != "moal" ]; then
+            TXQ_WHY="engine is not moal"
+        elif [ "$TXQ_BRIF" != "$IFACE" ]; then
+            TXQ_WHY="bridge_iface is not $IFACE"
+        elif [ "$TXQ_OPT" != "true" ]; then
+            TXQ_WHY="optimize disabled"
+        elif [[ "$(iw dev "$IFACE" info 2>/dev/null)" != *"type managed"* ]]; then
+            TXQ_WHY="interface is not STA"
+        elif ! systemctl is-active --quiet "wifi_bridge@$IFACE"; then
+            TXQ_WHY="bridge not running"
+        fi
+        if [ -n "$TXQ_WHY" ]; then
+            echo "runtime: not applied (${TXQ_WHY}) — saved; applied at bridge start (engine=moal, optimize enabled, STA)"
+            exit 0
+        fi
+        if ip link set dev "$IFACE" txqueuelen "$TXQ"; then
+            echo "runtime applied: $IFACE txqueuelen=${TXQ}"
+            exit 0
+        fi
+        echo "Error: wbridge.optimize.wlan_txqueuelen=${TXQ} saved but not applied (ip link set failed)" >&2
+        exit 1
     elif [ "$3" == "moal" ] || [ "$3" == "pcap" ] || [ "$3" == "tpacket" ]; then
         if [ "$IFACE" != "mlan0" ] && [ "$IFACE" != "mlan1" ]; then
             echo "Error: br {moal|pcap|tpacket} supports mlan0/mlan1 only" >&2

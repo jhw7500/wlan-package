@@ -415,6 +415,14 @@ lsmod 대기(최대 15초)를 먼저 한다. 따라서 별도의 grace 플래그
 | `mode` | string | `"normal"` | 동작 모드: `"latency"`, `"normal"`, `"eco"`, `"thermal"` |
 | `irq_affinity` | string | `"auto"` | IRQ affinity 정책: `"auto"` (코어수 자동판단), `"pinned"` (명시적 CPU 핀), `"none"` (커널 기본) |
 | `profile_version` | int | `1` | 프로파일 스키마 버전 (로깅/메타데이터용) |
+| `wlan_txqueuelen` | int | `512` | 무선 인터페이스 송신 큐 길이(패킷), 범위 `64..10000`. `optimize.enabled=true`·`engine=moal` 이고 bridge 인터페이스가 STA(managed)일 때만 UDP 최적화 뒤에 설정한다. `10000` 이면 종전 동작 |
+
+**`wlan_txqueuelen` 운영 메모** (#508)
+- 증상: 업링크가 링크 용량을 넘으면 큐(종전 10000 패킷, 약 15 MB)가 차서 수 초의 지연·수신 꼬리가 생긴다. 기본값 512 는 처리량 손실 없이 이를 약 1/10 로 줄인다.
+- `10000` 으로 두면 종전 동작으로 돌아간다.
+- 조회: `wifi mlan0 br txq` (설정값과 현재 큐 길이). 변경: `wifi mlan0 br txq <N>` — JSON 에 저장하고, `optimize.enabled=true`·`engine=moal` 이며 `bridge_iface` 가 그 인터페이스인 STA 브리지가 실행 중이면 재시작 없이 즉시 적용한다. 조건이 맞지 않으면 저장만 하고 이유를 출력하며, 조건을 만족하는 bridge 시작 때 적용된다.
+- 큐 초과 폐기는 `tc -s qdisc show dev mlan0` 의 drops, `/sys/kernel/moal_bridge/stats` 의 `p2w err` 로 센다.
+- `optimize.enabled=true`·`engine=moal` 인 STA 에만 적용된다(최적화를 끈 구성·AP 모드·pcap/tpacket 엔진은 건드리지 않는다).
 
 ### 3.2 wbridge.link_guard - 링크 상태 감시
 

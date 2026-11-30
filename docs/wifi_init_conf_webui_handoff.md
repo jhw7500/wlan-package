@@ -275,6 +275,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 | `wbridge.optimize.mode` | 최적화 프로파일 | enum | `normal` | `latency`\|`normal`\|`eco`\|`thermal` | yes | daemon-restart | latency=최소지연/최대발열, normal=균형(권장), eco=저전력, thermal=최소발열 |
 | `wbridge.optimize.irq_affinity` | IRQ/RPS 핀 정책 | enum | `auto` | `auto`\|`pinned`\|`none` | caution | daemon-restart | auto=코어수 자동판단, pinned=ETH/WLAN 코어 고정 |
 | `wbridge.optimize.profile_version` | 프로파일 스키마 버전 | int | `1` | 정수 | no | na | 로깅/메타데이터용(동작 영향 없음) |
+| `wbridge.optimize.wlan_txqueuelen` | 무선 송신 큐 길이 | int | `512` | 64..10000 | caution | daemon-restart | `optimize.enabled=true`·engine=moal STA 에만 적용(UDP 최적화 뒤 설정), 10000=종전 동작. 런타임은 `wifi <iface> br txq <N>`(`bridge_iface` 가 그 인터페이스인 브리지가 실행 중일 때 즉시 적용) |
 
 **비고 (optimize)** — 소비: `wifi_bridge.sh`(→optimize-for-udp.sh, setup-irq-affinity.sh).
 - thermal 상태(warm/hot)+`mode_force=0`이면 `mode`가 EFFECTIVE_MODE로 클램프될 수 있음.
