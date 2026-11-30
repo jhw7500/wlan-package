@@ -2256,12 +2256,18 @@ radio_stage_get() { # $1 iface, $2 key → stdout (없으면 빈값)
 # 그대로 SET 해 되돌린다 — B2 만 되돌리면 실패한 적용이 남긴 다른 바이트가 남는다. SET 뒤 다시
 # GET 해 B2·HE-MCS 맵이 스냅샷과 다르면 복원 실패, GET 을 못 읽으면 확인 불가로 경고한다(#510).
 rollback_radio_live() { # $1 iface
-    local he_rc
+    local he_rc band_out
     wifi_wpa_run_child logger -p local0.warning "[$tag:$LINENO] [$1] radio-apply: rolling back to pre-apply settings"
     echo "rolling back to pre-apply settings..." >&2
-    if [ -n "${SNAP_BAND:-}" ]; then
-        wifi_wpa_run_child mlanutl "$1" bandcfg "$SNAP_BAND" >/dev/null 2>&1 || \
-            wifi_wpa_run_child logger -p local0.warning "[$tag:$LINENO] [$1] rollback: bandcfg $SNAP_BAND restore failed"
+    # bandcfg 는 mode 경로(APPLY_MODE)만 바꾼다. bw-only 는 바꾸지 않았으니 되돌리지 않는다 — 연결 중
+    # bandcfg SET 은 드라이버가 거부해(moal woal_setget_priv_bandcfg -EOPNOTSUPP) 거짓 경고만 남았다(#516).
+    if [ -z "${APPLY_MODE:-}" ]; then
+        :
+    elif [ -n "${SNAP_BAND:-}" ]; then
+        if ! band_out=$(wifi_wpa_run_child mlanutl "$1" bandcfg "$SNAP_BAND" 2>&1); then
+            band_out=$(printf '%s' "$band_out" | tr -s '\n' ' ')
+            wifi_wpa_run_child logger -p local0.warning "[$tag:$LINENO] [$1] rollback: bandcfg $SNAP_BAND restore failed${band_out:+: $band_out}"
+        fi
     else
         wifi_wpa_run_child logger -p local0.warning "[$tag:$LINENO] [$1] rollback: SNAP_BAND empty — bandcfg not restored"
     fi
