@@ -5,6 +5,7 @@ wifi.sh 를 실제로 실행한다. 로그 트리는 WIFI_LOG_BASE, 통계 초�
 성공(일부 파일 없음 포함)은 0, 실패는 0 이 아니어야 한다. 실패 시험은 파일 하나를 빼 둔 채
 돌려, 마지막 `Skipped …` 출력의 성공 상태가 실패를 덮지 못하는지도 본다.
 """
+import json
 import os
 import subprocess
 import tarfile
@@ -230,3 +231,46 @@ def test_stat_commands_reject_an_iface_without_a_stat_logger(tmp_path, argv):
     assert "stat reset/interval supports mlan0/mlan1 only" in cp.stderr
     assert list(wifi.flags.iterdir()) == []
     assert conf.read_text() == '{"eth0": {}}\n'
+
+
+def _interval_wifi(tmp_path):
+    wifi = Wifi(tmp_path)
+    conf = tmp_path / "wifi_init_conf.json"
+    conf.write_text('{"mlan0": {"logger": {"stat_reset_interval_sec": 3600}}}\n')
+    wifi.env["WIFI_INIT_CONF_JSON"] = str(conf)
+    return wifi, conf
+
+
+# 64비트를 넘는 값은 산술에서 돌아가 다른 주기로 저장됐다(2^64+1 → 1초, #521).
+@pytest.mark.parametrize("value", ["99999999999999999999", "18446744073709551617", "2147483648",
+                                   "0", "-5", "abc", "60\n"])
+def test_stat_interval_rejects_values_outside_the_range(tmp_path, value):
+    wifi, conf = _interval_wifi(tmp_path)
+    before = conf.read_bytes()
+
+    cp = wifi.run("mlan0", "stat", "interval", value)
+
+    assert cp.returncode == 1
+    assert "Error: interval must be" in cp.stderr
+    assert conf.read_bytes() == before
+
+
+def test_stat_interval_error_names_the_range(tmp_path):
+    wifi, _ = _interval_wifi(tmp_path)
+
+    cp = wifi.run("mlan0", "stat", "interval", "2147483648")
+
+    assert cp.returncode == 1
+    assert "Error: interval must be an integer in 1..2147483647 (seconds)" in cp.stderr
+
+
+# 앞자리 0 은 지금처럼 10진수로 받는다(08 → 8).
+@pytest.mark.parametrize("value, stored", [("1", 1), ("60", 60), ("08", 8), ("2147483647", 2147483647)])
+def test_stat_interval_stores_values_in_range(tmp_path, value, stored):
+    wifi, conf = _interval_wifi(tmp_path)
+
+    cp = wifi.run("mlan0", "stat", "interval", value)
+
+    assert cp.returncode == 0, cp.stderr
+    assert json.loads(conf.read_text())["mlan0"]["logger"]["stat_reset_interval_sec"] == stored
+    assert cp.stdout.strip().startswith(f"stat_reset_interval_sec set to {stored}s for mlan0")
