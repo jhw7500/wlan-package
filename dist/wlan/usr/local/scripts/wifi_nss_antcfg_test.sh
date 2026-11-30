@@ -1,8 +1,9 @@
 #!/bin/bash
 # wifi.sh nss/antcfg CLI 테스트 (#504) — mock mlanutl/install/logger, 보드는 WIFI_SOC_ID_PATH 로 고정
 # 하드웨어 불필요. 실행: bash wifi_nss_antcfg_test.sh
-# 설정은 패키지 템플릿(opt/wlan/config/wifi_init_conf.json) 사본에서 시작한다 — 실제 기본값·_comment·
-# mlan1 의 빈 verify 가 그대로 들어간 상태에서 CLI 가 무엇을 쓰고 무엇을 거부하는지 본다.
+# 설정은 패키지 템플릿(opt/wlan/config/wifi_init_conf.json) 사본에서 시작한다 — 실제 기본값·_comment 가
+# 그대로 들어간 상태에서 CLI 가 무엇을 쓰고 무엇을 거부하는지 본다. 옛 템플릿이 남긴 mlan1 의 빈
+# verify 는 그 경우를 보는 시험(E5)이 직접 넣는다.
 set -u
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WIFI_SH="$SCRIPT_DIR/wifi.sh"
@@ -157,7 +158,7 @@ fresh; snap; run 1 antcfg
 check "A5 antcfg GET rc=0" rc_is 0
 check "A5 antcfg GET leaves JSON unchanged" unchanged
 check "A5 antcfg GET shows the JSON section" \
-    has_line "antcfg (JSON $WIFI_INIT_CONF_JSON, mlan1): {\"enabled\":false,\"tx\":\"\",\"rx\":\"\",\"verify\":{\"physical_tx\":\"\",\"physical_rx\":\"\",\"user_htstream\":\"\"}}"
+    has_line "antcfg (JSON $WIFI_INIT_CONF_JSON, mlan1): {\"enabled\":false,\"tx\":\"\",\"rx\":\"\"}"
 check "A5 antcfg GET shows the raw live GET" has_line "Mode of Tx path is 0x303"
 check "A5 antcfg GET issues only the read-only antcfg GET" calls_are "mlanutl mlan1 antcfg"
 
@@ -265,7 +266,8 @@ fresh; edit '.mlan0.antcfg.tx = "0x303"'; snap; run 0 antcfg on
 check "E3 imx93 refuses antcfg on for mlan0 without --force" refused
 fresh; snap; run 1 antcfg 3 3
 check "E4 imx93 refuses enabling mlan1.antcfg without --force" refused
-fresh; snap; run 1 antcfg 3 3 --force
+fresh; edit '.mlan1.antcfg.verify = {"physical_tx":"","physical_rx":"","user_htstream":""}'
+snap; run 1 antcfg 3 3 --force
 check "E5 --force writes mlan1.antcfg (stale empty verify removed)" sec_is mlan1 antcfg '{"enabled":true,"tx":"3","rx":"3"}'
 check "E5 --force reports the gate log and marker" has_line "$(w_gate mlan1.antcfg)"
 fresh; snap; run 1 nss 0x1111

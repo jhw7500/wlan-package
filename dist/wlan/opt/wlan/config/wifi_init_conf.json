@@ -623,12 +623,7 @@
         "antcfg": {
             "enabled": false,
             "tx": "",
-            "rx": "",
-            "verify": {
-                "physical_tx": "",
-                "physical_rx": "",
-                "user_htstream": ""
-            }
+            "rx": ""
         },
         "antcfgnss": {
             "enabled": false,
