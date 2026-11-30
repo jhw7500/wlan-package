@@ -420,7 +420,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 | `antcfg.tx` | Tx 경로 비트맵 | string | `""` | 빈값, 또는 10진/`0x` 16진 1..0xFFFF (0 거부) | imx93=no / imx8=caution | boot | 커스텀으로 켤 때만 사용. `rx`가 비면 Tx/Rx 공통. 9098은 LOW BYTE=2G / HIGH BYTE=5G, 각 바이트 bit0=path A·bit1=path B |
 | `antcfg.rx` | Rx 경로 비트맵 | string | `""` | 빈값 또는 tx와 동일 범위 | imx93=no / imx8=caution | boot | 커스텀으로 켤 때만 사용 |
 | `antcfg.verify.*` | antcfg 검증 계약(선택) | string×3 | (템플릿 없음) | 10진 또는 `0x` 16진, 1..0xFFFF | no | boot | 커스텀/fallback 경로에서만 의미. 존재하면 physical_tx/physical_rx/user_htstream 3필드 모두 필수, 불일치 시 재시도 후 미반영 기록(association 은 계속) |
-| `antcfgnss.enabled` | 광고 NSS intent 적용 | bool | `mlan0=true / mlan1=false` | true\|false | imx93=no / imx8=caution | boot | imx93 mlan0 제품 불변식상 `true` 고정, mlan1은 어댑터 덮어쓰기 방지로 `false` 고정(부팅이 검사). RF_ANTENNA 미발행 — 물리 불변 |
+| `antcfgnss.enabled` | 광고 NSS intent 적용 | bool | `mlan0=true / mlan1=false` | true\|false | imx93=no / imx8=caution | boot | imx93 mlan0 은 제품 기본이 `true` 이고 `wifi 0 nss off` 로 끌 수 있다(끄면 부팅이 SET 을 건너뛰어 기본 host NSS intent 를 둔다, 부팅 게이트 대상 아님). mlan1은 어댑터 덮어쓰기 방지로 `false` 고정(부팅이 검사). RF_ANTENNA 미발행 — 물리 불변 |
 | `antcfgnss.value` | user_htstream 값 | string | `mlan0="0x1111" / mlan1=""` | `0x` 접두 필수, 1..0xFFFF | imx93=no / imx8=caution | boot | 니블 [15:12]5Gtx/[11:8]5Grx/[7:4]2Gtx/[3:0]2Grx. 제품값 0x1111=양 밴드 Tx1/Rx1 — 실효 TX NSS=min(mcstiercfg ht 티어, Rx니블, Tx니블) OTA 실측(driver#41). **mcstiercfg ht 는 HT 전용이 아니라 VHT·HE TX NSS 까지 지배**하므로(실측 driver-v2#41: ht7→VHT-NSS1 72.2M·HE-NSS1 360.3M / ht15→VHT-NSS2 144.4M·HE-NSS2 720.6M), mcs_tier 는 순수 MCS 상한만 두고(ht=15) NSS 제한은 이 니블이 전담한다. 반영은 다음 (re)association |
 | `antcfgnss.verify.user_htstream` | antcfgnss read-back 기대값 | string | `mlan0="0x1111"` | `0x` 접두, 1..0xFFFF | no | boot | 불일치는 재시도 후 `local0.err` + `/run/wifi/fwcfg_unapplied_<iface>` 마커로만 남고 association 은 계속된다 |
 | `rate_adapt.enabled` | 레이트 적응 적용 | bool | `true` | true\|false | caution | boot | false면 `rate_adapt_cfg`를 SET하지 않는다 — 남는 값은 FW 기본값이 아니라 마지막 SET값이다(콜드부팅 후에만 FW 기본값). 키 부재 시 true(종전 동작). `wifi <iface> rate`로 값을 바꿔도 이 값이 false면 부팅 시 적용되지 않는다 |
@@ -433,7 +433,10 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 
 **비고 (antcfg 업그레이드)** — `postinst`는 active 우선 deep merge 뒤 과거 제품 이력
 (구제품 비대칭 계약 `0x0303/0x0101(+verify)`, 그 이전의 `false/empty`, 알려진 physical 1x1
-`0x0101`)만 **새 계약 — antcfg 비움 + antcfgnss `0x1111` 주입 — 으로** 멱등 승격한다.
+`0x0101`)만 **새 계약 — antcfg 비움 — 으로** 멱등 승격한다. 이때 `mlan0.antcfgnss` 는
+`value` 가 비어 있을 때만 제품값 `0x1111`(enabled·verify 포함)로 채우고, 값이 있으면 운영자 값으로
+보존한다 — `wifi <iface> nss` 로 정한 값과 `wifi 0 nss off`(value 를 남긴 채 `enabled=false`)도
+그대로 남는다(#504). 결과가 설치본과 같으면 다시 쓰지 않는다(#507).
 다른 명시적 Tx/Rx 조합은 사용자 커스텀으로 보존하며(antcfgnss 미주입), deep merge가 거기에
 제품용 verify를 주입했으면 그 verify만 제거한다. verify/fallback 필드는 제품 호환성
 계약이므로 WebUI에서 개별 편집하지 않는다.

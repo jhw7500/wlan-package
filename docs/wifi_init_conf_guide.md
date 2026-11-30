@@ -1222,8 +1222,12 @@ association 전에 `mlanutl <iface> antcfg <tx> [rx]`로 FW의 **물리** Tx/Rx 
 p149.115 scan wedge cofactor이므로, 물리 명령 경로 자체를 부팅에서 제거한 것이 새 회피
 형태다. 이 섹션을 켜서 SET하면 안테나 마스크로부터 intent(`user_htstream`)가 재계산돼
 antcfgnss 값을 **덮어쓴다** — 켜야 한다면 적용 순서는 항상 antcfg → antcfgnss다(런타임
-수동 SET도 동일; 연결 중 antcfg SET은 FW가 거부하면서도 intent는 갱신되는 부작용이 실측돼
-있으니 피한다).
+수동 SET도 동일). 0.8.10(드라이버 7ed1efd) 보드 실측에서 연결 해제 상태로 `0x303 0x303` 을
+SET 하자 `user_htstream` 이 `0x1111`·`0x2121` 모두 `0x2222` 가 됐다. 드라이버 주석은 antcfg 가
+더 이상 intent 를 유도하지 않는다고 적지만, 실제로는 성공한 RF_ANTENNA SET 응답이 니블 네 개를
+안테나 비트 수로 다시 쓴다. 연결 중 antcfg SET 은 피한다. 예전에는 FW 가 거부하면서도 intent 는
+갱신된다고 적었지만, 7ed1efd 는 FW 가 오류로 응답하면 응답 처리를 건너뛰어 이를 설명하지 못하고
+현재 드라이버로는 다시 재지 않았다.
 
 제품 profile의 보드 판정은 persisted JSON이 아니라 실제 `soc_id`다. JSON의
 `BOARD_TYPE`/`BUS_TYPE`/`mcp.iio_device`가 감지값과 다르면 `crit` 로그 후 원자

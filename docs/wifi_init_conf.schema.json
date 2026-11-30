@@ -1412,12 +1412,12 @@
         "antcfgnss": {
           "type": "object",
           "additionalProperties": true,
-          "description": "광고 NSS intent(user_htstream) 전용 설정(driver#41). RF_ANTENNA HostCmd를 발행하지 않아 물리 안테나 불변. 니블 [15:12]=5G Tx, [11:8]=5G Rx, [7:4]=2G Tx, [3:0]=2G Rx. imx93 mlan0 제품값 0x2121(Tx2/Rx1)은 p149.115 scan wedge 회피 불변식의 새 형태로 antcfg 비활성과 함께 부팅에서 강제된다. 실효 TX NSS = min(mcstiercfg ht 티어, Rx니블, Tx니블) OTA 실측(driver#41). 제품 ht 7 + Rx니블 1 이라 TX NSS1 보장이며, ht 7 이 상한이므로 Tx니블만 올려서는 TX NSS2 가 서지 않는다. 실효 RX NSS 는 Rx니블 단독으로 ht 티어에 묶이지 않는다. 반영은 다음 (re)association부터. 어댑터 단위 설정(last-wins).",
+          "description": "광고 NSS intent(user_htstream) 전용 설정(driver#41). RF_ANTENNA HostCmd를 발행하지 않아 물리 안테나 불변. 니블 [15:12]=5G Tx, [11:8]=5G Rx, [7:4]=2G Tx, [3:0]=2G Rx. imx93 mlan0 제품값은 0x1111(양 밴드 Tx1/Rx1)이고 부팅이 강제하지 않는다(`wifi 0 nss` 로 바꾸거나 끌 수 있다). 실효 TX NSS = min(mcstiercfg ht 티어, Rx니블, Tx니블) OTA 실측(driver#41). 제품 구성은 ht 15 에 Tx·Rx니블 1 이라 니블이 TX NSS1 을 정한다. 실효 RX NSS 는 Rx니블 단독으로 ht 티어에 묶이지 않는다. 반영은 다음 (re)association부터. 어댑터 단위 설정(last-wins).",
           "properties": {
             "enabled": {
               "type": "boolean",
               "default": true,
-              "description": "적용 ON/OFF. imx93 mlan0은 제품 불변식상 true 고정",
+              "description": "적용 ON/OFF. imx93 mlan0 제품 기본은 true 이고 `wifi 0 nss off` 로 끌 수 있다(부팅 게이트 대상 아님)",
               "x-ui-editable": "no",
               "x-apply-timing": "boot",
               "x-consumer": "wifi_fw_config_lib.sh"
@@ -2506,7 +2506,7 @@
             "enabled": {
               "type": "boolean",
               "default": false,
-              "description": "적용 ON/OFF. imx93 mlan0은 제품 불변식상 true 고정",
+              "description": "적용 ON/OFF. imx93 mlan1 은 어댑터 덮어쓰기 방지로 false 고정(부팅이 검사)",
               "x-ui-editable": "no",
               "x-apply-timing": "boot",
               "x-consumer": "wifi_fw_config_lib.sh"
