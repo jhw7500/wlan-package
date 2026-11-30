@@ -36,6 +36,12 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 이제 CLI 가 니블마다 1..2 를 확인한다. 이 범위는 i.MX93 보드에서 공식 0.8.10(드라이버 7ed1efd)으로 실측했다(`0x3222`·`0x2322`·`0x2232`·`0x2223`·`0x1101` 거부, `0x2222`·`0x1111` 수락). 범위 밖 값이 저장된 채 켜는 `nss on` 도 거부한다.
   - 부팅 검증은 그대로 형식만 본다. 이미 저장된 범위 밖 값의 부팅 동작(SET 실패와 미반영 마커)은 바뀌지 않는다.
 - **테스트**: `wifi_nss_antcfg_test.sh` 에 L1~L11 을 더했다. `--force` 위치·반복, 모르는 옵션, 범위 밖 니블 8가지와 범위 안 5가지, `nss on`, imx8 의 오류 순서를 다룬다.
+- **moal STA 브리지의 무선 송신 큐 길이를 10000 에서 512 패킷으로 줄이고 `wbridge.optimize.wlan_txqueuelen` 키와 `wifi <iface> br txq [N]` 명령을 더한다**(#508, SemVer patch)
+  - `optimize.enabled=true`·`engine=moal` 로 STA 브리지를 시작하면 UDP 최적화 스크립트가 무선 `txqueuelen` 을 10000 패킷(약 15 MB)으로 올려, 업링크가 포화되면 수 초 지연이 생겼다.
+  - `wifi_bridge.sh` 가 UDP 최적화 뒤에 설정값(기본 512, 범위 64..10000)을 적용하고 결과를 `/run/wbridge.apply.json` 의 `wlan_txqueuelen`·`wlan_txqueuelen_result` 에 남긴다. 최적화를 끈 구성·다른 엔진·AP 모드에는 적용하지 않는다.
+  - `wifi <iface> br txq` 는 설정값과 현재 큐 길이를 보인다. `wifi <iface> br txq <N>` 은 JSON 에 저장하고, 위 조건에 더해 `bridge_iface` 가 그 인터페이스인 브리지가 실행 중이면 재시작 없이 적용한다. 그 밖에는 저장만 하고 이유를 출력한다.
+- **동작 변경**: `optimize.enabled=true`·`engine=moal` 인 bridge STA 의 무선 송신 큐가 10000 에서 512 패킷으로 줄어든다. 키가 없는 기존 설정도 다음 bridge 시작부터 512 가 된다. `wifi mlan0 br txq 10000` 으로 종전 동작을 되돌린다.
+- **테스트**: 새 `wifi_br_txq_test.sh` 가 조회·경계값·거부·적용 조건·적용 실패를 확인한다.
 - **radio JSON 잠금 실패를 원인과 관계없이 busy 로 알리지 않고, `/bin/sh` 의 OPC 헬퍼가 잠금 파일을 열지 못해도 셸째 끝나지 않는다**(#507, SemVer patch)
   - `wifi_radio_json_lock_acquire` 는 flock 없음, run 디렉터리 생성 실패, 잠금 파일 열기 실패, `flock -n` 충돌을 모두 1 로 돌려줬다. 호출부 네 곳(nss·antcfg, radio 커밋, radio-apply, OPC)은 늘 `radio JSON transaction busy` 를 냈다.
   - 이제 충돌은 1, 준비 실패는 2 와 원인(`WIFI_RADIO_JSON_LOCK_ERROR`)이다. flock 이 1 밖의 값으로 끝나면 충돌이 아니므로 2 다. 호출부는 충돌만 busy 로, 그 밖은 `radio JSON lock unavailable (<원인>)` 로 알린다. 종료 코드는 그대로다(radio-apply 9, OPC 4, CLI 1).
