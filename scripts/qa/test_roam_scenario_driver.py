@@ -10,6 +10,7 @@
 """
 import os
 import shlex
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -63,6 +64,20 @@ class ScheduleParsing(unittest.TestCase):
             r = call("validate_schedule_line", "-85", "20", diff)
             self.assertNotEqual(r.returncode, 0, diff)
             self.assertIn("diff_th out of range (0..30)", r.stderr)
+
+    def test_leading_zeros_are_read_as_decimal(self):
+        """검사는 10진수로 하는데 산술이 8진수로 읽으면 `08` 은 오류, `010` 은 조용히 8 이 된다(#528)."""
+        r = call("validate_schedule_line", "-085", "010", "07")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().split("\t"), ["-85", "10", "7"])
+
+    def test_dry_run_totals_leading_zero_holds_in_decimal(self):
+        for hold, total in (("08", "8"), ("010", "10")):
+            with self.subTest(hold=hold):
+                p = self._tmp(f"lead{hold}.tsv", f"-85 {hold} 5\n")
+                r = run_driver("--iface", "mlan0", "--schedule", p, "--dry-run")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(f"total {total}s", r.stdout)
 
     def test_parse_schedule_ignores_comments_and_blanks(self):
         with self.subTest("mixed file"):
@@ -310,7 +325,9 @@ class RestoreScope(unittest.TestCase):
                 "#!/bin/sh\n"
                 f'echo "{name} $@" >> "$STUB_LOG"\n'
                 'case "$1" in is-active) exit 0 ;; esac\n'
-                "exit 0\n"
+                # wpa_cli 는 요청을 받으면 OK, 거부하면 FAIL 을 출력한다.
+                + ('echo "${STUB_WPA_REPLY-OK}"\n' if name == "wpa_cli" else "")
+                + "exit 0\n"
             )
             stub.chmod(0o755)
         # `wifi roam diff` 는 timeout 아래에서 불린다. 앞의 STUB_WIFI_FAIL 번은 STUB_WIFI_RC
@@ -375,7 +392,7 @@ class RestoreScope(unittest.TestCase):
         stub = d / "systemctl"
         stub.write_text('#!/bin/sh\ncase "$1" in is-active) exit 3 ;; esac\nexit 0\n')
         stub.chmod(0o755)
-        (d / "wpa_cli").write_text("#!/bin/sh\nexit 0\n")
+        (d / "wpa_cli").write_text("#!/bin/sh\necho OK\nexit 0\n")
         (d / "wpa_cli").chmod(0o755)
         script = d / "harness.sh"
         script.write_text(
@@ -392,7 +409,21 @@ class RestoreScope(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 70, f"stdout={r.stdout} stderr={r.stderr}")
         self.assertIn("restore failed for u.service", r.stderr)
+        # 요약 줄도 복원됐다고 쓰지 않는다(#528).
+        self.assertNotIn("u.service restored", r.stdout)
+        self.assertIn("u.service NOT restored", r.stdout)
 
+    def test_restore_does_not_claim_networks_it_could_not_re_enable(self):
+        """`enable_network all` 이 거부되면 데몬이 그 SSID 를 다시 고르지 못한다 — 알린다(#528)."""
+        for reply in ("FAIL", ""):
+            with self.subTest(reply=reply):
+                r, calls = self._run("restore\n", env={"STUB_WPA_REPLY": reply})
+                self.assertEqual(r.returncode, 70, f"stdout={r.stdout} stderr={r.stderr}")
+                self.assertIn("restore failed: networks not re-enabled", r.stderr)
+                self.assertIn("networks NOT re-enabled", r.stdout)
+                self.assertNotIn("all networks enabled", r.stdout)
+                self.assertIn("DIFF_TH=7,", r.stdout)
+                self.assertIn("start u.service", calls)
 
     def test_restore_survives_a_dead_stdout_pipe(self):
         """ssh 절단 후 복원이 자기 echo 로 죽지 않아야 한다.
@@ -506,16 +537,179 @@ class DiffApplication(unittest.TestCase):
         self.assertNotIn("적용 실패", r.stderr)
         self.assertEqual(calls, "20 /usr/local/bin/wifi mlan0 roam diff 12\n")
 
-    def test_the_run_loop_stops_instead_of_ignoring_the_failure(self):
-        body = DRIVER.read_text(encoding="utf-8")
-        self.assertTrue(
-            'apply_diff_th "$diff" || exit 71' in body,
-            "구간마다 DIFF_TH 적용 결과를 보고, 실패하면 남은 구간을 멈춰야 한다",
+
+class MainRun(unittest.TestCase):
+    """`main` 을 끝까지 실행해 실행 루프의 순서·판정·중단을 확인한다(#528).
+
+    실기 경로(`LINK_JSON_DIR`·`WIFI_INIT_CONF`)는 source 한 뒤 바꾸고, 장치 명령은 PATH
+    스텁으로 바꾼다. BSSID 는 DIFF_TH 적용(`wifi roam diff` 성공) 전후로 나눠 정한다 —
+    적용 전 `status` 는 STUB_BSSID_PRE, 적용 뒤 첫 `status` 는 STUB_BSSID_POST_FIRST,
+    그 뒤는 STUB_BSSID_POST. `wifi_roam@` 의 is-active 는 앞의 STUB_ROAM_ACTIVE_CHECKS 번만
+    active 로 답한다.
+    """
+
+    A, B, C = "aa:aa:aa:aa:aa:01", "aa:aa:aa:aa:aa:02", "aa:aa:aa:aa:aa:03"
+
+    STUBS = {
+        "id": 'echo 0\n',
+        "systemctl": r'''echo "systemctl $*" >> "$STUB_LOG"
+if [ "$1" = is-active ]; then
+  case "$3" in
+    wifi_roam@*)
+      n=$(cat "$STUB_DIR/roam.count" 2>/dev/null); n=$(( ${n:-0} + 1 )); echo "$n" > "$STUB_DIR/roam.count"
+      [ "$n" -le "${STUB_ROAM_ACTIVE_CHECKS:-99}" ] && exit 0
+      exit 3 ;;
+  esac
+fi
+exit 0
+''',
+        "wpa_cli": r'''shift 2
+echo "wpa_cli $*" >> "$STUB_LOG"
+case "$1" in
+  status)
+    if [ -e "$STUB_DIR/applied" ]; then
+      n=$(cat "$STUB_DIR/post.count" 2>/dev/null); n=$(( ${n:-0} + 1 )); echo "$n" > "$STUB_DIR/post.count"
+      if [ -n "${STUB_BSSID_POST_SEQ-}" ]; then
+        # 적용 뒤 n 번째 status 는 목록의 n 번째 값(마지막 값을 반복, '-' 는 BSSID 없음).
+        set -- $STUB_BSSID_POST_SEQ
+        while [ "$#" -gt 1 ] && [ "$n" -gt 1 ]; do shift; n=$((n - 1)); done
+        b="$1"; [ "$b" = - ] && b=""
+      elif [ "$n" -eq 1 ]; then b="${STUB_BSSID_POST_FIRST-$STUB_BSSID_POST}"; else b="$STUB_BSSID_POST"; fi
+    else
+      b="$STUB_BSSID_PRE"
+    fi
+    if [ -n "$b" ]; then echo "bssid=$b"; fi
+    echo "ssid=lab"
+    echo "wpa_state=COMPLETED" ;;
+  scan_results)
+    printf 'bssid / frequency / signal level / flags / ssid\n'
+    printf 'aa:aa:aa:aa:aa:01\t5180\t-70\t[ESS]\tlab\n'
+    printf 'aa:aa:aa:aa:aa:02\t5180\t-40\t[ESS]\tlab\n' ;;
+  *) echo OK ;;
+esac
+''',
+        "timeout": r'''shift
+if [ "$1" = /usr/local/bin/wifi ]; then
+  echo "wifi $*" >> "$STUB_LOG"
+  n=$(cat "$STUB_DIR/wifi.count" 2>/dev/null); n=$(( ${n:-0} + 1 )); echo "$n" > "$STUB_DIR/wifi.count"
+  if [ "$n" -le "${STUB_WIFI_FAIL:-0}" ]; then echo "Error: refused" >&2; exit 1; fi
+  : > "$STUB_DIR/applied"
+  exit 0
+fi
+exec "$@"
+''',
+    }
+
+    def _run(self, schedule: str, env: dict | None = None) -> tuple[subprocess.CompletedProcess, list[str]]:
+        import json
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        bin_dir = d / "bin"
+        bin_dir.mkdir()
+        stubs = {**self.STUBS, "sleep": f"exec {shutil.which('sleep')} 0.01\n"}
+        for name, body in stubs.items():
+            (bin_dir / name).write_text("#!/bin/sh\n" + body)
+            (bin_dir / name).chmod(0o755)
+        (d / "mlan0").mkdir()
+        (d / "mlan0" / "link.json").write_text(
+            json.dumps({"link": {"signal": "-40 dBm", "signal_avg": "-40 dBm"}}))
+        (d / "conf.json").write_text(json.dumps({"mlan0": {"roaming": {"DIFF_TH": 7}}}))
+        (d / "s.tsv").write_text(schedule)
+        log = d / "calls"
+        log.write_text("")
+        (d / "harness.sh").write_text(
+            f"source {shlex.quote(str(DRIVER))}\n"
+            f"LINK_JSON_DIR={shlex.quote(str(d))}\n"
+            f"WIFI_INIT_CONF={shlex.quote(str(d / 'conf.json'))}\n"
+            "RESTORE_DIFF_RETRY_SEC=0\n"
+            f"main --iface mlan0 --schedule {shlex.quote(str(d / 's.tsv'))} --ack\n"
         )
-        self.assertFalse(
-            'roam diff "$diff" >/dev/null 2>&1 || true' in body,
-            "DIFF_TH 적용 실패를 버리면 다른 조건으로 구간이 돈다",
+        r = subprocess.run(
+            ["bash", str(d / "harness.sh")], capture_output=True, text=True, timeout=60,
+            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                 "STUB_LOG": str(log), "STUB_DIR": str(d), "RESTORE_LOG": str(d / "restore.log"),
+                 "STUB_BSSID_PRE": self.A, "STUB_BSSID_POST": self.A, **(env or {})},
         )
+        return r, log.read_text().splitlines()
+
+    @staticmethod
+    def _diffs(calls: list[str]) -> list[str]:
+        return [l.rsplit(" ", 1)[-1] for l in calls if l.startswith("wifi ")]
+
+    def test_a_full_run_applies_each_diff_th_and_restores(self):
+        r, calls = self._run("-85 2 3\n-80 2 4\n")
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertEqual(self._diffs(calls), ["3", "4", "7"])
+        self.assertIn(f"rssi=-85 diff_th=3 hold=2s -> no transition (still {self.A})", r.stdout)
+        self.assertIn(f"rssi=-80 diff_th=4 hold=2s -> no transition (still {self.A})", r.stdout)
+        self.assertIn("DIFF_TH=7, all networks enabled, wifi_logger_link@mlan0 restored", r.stdout)
+
+    def test_refuses_before_touching_the_device_when_wifi_roam_is_inactive(self):
+        """데몬이 꺼져 있으면 `wifi roam diff` 가 값만 저장하고 0 으로 끝난다 — 결과가 판정 없이 나온다."""
+        r, calls = self._run("-85 2 3\n", {"STUB_ROAM_ACTIVE_CHECKS": "0"})
+        self.assertEqual(r.returncode, 72, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn("wifi_roam@mlan0", r.stderr)
+        self.assertNotIn("== restore ==", r.stdout)
+        touched = [l for l in calls
+                   if l.startswith(("wpa_cli ", "wifi ", "systemctl stop", "systemctl start"))]
+        self.assertEqual(touched, [], calls)
+
+    def test_stops_and_restores_when_wifi_roam_stops_mid_run(self):
+        r, calls = self._run("-85 2 3\n-80 2 4\n", {"STUB_ROAM_ACTIVE_CHECKS": "1"})
+        self.assertEqual(r.returncode, 72, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn("wifi_roam@mlan0", r.stderr)
+        self.assertNotIn("rssi=", r.stdout)
+        self.assertIn("== restore ==", r.stdout)
+        self.assertEqual(self._diffs(calls), ["3", "7"])
+
+    def test_the_run_loop_stops_when_a_diff_th_is_refused(self):
+        """적용 실패를 버리면 구간이 이전 DIFF_TH 로 돌고 결과 줄에는 요청 값이 찍힌다(#522)."""
+        r, calls = self._run("-85 2 3\n-80 2 4\n", {"STUB_WIFI_FAIL": "1"})
+        self.assertEqual(r.returncode, 71, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn("roam diff 3 적용 실패", r.stderr)
+        self.assertNotIn("rssi=", r.stdout)
+        self.assertIn("== restore ==", r.stdout)
+        self.assertEqual(self._diffs(calls), ["3", "7"])
+
+    def test_segment_start_bssid_is_read_after_the_diff_th_is_applied(self):
+        """적용하는 동안 일어난 로밍은 새 구간의 결과가 아니다."""
+        r, _ = self._run("-85 2 3\n", {"STUB_BSSID_POST": self.C})
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn(f"no transition (still {self.C})", r.stdout)
+        self.assertNotIn("ROAMED", r.stdout)
+
+    def test_a_real_roam_is_still_reported(self):
+        r, _ = self._run("-85 3 3\n", {"STUB_BSSID_POST_FIRST": self.A, "STUB_BSSID_POST": self.B})
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn(f"-> ROAMED @1s {self.A} -> {self.B}", r.stdout)
+
+    def test_an_unreadable_bssid_is_not_reported_as_a_roam(self):
+        r, _ = self._run("-85 2 3\n", {"STUB_BSSID_POST_FIRST": self.A, "STUB_BSSID_POST": ""})
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertNotIn("ROAMED", r.stdout)
+        self.assertNotIn("no transition", r.stdout)
+        self.assertIn("-> undetermined", r.stdout)
+
+    def test_a_bssid_lost_at_the_end_of_the_hold_is_not_reported_as_no_transition(self):
+        """보유 끝에 끊긴 상태를 앞서 읽은 값으로 "still A" 라고 쓰지 않는다."""
+        r, _ = self._run("-85 3 3\n", {"STUB_BSSID_POST_SEQ": f"{self.A} {self.A} -"})
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertNotIn("no transition", r.stdout)
+        self.assertNotIn("ROAMED", r.stdout)
+        self.assertIn("-> undetermined", r.stdout)
+
+    def test_a_momentary_unreadable_bssid_mid_hold_does_not_hide_the_result(self):
+        r, _ = self._run("-85 3 3\n", {"STUB_BSSID_POST_SEQ": f"{self.A} - {self.A}"})
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn(f"-> no transition (still {self.A})", r.stdout)
+
+    def test_a_missing_start_bssid_is_not_reported_as_no_transition(self):
+        r, _ = self._run("-85 2 3\n", {"STUB_BSSID_PRE": "", "STUB_BSSID_POST": ""})
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertNotIn("ROAMED", r.stdout)
+        self.assertNotIn("no transition", r.stdout)
+        self.assertIn("-> undetermined", r.stdout)
 
 
 class ModuleWiring(unittest.TestCase):

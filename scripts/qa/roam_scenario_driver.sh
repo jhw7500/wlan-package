@@ -47,6 +47,10 @@ INJECT_PERIOD_SEC=1
 STALE_GUARD_SEC=30
 DEADLINE_MARGIN_SEC=60
 CMD_TIMEOUT_SEC=5
+# 실기 경로. 시험은 이 파일을 source 한 뒤 이 값을 바꿔 main 을 실행한다. 환경 변수로는
+# 바꿀 수 없게 그냥 대입한다 — 실기에서 우연히 남은 변수가 다른 파일을 가리키지 않도록.
+LINK_JSON_DIR="/var/log/cantops/json"
+WIFI_INIT_CONF="/usr/local/etc/wifi_init_conf.json"
 
 # 복원에 필요한 상태는 **전역**이어야 한다. EXIT 트랩은 main 이 반환한 뒤 최상위
 # 스코프에서 돌기 때문에, main 의 local 을 참조하면 `set -u` 가 복원을 중단시킨다
@@ -94,7 +98,10 @@ validate_schedule_line() {
     # 이전 DIFF_TH 로 돌고 결과 줄에는 요청 값이 찍힌다(#522).
     [ "$diff" -le 30 ] || { echo "diff_th out of range (0..30): $diff" >&2; return 1; }
 
-    printf '%s\t%s\t%s\n' "$rssi" "$hold" "$diff"
+    # 위 검사는 `[` 라 10진수로 읽는다. 앞자리 0 을 그대로 내보내면 합계와 hold 루프의 산술이
+    # 8진수로 읽어 `08` 은 오류, `010` 은 조용히 8 초가 된다(#528). 그래서 10진수로 맞춰 내보낸다.
+    # `10#` 은 부호를 받지 않으므로 rssi 는 부호를 떼고 맞춘다.
+    printf '%s\t%s\t%s\n' "-$((10#${rssi#-}))" "$((10#$hold))" "$((10#$diff))"
 }
 
 parse_schedule() {
@@ -147,6 +154,10 @@ weakest_other_bssid() {
 # 하네스를 띄운 세션이 아직 살아 있나. 죽었으면 관측자가 없으므로 조기 복원한다.
 harness_session_alive() { [ -e "/proc/${1}" ]; }
 
+# 로밍 판정 데몬이 돌고 있나. 꺼져 있으면 `wifi roam diff` 가 값만 저장하고 0 으로 끝나
+# (`inactive (applies on next start)`), 결과 줄이 판정 없이 나온다(#528).
+roam_daemon_active() { systemctl is-active --quiet "wifi_roam@${1}"; }
+
 restore_unit_active_state() {
     local unit="$1" was_active="$2"
     if [ "$was_active" = 1 ]; then
@@ -193,7 +204,7 @@ apply_diff_th() {
 # 복원 경로. **최상위 함수 + 전역 상태**여야 한다 — EXIT 트랩은 main 반환 뒤에 돌고,
 # 그때 main 의 local 은 이미 사라져 있다.
 restore() {
-    local rc=$? step_rc diff_rc=0 try=1
+    local rc=$? step_rc diff_rc=0 try=1 net_out="" net_ok=0 unit_ok=1 summary
     trap - EXIT INT TERM HUP
     rlog "restore: enter rc=$rc"
     echo "== restore ==" || true
@@ -209,14 +220,18 @@ restore() {
         rlog "restore: diff_th=$RESTORE_ORIG_DIFF rc=$diff_rc"
     fi
 
-    wpa enable_network all >/dev/null 2>&1 && step_rc=0 || step_rc=$?
-    rlog "restore: enable_network all rc=$step_rc"
+    # wpa_cli 는 요청이 거부돼도(FAIL) 0 으로 끝날 수 있어(추정, 확인하지 않음) 응답의 마지막
+    # 줄이 OK 인지까지 본다. 다시 켜지 못하면 데몬이 그 SSID 를 고르지 못하는 채로 남는다.
+    net_out="$(wpa enable_network all 2>/dev/null)" && step_rc=0 || step_rc=$?
+    [ "$step_rc" = 0 ] && [ "${net_out##*$'\n'}" = OK ] && net_ok=1
+    rlog "restore: enable_network all rc=$step_rc reply=${net_out:0:40}"
+    [ "$net_ok" = 1 ] || { echo "restore failed: networks not re-enabled (rc=$step_rc)" >&2 || true; rc=70; }
 
     if [ -n "$RESTORE_UNIT" ]; then
         restore_unit_active_state "$RESTORE_UNIT" "$RESTORE_WAS_ACTIVE" \
             && step_rc=0 || step_rc=$?
         rlog "restore: unit=$RESTORE_UNIT was_active=$RESTORE_WAS_ACTIVE rc=$step_rc"
-        [ "$step_rc" = 0 ] || { echo "restore failed for $RESTORE_UNIT" >&2 || true; rc=70; }
+        [ "$step_rc" = 0 ] || { unit_ok=0; echo "restore failed for $RESTORE_UNIT" >&2 || true; rc=70; }
     fi
 
     # 변경 가드가 잡혀 있어(종료 코드 6) DIFF_TH 를 되돌리지 못했으면, 네트워크·유닛을 먼저
@@ -235,11 +250,15 @@ restore() {
     fi
 
     rlog "restore: leave rc=$rc"
+    # 요약 줄은 실제로 되돌린 것만 되돌렸다고 쓴다(#528).
     if [ "$diff_rc" = 0 ]; then
-        echo "DIFF_TH=$RESTORE_ORIG_DIFF, all networks enabled, $RESTORE_UNIT restored" || true
+        summary="DIFF_TH=$RESTORE_ORIG_DIFF"
     else
-        echo "DIFF_TH NOT restored (wanted $RESTORE_ORIG_DIFF), all networks enabled, $RESTORE_UNIT restored" || true
+        summary="DIFF_TH NOT restored (wanted $RESTORE_ORIG_DIFF)"
     fi
+    if [ "$net_ok" = 1 ]; then summary+=", all networks enabled"; else summary+=", networks NOT re-enabled"; fi
+    if [ "$unit_ok" = 1 ]; then summary+=", $RESTORE_UNIT restored"; else summary+=", $RESTORE_UNIT NOT restored"; fi
+    echo "$summary" || true
     exit "$rc"
 }
 
@@ -271,10 +290,15 @@ main() {
     [ "$ACK" = 1 ] || { echo "refusing to touch the device without --ack" >&2; exit 66; }
     [ "$(id -u)" = 0 ] || { echo "must run as root on the target" >&2; exit 67; }
 
-    local link="/var/log/cantops/json/${IFACE}/link.json"
-    local conf="/usr/local/etc/wifi_init_conf.json"
+    local link="${LINK_JSON_DIR}/${IFACE}/link.json"
+    local conf="$WIFI_INIT_CONF"
     local unit="wifi_logger_link@${IFACE}"
     [ -f "$link" ] || { echo "missing $link" >&2; exit 68; }
+    # 트랩을 걸기 전에 본다. 트랩 뒤에 끝나면 복원이 DIFF_TH 를 다시 쓰고 유닛을 시작한다.
+    roam_daemon_active "$IFACE" || {
+        echo "wifi_roam@${IFACE} is not active — 로밍 판정 데몬 없이 돌면 결과 줄이 판정 없이 나온다" >&2
+        exit 72
+    }
 
     RESTORE_UNIT="$unit"
     RESTORE_ORIG_DIFF="$(jq -r --arg i "$IFACE" '.[$i].roaming.DIFF_TH' "$conf")"
@@ -311,14 +335,21 @@ main() {
     local rssi hold diff from_b to_b i
     while IFS=$'\t' read -r rssi hold diff; do
         [ -n "$rssi" ] || continue
-        from_b="$(status_field bssid)"
         apply_diff_th "$diff" || exit 71
+        # 도중에 데몬이 멈추면 위 적용이 `inactive (applies on next start)` 로 0 을 낸다.
+        roam_daemon_active "$IFACE" || {
+            echo "!! wifi_roam@${IFACE} 가 멈췄다 — 남은 구간을 중단하고 복원한다" >&2 || true
+            exit 72
+        }
+        # 구간 시작 BSSID 는 적용 **뒤에** 읽는다. 적용하는 동안(최대 20 초) 일어난 로밍을
+        # 이 구간의 결과로 세지 않는다(#528).
+        from_b="$(status_field bssid)"
         if [ -n "$RESTORE_INJ_PID" ]; then kill "$RESTORE_INJ_PID" 2>/dev/null || true; fi
         # stdio 분리 — 이게 없으면 ssh 세션이 닫히지 않아 원격에 하네스가 남는다.
         inject_loop "$link" "$rssi" "$$" </dev/null >/dev/null 2>&1 &
         RESTORE_INJ_PID=$!
 
-        to_b="$from_b"
+        to_b=""
         for ((i = 1; i <= hold; i++)); do
             if [ "$(date +%s)" -ge "$deadline" ]; then
                 echo "!! deadline exceeded — 남은 구간을 중단하고 복원한다" >&2 || true
@@ -330,10 +361,16 @@ main() {
                 return 0
             fi
             sleep 1
+            # 읽지 못한 BSSID(미연결 등으로 빈 값)는 전환이 아니다(#528). 판정은 마지막으로
+            # 읽은 값으로 한다 — 보유 끝에 끊겼으면 앞서 읽은 값으로 "still" 이라 쓰지 않는다.
             to_b="$(status_field bssid)"
-            [ "$to_b" != "$from_b" ] && break
+            [ -n "$from_b" ] && [ -n "$to_b" ] && [ "$to_b" != "$from_b" ] && break
         done
-        if [ "$to_b" != "$from_b" ]; then
+        if [ -z "$from_b" ]; then
+            echo "rssi=$rssi diff_th=$diff hold=${hold}s -> undetermined (no bssid at segment start)"
+        elif [ -z "$to_b" ]; then
+            echo "rssi=$rssi diff_th=$diff hold=${hold}s -> undetermined (no bssid at end of hold, started on $from_b)"
+        elif [ "$to_b" != "$from_b" ]; then
             echo "rssi=$rssi diff_th=$diff hold=${hold}s -> ROAMED @${i}s $from_b -> $to_b (ssid=$(status_field ssid))"
         else
             echo "rssi=$rssi diff_th=$diff hold=${hold}s -> no transition (still $from_b)"
