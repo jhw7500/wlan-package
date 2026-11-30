@@ -176,12 +176,14 @@
                 "  auto: 코어수 자동판단 (2코어+→pinned, 1코어→none)",
                 "  pinned: 4코어(ETH→CPU2,WLAN→CPU3), 2코어(ETH→CPU0,WLAN→CPU1)",
                 "  none: 커널 기본 분배, IRQ/RPS 설정 skip",
-                "profile_version: (int) 프로파일 스키마 버전 (로깅/메타데이터용)"
+                "profile_version: (int) 프로파일 스키마 버전 (로깅/메타데이터용)",
+                "wlan_txqueuelen: (int 64..10000) 무선 인터페이스 송신 큐 길이(패킷). optimize.enabled=true·engine=moal 이고 bridge 인터페이스가 STA(managed)일 때만 적용, UDP 최적화 뒤에 설정. 10000=종전 동작. 런타임 변경: wifi <iface> br txq <값>"
             ],
             "enabled": true,
             "mode": "normal",
             "irq_affinity": "auto",
-            "profile_version": 1
+            "profile_version": 1,
+            "wlan_txqueuelen": 512
         },
         "link_guard": {
             "_comment": [

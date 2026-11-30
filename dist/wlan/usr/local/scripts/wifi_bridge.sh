@@ -42,7 +42,8 @@ _load_wbridge_json_defaults() {
         "WBRIDGE_WAIT_READY_TIMEOUT_SEC=\(.link_guard.wait_ready_timeout_sec // 20)",
         "WBRIDGE_WLAN_ROAM_GRACE_SEC=\(.link_guard.wlan_roam_grace_sec // 15)",
         "WBRIDGE_WLAN_DOWN_RESTART=\(if .link_guard.wlan_down_restart then 1 else 0 end)",
-        "WBRIDGE_PROFILE_VERSION=\(.optimize.profile_version // 1)")
+        "WBRIDGE_PROFILE_VERSION=\(.optimize.profile_version // 1)",
+        "WBRIDGE_WLAN_TXQUEUELEN=\(.optimize.wlan_txqueuelen // 512)")
     ' "$CONF_JSON" 2>/dev/null)
 }
 _load_wbridge_json_defaults
@@ -63,6 +64,7 @@ WBRIDGE_ENGINE=${WBRIDGE_ENGINE:-pcap}
 REQUESTED_MODE=${WBRIDGE_MODE:-normal}
 THERMAL_STATE=${WBRIDGE_THERMAL_STATE:-ok}
 PROFILE_VERSION=${WBRIDGE_PROFILE_VERSION:-1}
+WLAN_TXQUEUELEN=${WBRIDGE_WLAN_TXQUEUELEN:-512}
 MODE_FORCE=${WBRIDGE_MODE_FORCE:-0}
 LINK_GUARD=${WBRIDGE_LINK_GUARD:-1}
 LINK_DOWN_DEBOUNCE_SEC=${WBRIDGE_LINK_DOWN_DEBOUNCE_SEC:-2}
@@ -146,6 +148,11 @@ case "$WBRIDGE_ENGINE" in
         ;;
 esac
 
+if ! [[ "$WLAN_TXQUEUELEN" =~ ^[1-9][0-9]*$ ]] || [ "${#WLAN_TXQUEUELEN}" -gt 5 ] || [ "$WLAN_TXQUEUELEN" -lt 64 ] || [ "$WLAN_TXQUEUELEN" -gt 10000 ]; then
+    logger -p local0.warn "[$tag:$LINENO] [$IFACE] Invalid WBRIDGE_WLAN_TXQUEUELEN='$WLAN_TXQUEUELEN', fallback to 512"
+    WLAN_TXQUEUELEN=512
+fi
+
 EFFECTIVE_MODE="$REQUESTED_MODE"
 if [ "$MODE_FORCE" -ne 1 ]; then
     if [ "$THERMAL_STATE" = "hot" ]; then
@@ -170,6 +177,7 @@ logger -p local0.info "[$tag:$LINENO] [$IFACE] wbridge startup sequence initiate
 
 UDP_OPT_RESULT="not_requested"
 IRQ_OPT_RESULT="not_requested"
+TXQ_OPT_RESULT="not_requested"
 
 if [[ "$IFACE" != "mlan0" && "$IFACE" != "mlan1" ]]; then
     logger -p local0.emerg "[$tag:$LINENO] [$IFACE] interface is wrong!!"
@@ -283,6 +291,21 @@ else
     IRQ_OPT_RESULT="skipped_by_user"
 fi
 
+# 3. moal STA 무선 송신 큐 길이 (UDP 최적화가 올린 값을 되돌려 놓는다)
+if [ "$USE_OPTIMIZATION" -ne 1 ]; then
+    TXQ_OPT_RESULT="skipped_by_user"
+elif [ "$WBRIDGE_ENGINE" != "moal" ]; then
+    TXQ_OPT_RESULT="skipped_not_moal"
+elif [[ "$(iw dev "$IFACE" info 2>/dev/null)" != *"type managed"* ]]; then
+    TXQ_OPT_RESULT="skipped_not_sta"
+elif ip link set dev "$IFACE" txqueuelen "$WLAN_TXQUEUELEN" > /dev/null 2>&1; then
+    TXQ_OPT_RESULT="applied"
+    logger -p local0.info "[$tag:$LINENO] [$IFACE] Applied wlan txqueuelen=$WLAN_TXQUEUELEN"
+else
+    TXQ_OPT_RESULT="failed"
+    logger -p local0.warn "[$tag:$LINENO] [$IFACE] Failed to set wlan txqueuelen=$WLAN_TXQUEUELEN (continuing)"
+fi
+
 # --- [ 브리지 실행 ] ---
 
 # setup-irq-affinity.sh가 생성한 환경변수 파일 로드
@@ -350,6 +373,8 @@ cat > "$APPLY_SNAPSHOT" <<EOF
   "optimize_enabled": "${USE_OPTIMIZATION}",
   "udp_optimization": "${UDP_OPT_RESULT}",
   "irq_optimization": "${IRQ_OPT_RESULT}",
+  "wlan_txqueuelen": "${WLAN_TXQUEUELEN}",
+  "wlan_txqueuelen_result": "${TXQ_OPT_RESULT}",
   "mode_requested": "${WBRIDGE_MODE_REQUESTED}",
   "mode_effective": "${WBRIDGE_PROFILE_EFFECTIVE}",
   "thermal_state": "${WBRIDGE_THERMAL_STATE}",
