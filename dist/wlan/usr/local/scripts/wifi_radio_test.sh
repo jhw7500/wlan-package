@@ -37,8 +37,14 @@ case "${2:-}" in
     if [ -n "${3:-}" ]; then
       n=$(cat "$STATE_DIR/bandcfg_fail" 2>/dev/null || echo 0)
       if [ "$n" -gt 0 ]; then echo $((n-1)) > "$STATE_DIR/bandcfg_fail"; exit 1; fi
+      # bandcfg_fail_from=N: N 번째 SET 부터 실패하고 원인을 stderr 로 낸다(#516 롤백 로그 시험).
+      c=$(( $(cat "$STATE_DIR/bandcfg_set_count" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$STATE_DIR/bandcfg_set_count"
+      if [ -f "$STATE_DIR/bandcfg_fail_from" ] && [ "$c" -ge "$(cat "$STATE_DIR/bandcfg_fail_from")" ]; then
+        echo "ERR: stub bandcfg rejected (connected)" >&2; exit 1
+      fi
       exit 0
     fi
+    [ -f "$STATE_DIR/bandcfg_get_fail" ] && exit 1
     echo "Band Configuration:"; echo "  Infra Band: 0x35f ( B G A GN AN AAC GAX AAX )"; exit 0 ;;
   htcapinfo)
     if [ $# -eq 2 ]; then
@@ -864,6 +870,49 @@ rmdir "$WIFI_RUN_DIR/radio-json.lock"
 printf '%s\n' "$out" | grep -qx "Error: radio JSON lock unavailable (cannot open $WIFI_RUN_DIR/radio-json.lock)" \
   && ! printf '%s\n' "$out" | grep -q 'transaction busy' && [ ! -s "$CALL_LOG" ]
 check "T71 unopenable radio JSON lock → 9 with the cause, not busy" 9 "$rc" $?
+
+# T72: bw-only 롤백은 바꾸지 않은 bandcfg 를 다시 SET 하지 않는다(#516) — 연결 중 SET 은 드라이버가
+#      거부해(woal_setget_priv_bandcfg -EOPNOTSUPP) 거짓 'restore failed' 경고만 남겼다. htcapinfo 는 복원한다.
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+touch "$STATE_DIR/reassoc_fail"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+grep -q "mlanutl mlan0 htcapinfo 0x05c20000 1" "$CALL_LOG" && \
+  ! grep -qE '^mlanutl mlan0 bandcfg [0-9]' "$CALL_LOG" && \
+  ! grep -qF 'rollback: bandcfg' "$STATE_DIR/logger.log" 2>/dev/null
+check "T72 bw-only rollback leaves bandcfg alone (no SET, no warning), 7" 7 "$rc" $?
+
+# T73: bw-only 에서 bandcfg 를 못 읽어도(SNAP_BAND 빈 값) 되돌릴 것이 없으니 'SNAP_BAND empty' 경고가 없다(#516)
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+touch "$STATE_DIR/reassoc_fail" "$STATE_DIR/bandcfg_get_fail"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+grep -q "mlanutl mlan0 htcapinfo 0x05c20000 1" "$CALL_LOG" && \
+  ! grep -qF 'SNAP_BAND empty' "$STATE_DIR/logger.log" 2>/dev/null
+check "T73 bw-only rollback with unreadable bandcfg → no SNAP_BAND warning, 7" 7 "$rc" $?
+
+# T74: mode 경로 롤백의 bandcfg 복원이 실패하면 mlanutl 출력을 같은 경고 줄에 남긴다(#516).
+#      SET 1회째 = 적용(성공), 2회째 = 롤백 복원(실패).
+fresh_json
+bash "$WIFI_SH" 0 mode ac >/dev/null 2>&1
+touch "$STATE_DIR/reconn_fail"
+echo 2 > "$STATE_DIR/bandcfg_fail_from"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+grep -q "mlanutl mlan0 bandcfg 0x35f" "$CALL_LOG" && \
+  grep -F 'rollback: bandcfg 0x35f restore failed' "$STATE_DIR/logger.log" 2>/dev/null | grep -qF 'stub bandcfg rejected (connected)'
+check "T74 mode-path bandcfg restore failure logs mlanutl output, 7" 7 "$rc" $?
+
+# T75: mode 경로에서 bandcfg 를 못 읽었으면 지금처럼 'SNAP_BAND empty' 경고를 남긴다(보존 시험)
+fresh_json
+bash "$WIFI_SH" 0 mode ac >/dev/null 2>&1
+touch "$STATE_DIR/reconn_fail" "$STATE_DIR/bandcfg_get_fail"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+grep -qF 'SNAP_BAND empty' "$STATE_DIR/logger.log" 2>/dev/null
+check "T75 mode-path rollback with unreadable bandcfg keeps the SNAP_BAND warning (preserved), 7" 7 "$rc" $?
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

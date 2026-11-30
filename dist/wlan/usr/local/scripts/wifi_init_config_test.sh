@@ -1292,11 +1292,20 @@ done
 # 두 STANDARD 가 모두 비면 _apply_dev_cap_mask 처럼 global.DEV_CAP_MASK 원시값을 본다(#513 보드 실기):
 # dev_cap_mask bit 16 이 0 이면 드라이버가 11ax 를 끈다. 그때도 GET 은 5 GHz 레코드를 주지만 SET 은
 # 종료 코드 0 으로 반영되지 않아(set_ignore) 적용하면 실패(1)가 된다 — 해당 없음(3)으로 두고 부르지 않는다.
+# 드라이버(moal)는 값의 공백·탭을 모두 지우고 읽으므로 공백이 든 값도 11ax 를 끈다(#516 A-R1-001).
+# bit 10 이 0 이면 드라이버가 5 GHz(BAND_A)를 빼 5G HE SET 을 거부한다 — 이것도 해당 없음(#516 A-R1-002).
 for _he_json in '{"mlan0":{"STANDARD":""},"global":{"STANDARD":"","DEV_CAP_MASK":"0xfffcffff"}}' \
                 '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xFFFCDFFF"}}' \
                 '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffeffff"}}' \
                 '{"mlan0":{},"global":{"DEV_CAP_MASK":"-196609"}}' \
-                '{"mlan0":{},"global":{"DEV_CAP_MASK":"4294770687"}}'; do
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"4294770687"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffcffff "}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":" 0xfffcffff"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffc ffff"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffcffff\t"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":" -196609 "}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffffbff"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"4294966271"}}'; do
     he_reset "$_he_json"; touch "$_he_tmpd/set_ignore"
     _rc=0; wifi_init_apply_he_bw mlan0 20 || _rc=$?
     expect_equal "he DEV_CAP_MASK rule: not applicable for $_he_json (rc)" "$_rc" 3
@@ -1308,7 +1317,10 @@ for _he_json in '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xffffffff"}}' \
                 '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffdffff"}}' \
                 '{"mlan0":{},"global":{"DEV_CAP_MASK":""}}' \
                 '{"mlan0":{},"global":{"DEV_CAP_MASK":"bogus"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"0XFFFCFFFF"}}' \
+                '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xffffdfff"}}' \
                 '{"mlan0":{"STANDARD":"ax"},"global":{"DEV_CAP_MASK":"0xfffcffff"}}' \
+                '{"mlan0":{"STANDARD":"ax"},"global":{"DEV_CAP_MASK":"0xfffffbff"}}' \
                 '{"mlan0":{},"global":{"STANDARD":"ax","DEV_CAP_MASK":"0xfffcffff"}}'; do
     he_reset "$_he_json"
     _rc=0; wifi_init_apply_he_bw mlan0 20 || _rc=$?
@@ -1317,6 +1329,8 @@ for _he_json in '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xffffffff"}}' \
 done
 he_reset '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffcffff"}}'
 expect_equal "he DEV_CAP_MASK rule: snapshot is empty when 11ax is masked off" "$(wifi_init_he_bw_snapshot mlan0)" ""
+he_reset '{"mlan0":{},"global":{"DEV_CAP_MASK":"0xfffffbff "}}'
+expect_equal "he DEV_CAP_MASK rule: snapshot is empty when 5 GHz is masked off" "$(wifi_init_he_bw_snapshot mlan0)" ""
 
 # 적용 대상인데 GET 불가·5 GHz HE 레코드가 아니면(결합 전 빈 HE TLV 포함) 못 읽음(4) — 해당 없음(3)과
 # 구분해 호출자가 경고를 남긴다(A-R1-001). SET 은 하지 않는다.

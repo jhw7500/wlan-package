@@ -68,6 +68,13 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 이제 범위를 산술이 아니라 `[` 로 보고 조건을 `&&` 로 이어, 1..2147483647(약 68년) 밖이거나 `[` 가 정수로 읽지 못하는 값은 종료 코드 1 로 거부하고 JSON 을 바꾸지 않는다. 앞자리 0(`08` → 8)은 지금처럼 10진수로 받는다.
 - **동작 변경**: 2147483647 보다 큰 값은 거부한다. 오류 문구가 `interval must be an integer in 1..2147483647 (seconds)` 로 바뀐다.
 - **테스트**: `test_wifi_iface_log_stat_reset.py` 에 거부(넘치는 값·범위 밖·형식·개행)와 저장(경계·앞자리 0)을 더했다.
+- **`DEV_CAP_MASK` 원시값에 공백이 있거나 5 GHz 를 끄는 값이어도 HE 폭 단계가 드라이버와 같이 판정하고, bw 만 바꾼 radio-apply 롤백이 bandcfg 를 다시 쓰지 않는다**(#516, SemVer patch)
+  - 두 STANDARD 가 비어 `DEV_CAP_MASK` 원시값을 쓰는 구성에서, HE 폭 판정은 공백·탭이 든 값(`"0xfffcffff "` 등)을 숫자로 못 읽어 적용 대상으로 봤다. 드라이버(moal)는 공백·탭을 지우고 읽어 11ax 를 끈다. 그래서 `bw 20` 이 HE SET 무시로 종료 코드 12 가 될 수 있었다(추정, 공백 값 보드 실측 없음). 이제 같은 방식으로 지우고 읽는다.
+  - 5 GHz 를 끄는 값(bit 10 = 0)이면 드라이버가 5 GHz AX 를 없애 5 GHz HE 레코드 SET 을 거부한다(드라이버 소스). 이제 이 값도 HE 폭 단계의 대상이 아니다.
+  - `radio-apply` 롤백은 bw 만 바꾼 경로에서도 적용 전 bandcfg 를 다시 SET 했다. 연결 중에는 드라이버가 bandcfg SET 을 거부해 `rollback: bandcfg … restore failed` 경고만 남겼다(#513 보드 실기). 이제 mode 를 바꾼 경로에서만 되돌린다. 복원이 실패하면 mlanutl 출력을 같은 경고 줄에 붙인다.
+- **동작 변경**: 위 두 `DEV_CAP_MASK` 구성에서 부팅·radio-apply·OPC 의 HE 폭 단계가 `11axcfg` 를 부르지 않는다(해당 없음). STANDARD 가 있는 구성(제품 기본)은 그대로다. bw 만 바꾼 radio-apply 의 롤백은 bandcfg 를 SET 하지 않고, bandcfg 를 못 읽었다는 경고도 남기지 않는다.
+- **테스트**: `wifi_init_config_test.sh` 에 해당 없음 사례(공백·탭 값 5가지, bit 10 값 2가지, 5 GHz 를 끈 값의 스냅샷)와 적용 사례(bit 13 만 끈 값, 대문자 `0X`, STANDARD 가 있는 bit 10 값)를 더했다. `wifi_radio_test.sh` 에 T72~T75 를 더했다(bw-only 롤백의 bandcfg SET·경고 없음, mode 경로 복원 실패 출력, mode 경로 SNAP_BAND 경고 보존).
+- **문서**: WebUI 인계 문서의 HE 폭 규칙에 bit 10 과 공백·탭 처리를 적었다.
 
 ## 0.8.10 (2026-11-29)
 
