@@ -85,7 +85,9 @@ validate_schedule_line() {
     [[ "$hold" =~ ^[0-9]+$ ]] && [ "$hold" -ge 1 ] || { echo "hold_sec must be a positive integer: '$hold'" >&2; return 1; }
     [ "$INJECT_PERIOD_SEC" -lt "$STALE_GUARD_SEC" ] || { echo "inject period must stay under the stale guard" >&2; return 1; }
     [[ "$diff" =~ ^[0-9]+$ ]] || { echo "diff_th must be a non-negative integer: '$diff'" >&2; return 1; }
-    [ "$diff" -le 50 ] || { echo "diff_th out of range (0..50): $diff" >&2; return 1; }
+    # `wifi <if> roam diff` 가 받는 범위와 같아야 한다. 넓게 받으면 CLI 가 거부한 구간이
+    # 이전 DIFF_TH 로 돌고 결과 줄에는 요청 값이 찍힌다(#522).
+    [ "$diff" -le 30 ] || { echo "diff_th out of range (0..30): $diff" >&2; return 1; }
 
     printf '%s\t%s\t%s\n' "$rssi" "$hold" "$diff"
 }
@@ -169,6 +171,16 @@ inject_loop() {
 wpa() { timeout "$CMD_TIMEOUT_SEC" wpa_cli -i "$IFACE" "$@"; }
 status_field() { wpa status 2>/dev/null | sed -n "s/^$1=//p"; }
 scan_candidates() { wpa scan_results 2>/dev/null | awk 'NR>1 && NF>=5 {print $1, $3}'; }
+
+# 구간의 DIFF_TH 를 CLI 로 바꾼다. CLI 가 거부하면(범위·잠금·시간 초과) 그 구간은 이전
+# DIFF_TH 로 돌고 결과 줄과 실제 조건이 달라지므로, 알리고 실패를 돌려준다(#522).
+apply_diff_th() {
+    local diff="$1"
+    if ! timeout 20 /usr/local/bin/wifi "$IFACE" roam diff "$diff" >/dev/null 2>&1; then
+        echo "!! roam diff $diff 적용 실패 — 남은 구간을 중단하고 복원한다" >&2 || true
+        return 1
+    fi
+}
 
 # 복원 경로. **최상위 함수 + 전역 상태**여야 한다 — EXIT 트랩은 main 반환 뒤에 돌고,
 # 그때 main 의 local 은 이미 사라져 있다.
@@ -273,7 +285,7 @@ main() {
     while IFS=$'\t' read -r rssi hold diff; do
         [ -n "$rssi" ] || continue
         from_b="$(status_field bssid)"
-        timeout 20 /usr/local/bin/wifi "$IFACE" roam diff "$diff" >/dev/null 2>&1 || true
+        apply_diff_th "$diff" || exit 71
         if [ -n "$RESTORE_INJ_PID" ]; then kill "$RESTORE_INJ_PID" 2>/dev/null || true; fi
         # stdio 분리 — 이게 없으면 ssh 세션이 닫히지 않아 원격에 하네스가 남는다.
         inject_loop "$link" "$rssi" "$$" </dev/null >/dev/null 2>&1 &

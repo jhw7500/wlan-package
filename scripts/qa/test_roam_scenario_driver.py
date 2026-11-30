@@ -55,6 +55,15 @@ class ScheduleParsing(unittest.TestCase):
     def test_rejects_non_numeric_diff(self):
         self.assertNotEqual(call("validate_schedule_line", "-85", "20", "x").returncode, 0)
 
+    def test_diff_range_matches_the_wifi_cli(self):
+        """`wifi <if> roam diff` 는 0..30 만 받는다. 넓게 받으면 CLI 가 거부한 구간이 돈다(#522)."""
+        self.assertEqual(call("validate_schedule_line", "-85", "20", "0").returncode, 0)
+        self.assertEqual(call("validate_schedule_line", "-85", "20", "30").returncode, 0)
+        for diff in ("31", "50"):
+            r = call("validate_schedule_line", "-85", "20", diff)
+            self.assertNotEqual(r.returncode, 0, diff)
+            self.assertIn("diff_th out of range (0..30)", r.stderr)
+
     def test_parse_schedule_ignores_comments_and_blanks(self):
         with self.subTest("mixed file"):
             path = Path(self._tmp("sched.tsv", """
@@ -175,6 +184,16 @@ class Gates(unittest.TestCase):
             f.write("-85 0 1\n")
         r = run_driver("--iface", "mlan0", "--schedule", p, "--ack")
         self.assertEqual(r.returncode, 65)
+
+    def test_dry_run_rejects_a_diff_the_cli_would_refuse(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "wide.tsv")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("-85 5 31\n")
+        r = run_driver("--iface", "mlan0", "--schedule", p, "--dry-run")
+        self.assertEqual(r.returncode, 65)
+        self.assertIn("schedule rejected", r.stderr)
 
 
 
@@ -396,6 +415,53 @@ class RestoreScope(unittest.TestCase):
         # 존재할 수 없는 pid — 절단된 ssh 세션과 같은 상태
         dead = call("harness_session_alive", "2147483647")
         self.assertEqual(dead.returncode, 1, dead.stderr)
+
+class DiffApplication(unittest.TestCase):
+    """구간의 DIFF_TH 를 바꾸지 못하면 그 구간을 돌리지 않는다(#522).
+
+    CLI 가 값을 거부해도(범위·잠금·시간 초과) 종료 코드를 버리면 구간이 이전 DIFF_TH 로
+    돌고, 결과 줄에는 요청한 diff_th 가 찍힌다. `timeout` 을 가짜로 바꿔 CLI 호출의
+    성패를 정한다.
+    """
+
+    def _apply(self, rc: int) -> tuple[subprocess.CompletedProcess, str]:
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        log = d / "calls"
+        stub = d / "timeout"
+        stub.write_text('#!/bin/sh\necho "$@" >> "$STUB_LOG"\nexit "$STUB_RC"\n')
+        stub.chmod(0o755)
+        cmd = f"source {shlex.quote(str(DRIVER))}; IFACE=mlan0; apply_diff_th 12"
+        r = subprocess.run(
+            ["bash", "-c", cmd], capture_output=True, text=True, timeout=30,
+            env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}",
+                 "STUB_LOG": str(log), "STUB_RC": str(rc)},
+        )
+        return r, log.read_text() if log.exists() else ""
+
+    def test_a_refused_value_is_reported_and_fails(self):
+        r, calls = self._apply(1)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("roam diff 12 적용 실패", r.stderr)
+        self.assertEqual(calls, "20 /usr/local/bin/wifi mlan0 roam diff 12\n")
+
+    def test_an_applied_value_passes_quietly(self):
+        r, calls = self._apply(0)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("적용 실패", r.stderr)
+        self.assertEqual(calls, "20 /usr/local/bin/wifi mlan0 roam diff 12\n")
+
+    def test_the_run_loop_stops_instead_of_ignoring_the_failure(self):
+        body = DRIVER.read_text(encoding="utf-8")
+        self.assertTrue(
+            'apply_diff_th "$diff" || exit 71' in body,
+            "구간마다 DIFF_TH 적용 결과를 보고, 실패하면 남은 구간을 멈춰야 한다",
+        )
+        self.assertFalse(
+            'roam diff "$diff" >/dev/null 2>&1 || true' in body,
+            "DIFF_TH 적용 실패를 버리면 다른 조건으로 구간이 돈다",
+        )
+
 
 class ModuleWiring(unittest.TestCase):
     """직접 실행(`python3 <file>`)이 pytest 와 같은 수의 테스트를 돌려야 한다.
