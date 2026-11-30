@@ -344,10 +344,9 @@ for iface in mlan0 mlan1; do
     _garp=$(jq -r "if (.${iface}.roam_garp.enabled) == true then \"true\" else \"false\" end" "$JSON" 2>/dev/null) || _garp="false"
     _oc=$(get_bool ".${iface}.on_connect.enabled" "false")
     _mcs=$(get_bool ".${iface}.mcs_tier.enabled" "false")
-    _standard=$(jq -r ".${iface}.STANDARD // \"\" | ascii_downcase" "$JSON" 2>/dev/null)
     _mcs_he=$(jq -r ".${iface}.mcs_tier.he // \"\"" "$JSON" 2>/dev/null)
     _mcs_verify="false"
-    if [ "$_mcs" = "true" ] && { [ "$_standard" = "ax" ] || [ "$_standard" = "6" ]; } \
+    if [ "$_mcs" = "true" ] && wifi_iface_he_applicable "$iface" "$JSON" \
        && [ -n "$_mcs_he" ]; then
         _mcs_verify="true"
     fi

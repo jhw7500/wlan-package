@@ -748,21 +748,26 @@ wifi_init_bw_to_he_b2() {
     esac
 }
 
-# HE 능력 폭은 mlan0 의 11ax 연결에만 쓰인다(mlan1 은 제품에서 ax 미지원). 유효 STANDARD 는
-# wifi_init.sh 의 _apply_dev_cap_mask 와 같은 STANDARD 해석으로 정한다 — iface 값이 비면 global,
-# 4·5·6 은 n·ac·ax 별칭이고, dev_cap_mask 로 11ax 를 끄는 n·ac 일 때만 다루지 않는다(미지정·잘못된
-# 값은 dev_cap_mask 를 지워 칩 기본 = 11ax 이므로 다룬다). 두 STANDARD 가 모두 비면
-# _apply_dev_cap_mask 처럼 global.DEV_CAP_MASK 원시값을 보고, 11ax 를 끄는 값이면 다루지 않는다(#513).
-# 그때도 11axcfg GET 은 5 GHz HE 레코드를 주지만 SET 은 종료 코드 0 으로 반영되지 않는다(보드 1 실기,
-# 커널 "FW don't support 5G AX") — 다루면 bw 20 적용이 실패한다. 5 GHz 를 끄는 값(bit 10 = 0)도
-# 다루지 않는다 — 드라이버가 BAND_A 를 빼 5 GHz AX 가 없어지므로 같은 SET 이 거부된다(#516).
-wifi_init_he_bw_applicable() { # $1 iface
-    local json std devcap
-    [ "$1" = mlan0 ] || return 1
-    json="${WIFI_INIT_CONF_JSON:-/usr/local/etc/wifi_init_conf.json}"
-    std=$(jq -r --arg i "$1" '(.[$i].STANDARD // "" | tostring) as $s
+# 유효 STANDARD: iface 값, 비어 있거나 없으면 global 값(jq `//` 는 빈 문자열을 넘기지 않아 직접 거른다). 소문자.
+_wifi_iface_effective_standard() { # $1 iface, $2 json
+    jq -r --arg i "$1" '(.[$i].STANDARD // "" | tostring) as $s
         | if $s == "" then (.global.STANDARD // "" | tostring) else $s end | ascii_downcase' \
-        "$json" 2>/dev/null) || std=""
+        "$2" 2>/dev/null
+}
+
+# iface 에 HE(5 GHz HE 능력·mcs_tier HE)를 다루는지 — wifi_init.sh 의 _apply_dev_cap_mask 와 같은 STANDARD
+# 해석의 단일 판정(#516). HE 폭 단계와 mcs_tier 의 HE 가 이 함수를 쓴다.
+# mlan0 만 11ax 가 될 수 있다(mlan1 은 제품에서 ax 미지원). 유효 STANDARD 는 iface → global(빈 값 건너뜀),
+# 4·5·6 은 n·ac·ax 별칭이다. n·ac 는 dev_cap_mask 로 11ax 를 끄고, 그 밖의 값(알 수 없는 값 포함)은
+# 부팅이 dev_cap_mask 를 지워 칩 기본 = 11ax 이다. 두 STANDARD 가 모두 비면 global.DEV_CAP_MASK 원시값을
+# 보고, 11ax 를 끄는 값(bit 16 = 0)이나 5 GHz 를 끄는 값(bit 10 = 0)이면 다루지 않는다(못 읽거나 없으면 칩
+# 기본 = 다룬다). 그때도 11axcfg GET 은 5 GHz HE 레코드를 주지만 SET 은 종료 코드 0 으로 반영되지 않는다(보드
+# 1 실기, 커널 "FW don't support 5G AX") — HE 폭 SET 도, 그 레코드로 확인하는 mcs_tier HE 도 실패한다.
+# 0 = 다룬다, 1 = 아님.
+wifi_iface_he_applicable() { # $1 iface, $2 json(기본 WIFI_INIT_CONF_JSON)
+    local json="${2:-${WIFI_INIT_CONF_JSON:-/usr/local/etc/wifi_init_conf.json}}" std devcap
+    [ "$1" = mlan0 ] || return 1
+    std=$(_wifi_iface_effective_standard "$1" "$json") || std=""
     case "$std" in
         n|4|ac|5) return 1 ;;
         "")
@@ -774,6 +779,11 @@ wifi_init_he_bw_applicable() { # $1 iface
             return 0 ;;
         *)        return 0 ;;
     esac
+}
+
+# HE 능력 폭은 mlan0 의 11ax 연결에만 쓰인다. 다룰지는 wifi_iface_he_applicable 이 정한다(#513, #516).
+wifi_init_he_bw_applicable() { # $1 iface
+    wifi_iface_he_applicable "$1" "${WIFI_INIT_CONF_JSON:-/usr/local/etc/wifi_init_conf.json}"
 }
 
 # awk 공용: 두 자리 hex → 정수. POSIX awk(busybox 포함)에는 strtonum·비트 연산이 없다.

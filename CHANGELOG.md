@@ -81,6 +81,13 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **호출처가 없는 `eth_mac_get.sh` 를 패키지에서 뺀다**(#529, SemVer patch)
   - 유일한 호출(`wifi_logger.sh`)이 2025-09 에 주석 처리되고 2025-12 에 지워진 뒤에도 출하됐다. jq 가 실패하면 설정 파일을 비우거나, MAC 을 읽지 못하면 `.mac.eth0.base` 에 빈 값을 쓸 수 있었다. `.mac.<iface>.base` 는 `wifi <iface> mac base <MAC>` 이 부르는 `write_mac.sh` 가 기록한다.
 - **테스트**: `test_wifi_iface_log_stat_reset.py` 에 깨진 설정·빈 설정·없는 설정·쓸 수 없는 디렉터리·`mv` 실패 시험을 더했다.
+- **`mcs_tier` 의 HE 판정이 부팅·HE 폭 판정과 같이 iface → global → `DEV_CAP_MASK` 순으로 STANDARD 를 읽는다**(#516, SemVer patch)
+  - 설정 검증·적용·연결 뒤 확인·`wifi_event@` 기동 조건 네 곳이 `.<iface>.STANDARD` 만 보고 `ax`·`6` 인지 따졌다. `global.STANDARD=ax` 에 `mlan0.STANDARD` 가 빈 구성은 11ax 가 켜지는데도 HE 상한이 적용되지 않았다(`STANDARD= has no HE support` 경고).
+  - init lib 에 `wifi_iface_he_applicable` 를 두어 mlan0 만, iface 값이 비면 global, 둘 다 비면 `DEV_CAP_MASK` 원시값으로 판정한다. 11ax 를 끄는 값(bit 16 = 0)과 5 GHz 를 끄는 값(bit 10 = 0)은 HE 없음이다. 5 GHz 를 끈 구성은 확인에 쓰는 `11axcfg` 5 GHz 레코드를 드라이버가 바꾸지 않아 HE 상한도 다루지 않는다(보드 실측, #516 코멘트). 알 수 없는 값은 부팅처럼 칩 기본(11ax)이다. HE 폭 판정과 네 곳이 이 함수를 쓴다. fw lib 은 함수가 없을 때만 옆 디렉터리(없으면 `/usr/local/scripts`)의 init lib 을 불러오고, 못 불러오면 경고를 남기고 HE 를 적용하지 않는다.
+  - `wifi <iface> mode` 의 Effective STANDARD 표시와 mode 가 STANDARD 보다 높을 때의 사전 경고도 iface 값이 빈 문자열이면 global 값으로 넘어간다(jq `//` 는 빈 문자열을 넘기지 않았다).
+- **동작 변경**: iface `STANDARD` 를 비워 둔 구성이 global·`DEV_CAP_MASK` 로 11ax 가 켜지면 HE 상한이 새로 적용된다(연결 뒤 확인·`wifi_event@` 기동 포함). 명시적 `mlan1.STANDARD=ax` 는 mcs_tier HE 를 더 시도하지 않는다(`mlan1.mcs_tier.he` 가 빈 문자열이어도 검증을 통과한다).
+- **테스트**: `wifi_init_config_test.sh` 에 판정 표(mlan0 ax·빈 값+global·`DEV_CAP_MASK` 11ax·5 GHz 끔·n·ac·4·5·6·알 수 없는 값, mlan1 ac·ax·빈 값+global)를, `wifi_fw_config_test.sh` 에 global ax + 빈 iface 의 검증·적용·연결 뒤 확인, 두 STANDARD 가 빈 `DEV_CAP_MASK` 구성(11ax 끔·켬·5 GHz 끔), mlan1 ax, fw lib 단독 지연 로드와 로드 실패 시 안전 동작을, `test_roam_owner_service_policy.py` 에 `wifi_event@` 기동을, `wifi_radio_test.sh` 에 T19b(사전 경고·표시)를 더했다.
+- **문서**: 가이드 §11.6 과 WebUI 인계 문서의 `mcs_tier.he` 행에 HE 적용 판정 규칙(mlan0 만, iface → global → `DEV_CAP_MASK` bit 16·10, mlan1 은 늘 HE 없음)을 적었다.
 
 ## 0.8.10 (2026-11-29)
 

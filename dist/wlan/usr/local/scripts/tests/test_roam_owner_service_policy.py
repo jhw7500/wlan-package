@@ -324,6 +324,24 @@ def test_existing_wifi_event_consumers_still_enable_service(
     assert "disable wifi_event@mlan0.service" not in calls
 
 
+def test_deferred_he_mcs_follows_global_standard_when_iface_empty(
+    tmp_path: Path,
+) -> None:
+    # iface STANDARD 가 빈 문자열이면 global 을 따른다(#516) — HE 상한 검증용 wifi_event 가 켜져야 한다.
+    data = _config(False)
+    data["global"]["STANDARD"] = "ax"
+    data["mlan0"]["STANDARD"] = ""
+    data["mlan0"]["mcs_tier"] = {"enabled": True, "he": "both 7"}
+
+    result, calls, _logs = _run_event_service_policy(
+        tmp_path, data, event_initially_enabled=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "enable wifi_event@mlan0.service" in calls
+    assert "disable wifi_event@mlan0.service" not in calls
+
+
 @pytest.mark.parametrize("roaming_enabled", [True, False])
 def test_roam_owner_drives_services_and_periodic_owner_is_forced_off(
     tmp_path: Path, roaming_enabled: bool

@@ -1227,6 +1227,83 @@ export MCS_ACCEPT_ON_ATTEMPT=1
 expect_rc "AC iface applies only HT/VHT" 0 wifi_fw_apply_mcs_verified "$CONF" mlan1
 expect_eq "AC iface SET excludes HE" 'ht 7 vht 7' "$(cat "$STATE/mlan1.mcs")"
 
+# --- mcs_tier HE 판정은 init lib 의 wifi_iface_he_applicable 한 곳을 쓴다(#516) ---
+# iface STANDARD 가 빈 문자열이면 global → DEV_CAP_MASK 순, mlan1 은 늘 HE 없음.
+he_reset() { rm -rf "$WIFI_MCS_PENDING_DIR" "$WIFI_FW_UNAPPLIED_DIR"; rm -f "$STATE"/mlan*.mcs "$STATE"/mlan*.mcs_set_count "$STATE"/mlan*.he_default; : > "$LOG"; }
+export MCS_ACCEPT_ON_ATTEMPT=1
+
+CONF_GAX="$WORK/conf-global-ax.json"
+jq '.global.STANDARD = "ax" | .mlan0.STANDARD = ""' "$CONF" > "$CONF_GAX"
+jq '.mlan0.mcs_tier.he = ""' "$CONF_GAX" > "$WORK/conf-global-ax-nohe.json"
+expect_rc "global ax + mlan0 empty: validator requires HE" 1 \
+    wifi_fw_validate_mcs_config "$WORK/conf-global-ax-nohe.json" mlan0
+expect_rc "global ax + mlan0 empty: validator accepts valid HE" 0 wifi_fw_validate_mcs_config "$CONF_GAX" mlan0
+he_reset
+expect_rc "global ax + mlan0 empty: apply succeeds" 0 wifi_fw_apply_mcs_verified "$CONF_GAX" mlan0
+expect_eq "global ax + mlan0 empty: apply passes he to mcstiercfg" 'ht 7 vht 7 he both 7' \
+    "$(cat "$STATE/mlan0.mcs" 2>/dev/null)"
+he_reset
+wifi_fw_apply_mcs_verified "$CONF_GAX" mlan0 >/dev/null 2>&1
+wifi_fw_mcs_defer mlan0
+export MCS_HE_WRONG=1
+expect_rc "global ax + mlan0 empty: connected verify checks HE" 1 wifi_fw_verify_mcs_connected "$CONF_GAX" mlan0
+unset MCS_HE_WRONG
+
+CONF_NOSTD="$WORK/conf-nostd.json"
+jq '.global.STANDARD = "" | .mlan0.STANDARD = "" | .global.DEV_CAP_MASK = "0xfffcffff"' "$CONF" > "$CONF_NOSTD"
+he_reset
+expect_rc "both STANDARD empty + 11ax-off mask: apply succeeds" 0 wifi_fw_apply_mcs_verified "$CONF_NOSTD" mlan0
+expect_eq "both STANDARD empty + 11ax-off mask: no he in SET" 'ht 7 vht 7' "$(cat "$STATE/mlan0.mcs" 2>/dev/null)"
+grep -q 'STANDARD= has no HE support; ignoring configured he=' "$LOG" \
+    && pass "both STANDARD empty + 11ax-off mask: warns HE skipped" \
+    || fail "both STANDARD empty + 11ax-off mask: warns HE skipped"
+jq '.global.DEV_CAP_MASK = "0xffffffff"' "$CONF_NOSTD" > "$WORK/conf-nostd-on.json"
+he_reset
+wifi_fw_apply_mcs_verified "$WORK/conf-nostd-on.json" mlan0 >/dev/null 2>&1
+expect_eq "both STANDARD empty + 11ax-on mask: he applied" 'ht 7 vht 7 he both 7' "$(cat "$STATE/mlan0.mcs" 2>/dev/null)"
+# 5 GHz 를 끄는 값(bit 10 = 0)은 11ax 가 켜져도 HE 를 다루지 않는다 — 5 GHz HE 레코드 SET 이 무시돼(보드 1 실기)
+# 그 레코드로 하는 HE 확인이 실패하므로 PR-B 전처럼 HE 를 건너뛰고 경고한다.
+jq '.global.DEV_CAP_MASK = "0xfffffbff"' "$CONF_NOSTD" > "$WORK/conf-nostd-no5g.json"
+he_reset
+: > "$LOG"
+expect_rc "both STANDARD empty + 5 GHz-off mask: apply succeeds" 0 wifi_fw_apply_mcs_verified "$WORK/conf-nostd-no5g.json" mlan0
+expect_eq "both STANDARD empty + 5 GHz-off mask: no he in SET" 'ht 7 vht 7' "$(cat "$STATE/mlan0.mcs" 2>/dev/null)"
+grep -q 'STANDARD= has no HE support; ignoring configured he=' "$LOG" \
+    && pass "both STANDARD empty + 5 GHz-off mask: warns HE skipped" \
+    || fail "both STANDARD empty + 5 GHz-off mask: warns HE skipped"
+
+CONF_M1AX="$WORK/conf-mlan1-ax.json"
+jq '.mlan1.STANDARD = "ax"' "$CONF" > "$CONF_M1AX"
+expect_rc "mlan1 STANDARD=ax: validator needs no HE" 0 wifi_fw_validate_mcs_config "$CONF_M1AX" mlan1
+he_reset
+wifi_fw_apply_mcs_verified "$CONF_M1AX" mlan1 >/dev/null 2>&1
+expect_eq "mlan1 STANDARD=ax: HE skipped" 'ht 7 vht 7' "$(cat "$STATE/mlan1.mcs" 2>/dev/null)"
+
+# fw lib 단독 source(wifi_event.sh·postinst 경로): 같은 디렉터리의 init lib 을 지연 로드한다.
+LAZY_DIR="$WORK/lazy"
+mkdir -p "$LAZY_DIR"
+cp "$LIB" "$LAZY_DIR/wifi_fw_config_lib.sh"
+cp "$SCRIPT_DIR/wifi_init_config_lib.sh" "$LAZY_DIR/wifi_init_config_lib.sh"
+he_reset
+bash -c '. "$1"; wifi_fw_apply_mcs_verified "$2" mlan0' _ "$LAZY_DIR/wifi_fw_config_lib.sh" "$CONF_GAX" >/dev/null 2>&1
+expect_eq "fw lib alone: sibling init lib is lazy-loaded (global ax → he)" 'ht 7 vht 7 he both 7' \
+    "$(cat "$STATE/mlan0.mcs" 2>/dev/null)"
+
+# 로드 실패 시 안전하게: HE 미적용 + 경고. /usr/local/scripts 대체 경로가 이 호스트에 없어야 한다.
+SOLO_DIR="$WORK/solo"
+mkdir -p "$SOLO_DIR"
+cp "$LIB" "$SOLO_DIR/wifi_fw_config_lib.sh"
+if [ -e /usr/local/scripts/wifi_init_config_lib.sh ]; then
+    pass "fail-safe case skipped: /usr/local/scripts fallback exists on this host"
+else
+    he_reset
+    bash -c '. "$1"; wifi_fw_apply_mcs_verified "$2" mlan0' _ "$SOLO_DIR/wifi_fw_config_lib.sh" "$CONF" >/dev/null 2>&1
+    expect_eq "fw lib alone without init lib: HE not applied" 'ht 7 vht 7' "$(cat "$STATE/mlan0.mcs" 2>/dev/null)"
+    grep -q 'wifi_init_config_lib.sh' "$LOG" \
+        && pass "fw lib alone without init lib: warning logged" \
+        || fail "fw lib alone without init lib: warning logged"
+fi
+
 COLD_FLAG="$WORK/mcs-cold-retry"
 first_cold_rc=$(wifi_fw_mcs_cold_failure_code "$COLD_FLAG" 2>/dev/null || true)
 expect_eq "first cold MCS mismatch requests transitional status" 75 "$first_cold_rc"

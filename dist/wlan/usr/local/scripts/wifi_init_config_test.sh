@@ -1481,6 +1481,40 @@ expect_equal "radio JSON lock: no flock → 2" \
     "rc=2 reason=flock not found text=radio JSON lock unavailable (flock not found)"
 rm -rf "$_rj_tmpd"
 
+# --- HE 판정 단일 함수 wifi_iface_he_applicable (#516) ---
+# 부팅 _apply_dev_cap_mask 와 같은 규칙: mlan0 만, iface → global(빈 값 건너뜀) → DEV_CAP_MASK bit 16·10.
+_ax_tmpd=$(mktemp -d)
+ax_case() { # $1 iface, $2 mlan0.STANDARD, $3 global.STANDARD, $4 DEV_CAP_MASK(없으면 키 생략), $5 mlan1.STANDARD
+    jq -n --arg s0 "$2" --arg g "$3" --arg d "${4-__none__}" --arg s1 "${5-}" '
+        {mlan0:{STANDARD:$s0}, mlan1:{STANDARD:$s1}, global:{STANDARD:$g}}
+        | if $d != "__none__" then .global.DEV_CAP_MASK = $d else . end' > "$_ax_tmpd/c.json"
+    if declare -F wifi_iface_he_applicable >/dev/null 2>&1 \
+       && wifi_iface_he_applicable "$1" "$_ax_tmpd/c.json"; then
+        echo 0
+    else
+        echo 1
+    fi
+}
+expect_equal "11ax: mlan0 STANDARD=ax → 11ax"            "$(ax_case mlan0 ax "" __none__)" 0
+expect_equal "11ax: mlan0 empty + global ax → 11ax"      "$(ax_case mlan0 "" ax __none__)" 0
+expect_equal "11ax: mlan0 empty + global AX(대문자)"     "$(ax_case mlan0 "" AX __none__)" 0
+expect_equal "11ax: mlan0 empty + global ac → no"        "$(ax_case mlan0 "" ac __none__)" 1
+expect_equal "11ax: both empty + mask 11ax off → no"     "$(ax_case mlan0 "" "" 0xfffcffff)" 1
+expect_equal "11ax: both empty + mask 11ax on → 11ax"    "$(ax_case mlan0 "" "" 0xffffffff)" 0
+expect_equal "11ax: both empty + no mask → chip default" "$(ax_case mlan0 "" "" __none__)" 0
+expect_equal "11ax: both empty + mask 5 GHz off → no HE" "$(ax_case mlan0 "" "" 0xfffffbff)" 1
+expect_equal "11ax: mlan0 ax + mask 5 GHz off → HE (mask unused)" "$(ax_case mlan0 ax "" 0xfffffbff)" 0
+expect_equal "11ax: mlan0 n → no"                        "$(ax_case mlan0 n ax __none__)" 1
+expect_equal "11ax: mlan0 ac → no"                       "$(ax_case mlan0 ac ax __none__)" 1
+expect_equal "11ax: mlan0 4 → no"                        "$(ax_case mlan0 4 ax __none__)" 1
+expect_equal "11ax: mlan0 5 → no"                        "$(ax_case mlan0 5 ax __none__)" 1
+expect_equal "11ax: mlan0 6 → 11ax"                      "$(ax_case mlan0 6 "" __none__)" 0
+expect_equal "11ax: mlan0 unknown value → chip default"  "$(ax_case mlan0 bogus "" 0xfffcffff)" 0
+expect_equal "11ax: mlan1 ac → no"                       "$(ax_case mlan1 "" "" __none__ ac)" 1
+expect_equal "11ax: mlan1 ax → no (mlan1 has no 11ax)"   "$(ax_case mlan1 "" "" __none__ ax)" 1
+expect_equal "11ax: mlan1 empty + global ax → no"        "$(ax_case mlan1 "" ax __none__ "")" 1
+rm -rf "$_ax_tmpd"
+
 echo "PASS: $PASS_COUNT"
 echo "FAIL: $FAIL_COUNT"
 
