@@ -167,14 +167,15 @@ done
 
 # --- rejected values ---
 # 앞자리 0(0064·0100·09999)은 ip 가 8진수로 읽으므로 범위 안의 10진수처럼 보여도 거부해야 한다.
-for v in 63 10001 abc -1 512x 5.12 99999999999999999999 0064 0100 09999 0; do
+# 개행이 붙은 값($'5\n' 등)은 줄 단위 검사를 지나 그대로 저장되던 경로라 함께 본다(64 미만 값 포함).
+for v in 63 10001 abc -1 512x 5.12 99999999999999999999 0064 0100 09999 0 $'5\n' $'512\n' $'\n512'; do
     fresh moal mlan0 true 512
     before=$(sha)
     run mlan0 br txq "$v"
     if [ "$rc" -eq 1 ] && [ "$before" = "$(sha)" ] && [ "$(setcalls)" -eq 0 ] && echo "$out" | grep -Fq 'Error'; then
-        pass "value '$v' rejected, config untouched, no ip link set"
+        pass "value $(printf %q "$v") rejected, config untouched, no ip link set"
     else
-        fail "value '$v' not rejected cleanly (rc=$rc calls=$(setcalls) out=$out)"
+        fail "value $(printf %q "$v") not rejected cleanly (rc=$rc calls=$(setcalls) out=$out)"
     fi
 done
 

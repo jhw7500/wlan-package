@@ -4074,8 +4074,10 @@ case "$2" in
             fi
             exit 0
         fi
+        # 문자열 전체를 [[ =~ ]] 로 본다 — grep 은 줄 단위라 개행이 붙은 값('5\n')을 통과시키고,
+        # 그러면 뒤의 숫자 비교가 오류로 거짓이 되어 64 미만 값이 저장됐다.
         # 앞자리 0 은 거부한다 — 범위 검사는 10진수로 읽지만 ip 는 8진수로 읽는다(0064 → 52).
-        if ! echo "$TXQ" | grep -qE '^[1-9][0-9]*$' || [ "${#TXQ}" -gt 5 ] || [ "$TXQ" -lt 64 ] || [ "$TXQ" -gt 10000 ]; then
+        if ! [[ "$TXQ" =~ ^[1-9][0-9]*$ ]] || [ "${#TXQ}" -gt 5 ] || [ "$TXQ" -lt 64 ] || [ "$TXQ" -gt 10000 ]; then
             echo "Error: txq must be an integer in 64..10000 (got '$TXQ')" >&2
             exit 1
         fi
