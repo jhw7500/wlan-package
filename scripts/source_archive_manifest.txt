@@ -472,6 +472,7 @@ dist/wlan/usr/local/scripts/wifi_periodic_roam.sh
 dist/wlan/usr/local/scripts/wifi_ping.sh
 dist/wlan/usr/local/scripts/wifi_radio_test.sh
 dist/wlan/usr/local/scripts/wifi_raw_commit.py
+dist/wlan/usr/local/scripts/wifi_roam_cli_test.sh
 dist/wlan/usr/local/scripts/wifi_secret_test.sh
 dist/wlan/usr/local/scripts/wifi_services.sh
 dist/wlan/usr/local/scripts/wifi_services_lib.sh
