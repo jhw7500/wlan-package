@@ -1549,8 +1549,41 @@ exec /bin/cp "$@"
                 if line.startswith("iw ")]
 
     def stub_processes_left(self, *patterns):
-        return [p for p in patterns
-                if subprocess.run(["pgrep", "-f", p], capture_output=True).returncode == 0]
+        # Only what this test started: its processes inherit WPA_STUB_DIR from
+        # environment(). A bare pattern such as "sleep 4.71" also matches the
+        # same test running elsewhere on this host (#550).
+        own = f"WPA_STUB_DIR={self.state}".encode()
+        left = []
+        for pattern in patterns:
+            found = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+            for pid in found.stdout.split():
+                try:
+                    environ = Path("/proc", pid, "environ").read_bytes()
+                except OSError:  # already gone, or another user's process
+                    continue
+                if own in environ.split(b"\0"):
+                    left.append(pattern)
+                    break
+        return left
+
+    def test_stub_processes_left_reports_only_this_tests_processes(self):
+        # #550: the same test on this host runs "sleep 4.71" under its own
+        # WPA_STUB_DIR; that is not a process this test left behind.
+        def sleeper(state):
+            return subprocess.Popen(["sleep", "4.73"],
+                                    env=dict(self.environment(), WPA_STUB_DIR=str(state)))
+        elsewhere = sleeper(self.root / "another-run")
+        try:
+            self.assertEqual(self.stub_processes_left("sleep 4.73"), [])
+            mine = sleeper(self.state)
+            try:
+                self.assertEqual(self.stub_processes_left("sleep 4.73"), ["sleep 4.73"])
+            finally:
+                mine.kill()
+                mine.wait()
+        finally:
+            elsewhere.kill()
+            elsewhere.wait()
 
     def test_ftp_ssid_switch_scans_for_a_missed_target_and_reassociates_from_cache(self):
         # Scanning while still connected replaces RECONFIGURE's scan with the
