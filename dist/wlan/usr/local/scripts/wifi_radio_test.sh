@@ -924,19 +924,34 @@ bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
 grep -qF 'SNAP_BAND empty' "$STATE_DIR/logger.log" 2>/dev/null
 check "T75 mode-path rollback with unreadable bandcfg keeps the SNAP_BAND warning (preserved), 7" 7 "$rc" $?
 
-# T76: 설정이 공백뿐이면 앞단의 `jq -e .` 를 통과하고, 커밋의 jq 가 빈 결과를 종료 코드 0 으로 내
-#      설정을 0바이트로 덮고 rc 0 이었다(#536). 이제 커밋을 거부해 9 로 끝나고 설정·staged 값을 둔다.
+# T76: 커밋의 jq 결과가 JSON 객체 하나가 아니면 커밋하지 않는다(#536). 문서가 둘인 설정은 앞단의
+#      `jq -e .` 를 jq 1.6·1.7 모두 통과하고 커밋의 jq 결과도 둘이라 커밋 판정에 걸린다. 공백뿐인
+#      설정은 jq 1.7 의 `jq -e .` 가 4 로 거부해 커밋까지 가지 않으므로 T77 에서 따로 본다.
 fresh_json
 bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
-printf '  \n' > "$WIFI_INIT_CONF_JSON"
+printf '{"mlan0":{},"mlan1":{},"global":{}}\n{"mlan0":{},"mlan1":{},"global":{}}\n' > "$WIFI_INIT_CONF_JSON"
 cp "$WIFI_INIT_CONF_JSON" "$TD/conf.before"
 : > "$CALL_LOG"
 out=$(bash "$WIFI_SH" 0 radio-apply 5 2>&1); rc=$?
 cmp -s "$TD/conf.before" "$WIFI_INIT_CONF_JSON" && \
   [ "$(cat /tmp/.radio_pending_mlan0.bw 2>/dev/null)" = "40" ] && \
   [ -z "$(find "$TD" -maxdepth 1 -name 'conf.json.tmp*')" ] && \
+  printf '%s\n' "$out" | grep -qF 'not a single JSON object' && \
   printf '%s\n' "$out" | grep -qF 'JSON commit failed'
-check "T76 whitespace config: JSON commit refused, config and staged bw kept, 9" 9 "$rc" $?
+check "T76 two-document config: JSON commit refused, config and staged bw kept, 9" 9 "$rc" $?
+
+# T77: 공백뿐인 설정은 jq 1.6 이면 커밋 판정이, jq 1.7 이면 앞단 `jq -e .` 가 거부한다. 수정 전
+#      (jq 1.6)에는 설정을 0바이트로 덮고 rc 0 이었다. 어느 쪽이든 9 로 끝나고 설정·staged 값을 둔다.
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+printf '  \n' > "$WIFI_INIT_CONF_JSON"
+cp "$WIFI_INIT_CONF_JSON" "$TD/conf.before"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+cmp -s "$TD/conf.before" "$WIFI_INIT_CONF_JSON" && \
+  [ "$(cat /tmp/.radio_pending_mlan0.bw 2>/dev/null)" = "40" ] && \
+  [ -z "$(find "$TD" -maxdepth 1 -name 'conf.json.tmp*')" ]
+check "T77 whitespace config: config and staged bw kept, 9 (either jq version)" 9 "$rc" $?
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
