@@ -25,6 +25,13 @@ log_msg() {
     "$LOGGER_BIN" -p "$priority" "[$tag:$line] $*" || true
 }
 
+# 설정이 JSON 객체 하나인지. wifi_init_config_lib.sh 의 wifi_json_object_ok 와 같은 jq 호출이다
+# (이 스크립트는 lib 을 source 하지 않는다 — 같은지는 wifi_fw_config_test.sh 가 본다, #542).
+# `jq -e 'type == "object"'` 는 빈 파일·공백(jq 1.6)·문서 두 개를 통과시킨다.
+json_object_ok() {
+    jq -s -e 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1
+}
+
 # calibration 원본은 공백으로 구분된 1-byte hex 스트림이며, 5~6번째 byte가
 # little-endian payload 길이다. 모든 토큰과 선언 길이를 함께 확인해 완전한 hex prefix가
 # 정상본을 덮지 못하게 한다.
@@ -196,7 +203,7 @@ protect_selected() {
     local value path failed=0
     local -A seen=()
 
-    if ! jq -e 'type == "object"' "$JSON" >/dev/null 2>&1; then
+    if ! json_object_ok "$JSON"; then
         log_msg local0.err "$LINENO" "cannot read calibration paths from invalid JSON: $JSON"
         return 1
     fi
@@ -233,7 +240,7 @@ reset_markers() {
 
     # Factory Reset이 보존하는 JSON의 CAL 선택과 일치시킨다. 선택된 production CAL은
     # marker+backup까지 유지하며, active가 깨졌다면 backup에서 먼저 복구한다.
-    if ! jq -e 'type == "object"' "$JSON" >/dev/null 2>&1; then
+    if ! json_object_ok "$JSON"; then
         log_msg local0.emerg "$LINENO" "cannot read selected calibration paths during reset: $JSON"
         return 1
     fi

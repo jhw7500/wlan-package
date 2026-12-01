@@ -6,7 +6,7 @@
 #   0 = 읽고 파싱 가능
 #   1 = 파일 없음
 #   2 = jq 없음
-#   3 = 파싱 실패 (파일은 존재)
+#   3 = 파싱 실패 (파일은 존재) — JSON 객체 하나가 아닌 것(빈·공백·문서 두 개)도 여기다(#542)
 # 0 이 아니면 "키가 없다"와 "설정을 못 읽는다"를 구분할 수 없다 — 모든 키가 null 로
 # 평가되므로 부재 키의 기본값을 적용하면 운영자 의도를 통째로 덮어쓴다. 특히 인터페이스
 # 활성 기본값을 false 로 떨어뜨리면 설정이 깨진 기기가 무선까지 잃어 원격 복구가 끊긴다.
@@ -15,7 +15,7 @@ wifi_init_conf_status() {
 
     [ -f "$file" ] || return 1
     command -v jq >/dev/null 2>&1 || return 2
-    jq empty "$file" >/dev/null 2>&1 || return 3
+    wifi_json_object_ok "$file" || return 3
     return 0
 }
 

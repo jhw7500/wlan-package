@@ -119,7 +119,8 @@ status_scope() {
         echo "Error: logger config not found: $JSON" >&2
         return 2
     }
-    jq empty "$JSON" 2>/dev/null || {
+    # 빈·공백·문서 두 개도 malformed 다 — `jq empty` 는 그것들을 통과시켰다(#542).
+    wifi_json_object_ok "$JSON" || {
         echo "Error: malformed logger config: $JSON" >&2
         return 2
     }

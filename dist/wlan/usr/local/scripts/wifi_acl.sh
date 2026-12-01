@@ -50,6 +50,13 @@ UDP_PORTS='50607, 50000, 161, 162'
 # (wifi_eth_peer_find.sh:30 관례). [file:line] 은 메시지의 첫 필드여야 한다.
 log() { logger -p "local0.$1" -t "$LOGTAG" "[$LOGTAG:${BASH_LINENO[0]}] $2" 2>/dev/null; echo "[$LOGTAG] $2" >&2; }
 
+# 설정이 JSON 객체 하나인지. wifi_init_config_lib.sh 의 wifi_json_object_ok 와 같은 jq 호출이다
+# (이 스크립트는 lib 을 source 하지 않는다 — 같은지는 wifi_fw_config_test.sh 가 본다, #542).
+# `jq -e .` 는 jq 버전에 따라 빈 파일·공백·문서 두 개를 통과시킨다.
+json_object_ok() {
+    jq -s -e 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1
+}
+
 # jq // 연산자는 false 도 falsey 로 취급하므로 null 검사 방식 사용
 # (wifi_apply_enabled.sh get_bool 관례 — jq 는 패키지 하드 의존)
 get_enabled() {
@@ -162,7 +169,7 @@ do_apply() {
     # 오인해 기존 enforcing 테이블을 삭제하면 마지막으로 적용된 보호가 조용히 사라진다
     # (Codex P1). 룰을 건드리지 않고 실패해 마지막 상태를 보존한다. (파일 부재는 opt-in
     # 기본 off 상태이므로 아래 get_enabled=false 경로로 정상 처리 — 다른 .enabled 토글과 일관)
-    if [ -f "$JSON" ] && ! jq -e . "$JSON" >/dev/null 2>&1; then
+    if [ -f "$JSON" ] && ! json_object_ok "$JSON"; then
         log err "$JSON parse failed (malformed) - rules unchanged, last state preserved"
         return 1
     fi

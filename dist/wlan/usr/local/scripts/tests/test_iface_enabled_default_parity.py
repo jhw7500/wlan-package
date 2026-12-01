@@ -14,6 +14,7 @@ wifi_apply_enabled.sh 는 이 경우 apply 자체를 건너뛰어(파일 부재/
 종전 enable 상태를 그대로 두므로, wifi_init.sh 도 기동을 유지해야 짝이 맞는다.
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -104,8 +105,18 @@ def test_conf_status_codes(tmp_path, kind, expected):
     assert r.returncode == expected, f"{kind}: {r.returncode} (기대 {expected})"
 
 
+# 빈·공백·문서 두 개는 `jq empty` 를 통과해 "읽을 수 있는데 키가 없다"(false)로 읽혔다(#542).
+CORRUPT_CONFIGS = {
+    "broken": "{broken json",
+    "empty": "",
+    "whitespace": "  \n",
+    "two-docs": "{}\n{}\n",
+}
+
+
 @needs_jq
-def test_corrupt_config_keeps_interfaces_up(tmp_path):
+@pytest.mark.parametrize("kind", list(CORRUPT_CONFIGS))
+def test_corrupt_config_keeps_interfaces_up(tmp_path, kind):
     """[락아웃 방지] 파싱이 깨진 config 에서도 인터페이스를 죽이지 않는다.
 
     손상 JSON 은 모든 키가 null 로 보이므로 '키 부재'와 구분되지 않는다. 여기서 기본값
@@ -113,8 +124,63 @@ def test_corrupt_config_keeps_interfaces_up(tmp_path):
     파일/jq 만 보던 시절 실제로 발생하던 상태다.
     """
     p = tmp_path / "wifi_init_conf.json"
-    p.write_text("{broken json")
+    p.write_text(CORRUPT_CONFIGS[kind])
     assert _init_side(p) == "true"
+
+
+def _run_apply_enabled(tmp_path, content, *, same_boot):
+    """wifi_apply_enabled.sh 실물을 기록하는 systemctl 대역으로 돌린다(logger 는 버린다).
+
+    대역은 모든 유닛을 enabled 로 보여 끄는 값이 disable 호출로 드러난다. same_boot 이면 먼저 정상
+    설정으로 한 번 돌려 이 부팅의 roam 정책 스냅샷을 만든다 — 로거 CLI·postinst·종료 동기화처럼
+    부팅 뒤에 다시 부르는 경우다. 마지막 실행의 결과와 systemctl 호출만 돌려준다.
+    """
+    conf = tmp_path / "wifi_init_conf.json"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    calls = tmp_path / "systemctl.calls"
+    for name, body in (
+        ("systemctl", '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$FAKE_SYSTEMCTL_CALLS"\nexit 0\n'),
+        ("logger", "#!/bin/sh\nexit 0\n"),
+    ):
+        (fake_bin / name).write_text(body)
+        (fake_bin / name).chmod(0o755)
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("WIFI_APPLY_STRICT", "WIFI_APPLY_STOP_PARTOF")}
+    env |= {
+        "PATH": f"{fake_bin}:{os.environ['PATH']}",
+        "WIFI_INIT_CONF_JSON": str(conf),
+        "WIFI_RUN_DIR": str(tmp_path / "run"),
+        "FAKE_SYSTEMCTL_CALLS": str(calls),
+    }
+    for text in ([TEMPLATE.read_text()] if same_boot else []) + [content]:
+        conf.write_text(text)
+        calls.write_text("")
+        r = subprocess.run(["bash", str(APPLY_SH)], env=env, capture_output=True, text=True, timeout=30)
+    return r, calls.read_text().splitlines()
+
+
+@needs_jq
+@pytest.mark.parametrize("same_boot", [False, True])
+@pytest.mark.parametrize("kind", list(CORRUPT_CONFIGS))
+def test_apply_enabled_aborts_on_corrupt_config(tmp_path, kind, same_boot):
+    """깨진 설정에서 apply 는 CRITICAL 로 중단하고 유닛을 하나도 건드리지 않는다.
+
+    빈·공백·문서 두 개가 통과하면 같은 부팅의 재호출이 모든 `.enabled` 를 부재 기본값으로 읽어
+    mlan0 유닛까지 disable 했다(#542).
+    """
+    r, calls = _run_apply_enabled(tmp_path, CORRUPT_CONFIGS[kind], same_boot=same_boot)
+    assert r.returncode == 1
+    assert "CRITICAL" in r.stderr and "parse failed - aborted" in r.stderr
+    assert calls == []
+
+
+@needs_jq
+@pytest.mark.parametrize("same_boot", [False, True])
+def test_apply_enabled_valid_config_reaches_systemctl(tmp_path, same_boot):
+    """위 시험의 양성 대조 — 정상 설정은 같은 대역에서 끄는 유닛을 disable 한다."""
+    _, calls = _run_apply_enabled(tmp_path, TEMPLATE.read_text(), same_boot=same_boot)
+    assert any(call.startswith("disable ") for call in calls)
 
 
 def test_apply_enabled_still_defaults_iface_to_false():

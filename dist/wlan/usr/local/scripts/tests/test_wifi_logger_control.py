@@ -245,6 +245,20 @@ def test_empty_config_changes_neither_file_nor_systemd(run_control, content):
     assert list(result.config.parent.glob(result.config.name + ".logger.*")) == []
 
 
+# status 도 같다 — `jq empty` 만 보고 정책을 읽어 disabled 와 0 을 냈다(#542). "{" 는 예전부터 malformed.
+@pytest.mark.parametrize("content", ["{", "", "  \n", "{}\n{}\n"])
+def test_status_reports_malformed_config(run_control, content):
+    probe = run_control("system", "status")
+    probe.config.write_text(content)
+
+    result = run_control("system", "status")
+
+    assert result.returncode == 2
+    assert "Error: malformed logger config" in result.stderr
+    assert result.calls == []
+    assert result.config.read_text() == content
+
+
 def test_apply_failure_keeps_committed_policy_for_boot_retry(run_control):
     result = run_control("mlan1", "enable", FAKE_APPLY_RC=1)
 

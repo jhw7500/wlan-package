@@ -99,6 +99,29 @@ else
     expect_eq "reset removes pre-reset generation" absent present
 fi
 
+# 빈·공백·문서 두 개(정상 객체 둘)도 손상이다: 부팅 복구는 .bak 으로 되돌리고 commit 은 .bak 을
+# 덮지 않는다(#542). 예전 `jq -e` 구조 검사는 마지막 문서만 봐 공백(jq 1.6)·문서 두 개를 유효로 보았다.
+# 빈 파일은 예전부터 `[ -s ]` 가 막았다.
+write_bad() {
+    case "$1" in
+        empty) : > "$2" ;;
+        whitespace) printf '  \n' > "$2" ;;
+        two-docs) { valid_json bad-first; valid_json bad-second; } > "$2" ;;
+    esac
+}
+for bad in empty whitespace two-docs; do
+    valid_json newest > "$BACKUP"
+    valid_json previous > "$PREVIOUS"
+    write_bad "$bad" "$ACTIVE"
+    run_backup restore
+    expect_eq "$bad active restores newest" newest "$(marker_of "$ACTIVE")"
+    write_bad "$bad" "$ACTIVE"
+    rc=0
+    run_backup commit || rc=$?
+    expect_eq "$bad active commit is refused and keeps both backups" "1 newest previous" \
+        "$rc $(marker_of "$BACKUP") $(marker_of "$PREVIOUS")"
+done
+
 printf 'broken\n' > "$ACTIVE"
 printf 'broken\n' > "$BACKUP"
 printf 'broken\n' > "$PREVIOUS"
