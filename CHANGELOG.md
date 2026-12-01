@@ -3,6 +3,19 @@
 wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약과 전체 버전 목록은
 `dist/wlan/DEBIAN/control`의 Description 필드를 참조하세요.
 
+## Unreleased
+
+- **i.MX93 드라이버를 wlan-driver-v2 f0e2118 로 올린다**(#534, SemVer patch)
+  - 패키지 드라이버 고정이 7ed1efd 에서 f0e2118 로 바뀐다. `mlan_imx93.ko` 의 srcversion 이 3B7FDEE3… 에서 A3447C78… 로 바뀌고, `moal_imx93.ko`·`mlanutl_imx93` 도 같은 ref 로 다시 빌드했다. imx8 모듈과 FW 는 그대로다.
+  - 담긴 드라이버 수정
+    - antcfg(RF_ANTENNA) SET 응답이 광고 NSS intent(`user_htstream`)를 안테나 비트 수로 다시 쓰지 않는다(wlan-driver-v2#133).
+    - 보조 인터페이스 잠금이나 인터페이스 구조체 할당이 실패하면 드라이버 초기화가 실패로 끝나고, 초기화되지 않은 인터페이스의 잠금을 잡지 않는다(wlan-driver-v2#132·#136).
+    - 7ed1efd 뒤에 들어온 mlanutl 조회 명령(wlan-driver-v2 PR #128)도 함께 실린다.
+  - antcfg 서술 여섯 곳(가이드 §11.4b·§11.4c, schema, WebUI 인계, 템플릿 `_comment`, `wifi_init.sh` 주석)을 새 동작에 맞췄다. 적용 순서(antcfg → antcfgnss)는 그대로다.
+- **업그레이드 때 달라지는 것**: antcfg 를 켠 커스텀 구성에서 antcfg SET 이 antcfgnss 로 건 광고 NSS 를 덮어쓰지 않는다. 제품 기본(antcfg 비활성)의 동작은 같다.
+- **소스 아카이브(`wlan-package.tar`)에 opcd 소스 8개를 더한다**(SemVer patch)
+  - `wlan-opc/opcd/` 의 `devinfo_cfg`·`essid_marker`·`iplist_text`·`route_lookup` `.c/.h` 가 목록에 없었다. 목록의 파일만으로는 opcd 가 `essid_marker.h` 를 찾지 못해 빌드되지 않았다.
+
 ## 0.8.11 (2026-12-01)
 
 > SemVer **patch** — 0.8.10 이후 수정 묶음(#507·#508·#513·#516·#520·#521·#525·#529). radio-apply 가 bw 를 바꾼 뒤 실제 재결합을 확인하고, moal STA 브리지의 무선 송신 큐를 512 패킷으로 줄이며(`wifi N br txq`), nss·antcfg·roam·stat interval CLI 의 입력 검증과 HE 판정(`DEV_CAP_MASK`·`mcs_tier`)을 바로잡고, 같은 버전을 다시 설치할 때 설정을 다시 쓰지 않으며, 호출처 없는 `eth_mac_get.sh` 를 뺀다. 드라이버·FW 는 0.8.10 과 같다.

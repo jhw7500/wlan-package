@@ -1118,7 +1118,8 @@ apply_iface_radio_defaults() {
     wifi_fw_apply_antcfg "$WIFI_INIT_CONF_JSON" "$iface" || return 1
 
     # 광고 NSS intent(user_htstream)는 antcfgnss 로 건다(driver#41 — RF_ANTENNA 미발행,
-    # 물리 불변). antcfg SET 은 intent 를 재계산해 덮어쓰므로 순서는 항상 antcfg 다음이다.
+    # 물리 불변). antcfg SET 은 드라이버 f0e2118 부터 intent 를 바꾸지 않지만(wlan-driver-v2#133)
+    # 순서는 그대로 antcfg 다음이다.
     wifi_fw_apply_antcfgnss "$WIFI_INIT_CONF_JSON" "$iface" || return 1
 
     # rate는 association 전에만 설정 가능하며 partial/default 혼합을 금지한다.
