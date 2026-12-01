@@ -205,7 +205,8 @@ apply_diff_th() {
 # 복원 경로. **최상위 함수 + 전역 상태**여야 한다 — EXIT 트랩은 main 반환 뒤에 돌고,
 # 그때 main 의 local 은 이미 사라져 있다.
 restore() {
-    local rc=$? step_rc diff_rc=0 try=1 net_out="" net_ok=0 unit_ok=1 summary
+    # 신호 트랩은 종료 코드를 인자로 넘긴다. 인자가 없으면(EXIT) 직전 종료 코드를 쓴다.
+    local rc=${1:-$?} step_rc diff_rc=0 try=1 net_out="" net_ok=0 unit_ok=1 summary
     trap - EXIT INT TERM HUP
     rlog "restore: enter rc=$rc"
     echo "== restore ==" || true
@@ -314,7 +315,12 @@ main() {
     RESTORE_WAS_ACTIVE=0; systemctl is-active --quiet "$unit" && RESTORE_WAS_ACTIVE=1
 
     # EXIT 만으로는 ssh 절단(SIGHUP)·외부 종료(SIGTERM)에서 복원이 돌지 않는다.
-    trap restore EXIT INT TERM HUP
+    # 신호 트랩에서 $? 는 직전 명령(대개 sleep)의 0 이라, 남은 구간을 버린 실행이 완주처럼 0 으로
+    # 끝난다. 그래서 신호마다 128+번호를 넘긴다(#537, Tribunal A-R1-001).
+    trap restore EXIT
+    trap 'restore 129' HUP
+    trap 'restore 130' INT
+    trap 'restore 143' TERM
 
     # 신호가 끝내 오지 않아도 하네스가 무한히 남지 않도록 자체 마감시각을 둔다.
     deadline=$(( $(date +%s) + total + DEADLINE_MARGIN_SEC ))

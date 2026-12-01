@@ -285,10 +285,13 @@ class RemoteSafety(unittest.TestCase):
         """EXIT 만으로는 ssh 절단(HUP)·외부 종료(TERM)에서 복원이 돌지 않는다."""
         body = DRIVER.read_text(encoding="utf-8")
         # assertIn 은 실패 시 스크립트 전문을 덤프해 로그를 못 쓰게 만든다 — 짧게 말한다.
-        self.assertTrue(
-            "trap restore EXIT INT TERM HUP" in body,
-            "trap 이 EXIT 만 잡으면 ssh 절단(HUP)·외부 종료(TERM)에서 복원이 돌지 않는다",
-        )
+        # 신호마다 종료 코드를 넘기는 배선이다(#537). 동작은 MainRun 의 신호 시험이 본다.
+        for line in ("trap restore EXIT", "trap 'restore 129' HUP",
+                     "trap 'restore 130' INT", "trap 'restore 143' TERM"):
+            self.assertTrue(
+                line in body,
+                f"'{line}' 가 없다 — ssh 절단(HUP)·외부 종료(TERM)·중단(INT)에서 복원이 돌지 않거나 0 으로 끝난다",
+            )
 
     def test_injector_is_launched_with_detached_stdio(self):
         """주입 루프가 ssh 의 stdout 을 물고 있으면 세션이 닫히지 않아 하네스가 남는다."""
@@ -762,6 +765,36 @@ exec "$@"
         r, _ = self._run("-85 2 3\n", {"STUB_ENABLE_FAIL": "1"}, pre="DEADLINE_MARGIN_SEC=-1000")
         self.assertEqual(r.returncode, 70, f"stdout={r.stdout} stderr={r.stderr}")
         self.assertIn("networks NOT re-enabled", r.stdout)
+
+    def _signal_run(self, sig: str, env: dict | None = None) -> tuple[subprocess.CompletedProcess, list[str], str]:
+        """첫 DIFF_TH 적용(트랩을 건 뒤)을 호출 로그에서 본 뒤 `sig` 를 보낸다."""
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        rlog = d / "restore.log"
+        slp = shlex.quote(shutil.which("sleep") or "sleep")
+        watcher = (f"( for _ in $(seq 400); do grep -q '^wifi ' \"$STUB_LOG\" && break; {slp} 0.05; done; "
+                   f"kill -{sig} $$ ) </dev/null >/dev/null 2>&1 &")
+        r, calls = self._run("-85 600 3\n-80 600 4\n", {"RESTORE_LOG": str(rlog), **(env or {})}, pre=watcher)
+        return r, calls, rlog.read_text() if rlog.exists() else ""
+
+    def test_a_run_cut_short_by_a_signal_restores_and_fails(self):
+        """ssh 절단(HUP)·외부 종료(TERM)·중단(INT)도 남은 구간을 버린 실행이다(#537, Tribunal A-R1-001)."""
+        for sig, code in (("HUP", 129), ("INT", 130), ("TERM", 143)):
+            with self.subTest(sig):
+                r, calls, rlog = self._signal_run(sig)
+                self.assertEqual(r.returncode, code, f"stdout={r.stdout} stderr={r.stderr}")
+                self.assertNotIn("rssi=", r.stdout)
+                self.assertIn("DIFF_TH=7, all networks enabled, wifi_logger_link@mlan0 restored", r.stdout)
+                self.assertEqual(self._diffs(calls), ["3", "7"])
+                self.assertIn(f"restore: enter rc={code}", rlog)
+                self.assertIn(f"restore: leave rc={code}", rlog)
+
+    def test_a_restore_failure_still_wins_over_a_signal(self):
+        r, _, rlog = self._signal_run("HUP", {"STUB_ENABLE_FAIL": "1"})
+        self.assertEqual(r.returncode, 70, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn("networks NOT re-enabled", r.stdout)
+        self.assertIn("restore: leave rc=70", rlog)
 
     def test_seed_weak_stops_when_the_strongest_ap_is_still_current(self):
         """이동하지 못했으면 전환이 없는 것이 정상인 상태라 구간을 돌리지 않는다(#537)."""
