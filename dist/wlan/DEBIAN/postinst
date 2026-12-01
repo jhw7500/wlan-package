@@ -690,7 +690,10 @@ atomic_json_install() {
   dir=$(dirname "$active")
   mkdir -p "$dir" || return 1
   tmp=$(mktemp "${active}.merge.XXXXXX") || return 1
-  if ! printf '%s\n' "$content" > "$tmp" || ! jq empty "$tmp" >/dev/null 2>&1; then
+  # JSON 객체가 정확히 하나일 때만 쓴다(wifi_init_config_lib.sh 의 wifi_json_object_ok 와 같은 판정).
+  # jq 1.6 의 `jq empty` 는 빈 내용·공백·문서 두 개에도 0 이라 빈 마이그레이션 결과를 설치본에 썼다(#536).
+  if ! printf '%s\n' "$content" > "$tmp" \
+     || ! jq -s -e 'length == 1 and (.[0] | type == "object")' "$tmp" >/dev/null 2>&1; then
     rm -f -- "$tmp"
     return 1
   fi
@@ -899,6 +902,12 @@ cleanup_retired_roaming_keys() {
       .mlan1.roaming.POST_ROAM_ARP_OPTIMIZATION
     )' \
     "$active" > "$tmp"; then
+    # 설치본이 비었거나 공백뿐이면 jq 가 빈 결과를 0 으로 내고, 아래 비교는 빈 내용을 "바뀜"으로 본다(#536).
+    if ! jq -s -e 'length == 1 and (.[0] | type == "object")' "$tmp" >/dev/null 2>&1; then
+      rm -f "$tmp"
+      logger -p local0.warn "[$tag:$LINENO] [$KEY] retired roaming key cleanup produced no single JSON object; keep existing $active"
+      return 0
+    fi
     if json_content_unchanged "$(cat "$tmp")" "$active"; then
       rm -f "$tmp"
       return 0

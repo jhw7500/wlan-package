@@ -229,6 +229,22 @@ def test_sync_failure_does_not_replace_config(run_control):
     assert result.config.read_bytes() == before
 
 
+# 비었거나 공백뿐인 설정은 `jq empty` 를 통과하고, 렌더 결과도 비어 그대로 커밋됐다(#536).
+@pytest.mark.parametrize("content", ["", "  \n"])
+def test_empty_config_changes_neither_file_nor_systemd(run_control, content):
+    probe = run_control("system", "status")
+    probe.config.write_text(content)
+
+    result = run_control("mlan0", "disable")
+
+    assert result.returncode == 1
+    assert "Error: failed to render logger policy" in result.stderr
+    assert result.config.read_text() == content
+    assert result.calls == []
+    assert result.apply_strict == ""
+    assert list(result.config.parent.glob(result.config.name + ".logger.*")) == []
+
+
 def test_apply_failure_keeps_committed_policy_for_boot_retry(run_control):
     result = run_control("mlan1", "enable", FAKE_APPLY_RC=1)
 

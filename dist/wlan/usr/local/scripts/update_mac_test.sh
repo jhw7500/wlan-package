@@ -393,6 +393,33 @@ rc=$?
 assert_eq "T30 inherited global lock does not deadlock clear" "0" "$rc"
 assert_eq "T30 inherited global lock clears MACAddress" "" "$(linkmacof "$MLAN0_LINK")"
 
+# T31: 설정 JSON 이 비었거나 공백뿐이면 jq 가 빈 결과를 종료 코드 0 으로 내, 설정을 0바이트로
+#      바꾸고 .link 까지 썼다(#536). 이제 설정과 .link 를 그대로 두고 1 로 끝난다.
+for _content in empty whitespace; do
+  reset_net
+  JSON_FILE="$WORK/wifi_init_conf.json"
+  if [ "$_content" = empty ]; then : > "$JSON_FILE"; else printf '  \n' > "$JSON_FILE"; fi
+  cp "$JSON_FILE" "$WORK/conf.before"
+  printf '[Match]\nOriginalName=mlan1\n\n[Link]\nMACAddress=02:00:00:00:00:02\n' > "$LF"
+  SYSTEMD_NETWORK_DIR="$NET" WIFI_INIT_CONF_JSON="$JSON_FILE" PATH="$BINDIR:$PATH" \
+    bash "$WRITE_MAC" mlan1 02:00:00:00:00:e2 >/dev/null 2>&1
+  rc=$?
+  assert_eq "T31 $_content config: write_mac fails" "1" "$rc"
+  if cmp -s "$WORK/conf.before" "$JSON_FILE"; then
+    log_pass "T31 $_content config: JSON untouched"
+  else
+    log_fail "T31 $_content config: JSON untouched"
+  fi
+  assert_eq "T31 $_content config: .link untouched" "02:00:00:00:00:02" "$(macof "$LF")"
+  if [ ! -e "$LF.bak" ]; then
+    log_pass "T31 $_content config: no .bak written"
+  else
+    log_fail "T31 $_content config: no .bak written"
+  fi
+  assert_eq "T31 $_content config: no JSON temp left" "0" \
+    "$(find "$WORK" -maxdepth 1 -name 'wifi_init_conf.json.tmp.*' | wc -l | tr -d ' ')"
+done
+
 echo ""
 echo "PASS: $PASS_COUNT"
 echo "FAIL: $FAIL_COUNT"
