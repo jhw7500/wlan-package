@@ -663,6 +663,15 @@ exec "$@"
         self.assertIn("== restore ==", r.stdout)
         self.assertEqual(self._diffs(calls), ["3", "7"])
 
+    def test_stops_and_restores_when_wifi_roam_stops_during_the_hold(self):
+        """보유 중에 데몬이 멈추면 그 구간 결과를 판정된 것처럼 쓰지 않는다(Tribunal A-R1-001)."""
+        r, calls = self._run("-85 2 3\n", {"STUB_ROAM_ACTIVE_CHECKS": "2"})
+        self.assertEqual(r.returncode, 72, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn("wifi_roam@mlan0", r.stderr)
+        self.assertNotIn("rssi=", r.stdout)
+        self.assertIn("== restore ==", r.stdout)
+        self.assertEqual(self._diffs(calls), ["3", "7"])
+
     def test_the_run_loop_stops_when_a_diff_th_is_refused(self):
         """적용 실패를 버리면 구간이 이전 DIFF_TH 로 돌고 결과 줄에는 요청 값이 찍힌다(#522)."""
         r, calls = self._run("-85 2 3\n-80 2 4\n", {"STUB_WIFI_FAIL": "1"})

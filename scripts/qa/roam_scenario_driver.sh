@@ -366,6 +366,12 @@ main() {
             to_b="$(status_field bssid)"
             [ -n "$from_b" ] && [ -n "$to_b" ] && [ "$to_b" != "$from_b" ] && break
         done
+        # 보유 중에 데몬이 멈췄으면 이 구간의 결과는 판정 데몬 없이 나온 것이다 — 결과 줄을
+        # 쓰지 않고 멈춰 복원한다(Tribunal A-R1-001).
+        roam_daemon_active "$IFACE" || {
+            echo "!! wifi_roam@${IFACE} 가 보유 중 멈췄다 — 이 구간 결과를 쓰지 않고 복원한다" >&2 || true
+            exit 72
+        }
         if [ -z "$from_b" ]; then
             echo "rssi=$rssi diff_th=$diff hold=${hold}s -> undetermined (no bssid at segment start)"
         elif [ -z "$to_b" ]; then
