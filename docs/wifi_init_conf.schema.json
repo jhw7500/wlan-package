@@ -1333,7 +1333,7 @@
         "antcfg": {
           "type": "object",
           "additionalProperties": true,
-          "description": "FW Tx/Rx 안테나 경로(물리 전용). imx93 제품 기본은 비활성(미적용) — RF_ANTENNA를 발행하지 않고 물리를 FW 기본(2x2)에 둔다(driver#41). 광고 NSS는 antcfgnss가 담당하며, 이 섹션을 켜서 SET해도 intent는 바뀌지 않는다(드라이버 f0e2118부터, wlan-driver-v2#133. 순서는 antcfg → antcfgnss로 둔다). physical 1-path는 p149.115 scan wedge cofactor라 제품 부팅 불변식이 비활성을 강제한다.",
+          "description": "FW Tx/Rx 안테나 경로(물리 전용). imx93 제품 기본은 비활성(미적용) — RF_ANTENNA를 발행하지 않고 물리를 FW 기본(2x2)에 둔다(driver#41). 광고 NSS는 antcfgnss가 담당하며, i.MX93(드라이버 f0e2118부터, wlan-driver-v2#133)에서는 이 섹션을 켜서 SET해도 intent가 바뀌지 않지만 i.MX8(505.p14 드라이버)은 SET 때 안테나 마스크로부터 다시 계산한다(순서는 antcfg → antcfgnss로 둔다). physical 1-path는 p149.115 scan wedge cofactor라 제품 부팅 불변식이 비활성을 강제한다.",
           "properties": {
             "enabled": {
               "type": "boolean",

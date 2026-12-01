@@ -24,8 +24,8 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
     - antcfg(RF_ANTENNA) SET 응답이 광고 NSS intent(`user_htstream`)를 안테나 비트 수로 다시 쓰지 않는다(wlan-driver-v2#133).
     - 보조 인터페이스 잠금이나 인터페이스 구조체 할당이 실패하면 드라이버 초기화가 실패로 끝나고, 초기화되지 않은 인터페이스의 잠금을 잡지 않는다(wlan-driver-v2#132·#136).
     - 7ed1efd 뒤에 들어온 mlanutl 조회 명령(wlan-driver-v2 PR #128)도 함께 실린다.
-  - antcfg 서술 여섯 곳(가이드 §11.4b·§11.4c, schema, WebUI 인계, 템플릿 `_comment`, `wifi_init.sh` 주석)을 새 동작에 맞췄다. 적용 순서(antcfg → antcfgnss)는 그대로다.
-- **업그레이드 때 달라지는 것**: 제품 기본(antcfg 비활성)의 동작은 같다. antcfg 를 켠 커스텀 구성만 달라진다.
+  - antcfg 서술 여섯 곳(가이드 §11.4b·§11.4c, schema, WebUI 인계, 템플릿 `_comment`, `wifi_init.sh` 주석)을 i.MX93 새 동작에 맞추고, i.MX8(505.p14 드라이버, 이번에 그대로)은 SET 때 여전히 intent 를 다시 계산한다고 구분했다. 적용 순서(antcfg → antcfgnss)는 그대로다.
+- **업그레이드 때 달라지는 것**: 제품 기본(antcfg 비활성)의 동작은 같다. antcfg 를 켠 i.MX93 커스텀 구성만 달라진다(i.MX8 은 드라이버가 그대로라 같다).
   - antcfg SET 이 antcfgnss 로 건 광고 NSS 를 덮어쓰지 않는다.
   - antcfgnss 를 끈 채 antcfg 만 켠 구성은 광고 NSS 를 더 이상 안테나 마스크에서 유도하지 않고, SET 전 intent(하드웨어 기본)를 그대로 광고한다.
   - `antcfg.verify.user_htstream` 은 SET 전 intent 와 비교된다. 옛 재계산값(마스크 비트 수)을 넣어 둔 구성은 검증이 어긋나 재시도 뒤 미반영으로 기록된다(association 은 계속).

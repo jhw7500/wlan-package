@@ -1220,11 +1220,13 @@ association 전에 `mlanutl <iface> antcfg <tx> [rx]`로 FW의 **물리** Tx/Rx 
 경로에서 RF_ANTENNA HostCmd를 발행하지 않고 물리를 FW 기본(2x2)에 둔다(driver#41).
 광고 NSS intent는 §11.4c `antcfgnss`가 담당한다. physical 1-path(예: `0x0101/0x0101`)는
 p149.115 scan wedge cofactor이므로, 물리 명령 경로 자체를 부팅에서 제거한 것이 새 회피
-형태다. 패키지 드라이버 f0e2118 부터 이 섹션을 켜서 SET해도 광고 intent(`user_htstream`)는
+형태다. i.MX93 패키지 드라이버 f0e2118 부터 이 섹션을 켜서 SET해도 광고 intent(`user_htstream`)는
 바뀌지 않는다 — RF_ANTENNA SET 응답이 intent 를 다시 쓰던 처리를 드라이버에서 지웠다
 (wlan-driver-v2#133). i.MX93 보드에서 이 드라이버의 패키지를 설치하고 연결 해제 상태로 `0x303 0x303` 을
-SET 해도 `user_htstream` 은 `0x1111`·`0x2121` 모두 그대로였다(2026-12-01). 적용 순서는 그대로
-antcfg → antcfgnss 로 둔다(런타임 수동 SET도 동일). 0.8.11 까지의 드라이버(7ed1efd)는 달랐다.
+SET 해도 `user_htstream` 은 `0x1111`·`0x2121` 모두 그대로였다(2026-12-01). i.MX8 의 505.p14
+드라이버(`mlan_imx8.ko`, 이번에 바꾸지 않았다)는 SET 응답에서 여전히 안테나 마스크로 intent 를 다시
+계산한다(벤더 소스 기준, 보드에서는 재지 않았다). 적용 순서는 그대로
+antcfg → antcfgnss 로 둔다(런타임 수동 SET도 동일). 0.8.11 까지의 i.MX93 드라이버(7ed1efd)는 달랐다.
 0.8.10 보드 실측에서 연결 해제 상태로 `0x303 0x303` 을
 SET 하자 `user_htstream` 이 `0x1111`·`0x2121` 모두 `0x2222` 가 됐다. 성공한 RF_ANTENNA SET 응답이
 니블 네 개를 안테나 비트 수로 다시 썼기 때문이다. 연결 중 antcfg SET 은 피한다. 예전에는 FW 가
@@ -1376,7 +1378,7 @@ read-back이 불가한 드라이버에서는 같은 검증에 걸려 결국 실�
 > **⚠️ 어댑터 단위 상태**: `user_htstream`은 라디오(어댑터) 하나의 상태다. antcfg와 같은
 > last-wins 함정이 있어 mlan1은 비활성을 유지한다(제품 불변식이 검사).
 
-> **⚠️ FW reload**: 패키지 드라이버 f0e2118 부터 이후의 `antcfg <mask>` SET 은 이 값을 바꾸지 않는다
+> **⚠️ FW reload**: i.MX93 패키지 드라이버 f0e2118 부터 이후의 `antcfg <mask>` SET 은 이 값을 바꾸지 않는다
 > (wlan-driver-v2#133). 그러나 FW reload 는 GET_HW_SPEC 응답에서 intent 를 하드웨어 기본값으로
 > 되돌린다(드라이버 `wlan_ret_get_hw_spec`, 7ed1efd 와 f0e2118 모두. 코드 기준이고 보드에서는 재지 않았다).
 > 제품 스크립트에는 FW reload 뒤 antcfgnss 를 다시 거는 경로가 없어, 이 값은 다음 `wifi_init` 시작 때
