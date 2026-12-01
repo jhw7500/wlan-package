@@ -924,34 +924,31 @@ bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
 grep -qF 'SNAP_BAND empty' "$STATE_DIR/logger.log" 2>/dev/null
 check "T75 mode-path rollback with unreadable bandcfg keeps the SNAP_BAND warning (preserved), 7" 7 "$rc" $?
 
-# T76: 커밋의 jq 결과가 JSON 객체 하나가 아니면 커밋하지 않는다(#536). 문서가 둘인 설정은 앞단의
-#      `jq -e .` 를 jq 1.6·1.7 모두 통과하고 커밋의 jq 결과도 둘이라 커밋 판정에 걸린다. 공백뿐인
-#      설정은 jq 1.7 의 `jq -e .` 가 4 로 거부해 커밋까지 가지 않으므로 T77 에서 따로 본다.
-fresh_json
-bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
-printf '{"mlan0":{},"mlan1":{},"global":{}}\n{"mlan0":{},"mlan1":{},"global":{}}\n' > "$WIFI_INIT_CONF_JSON"
-cp "$WIFI_INIT_CONF_JSON" "$TD/conf.before"
-: > "$CALL_LOG"
-out=$(bash "$WIFI_SH" 0 radio-apply 5 2>&1); rc=$?
-cmp -s "$TD/conf.before" "$WIFI_INIT_CONF_JSON" && \
-  [ "$(cat /tmp/.radio_pending_mlan0.bw 2>/dev/null)" = "40" ] && \
-  [ -z "$(find "$TD" -maxdepth 1 -name 'conf.json.tmp*')" ] && \
-  printf '%s\n' "$out" | grep -qF 'not a single JSON object' && \
-  printf '%s\n' "$out" | grep -qF 'JSON commit failed'
-check "T76 two-document config: JSON commit refused, config and staged bw kept, 9" 9 "$rc" $?
-
-# T77: 공백뿐인 설정은 jq 1.6 이면 커밋 판정이, jq 1.7 이면 앞단 `jq -e .` 가 거부한다. 수정 전
-#      (jq 1.6)에는 설정을 0바이트로 덮고 rc 0 이었다. 어느 쪽이든 9 로 끝나고 설정·staged 값을 둔다.
-fresh_json
-bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
-printf '  \n' > "$WIFI_INIT_CONF_JSON"
-cp "$WIFI_INIT_CONF_JSON" "$TD/conf.before"
-: > "$CALL_LOG"
-bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
-cmp -s "$TD/conf.before" "$WIFI_INIT_CONF_JSON" && \
-  [ "$(cat /tmp/.radio_pending_mlan0.bw 2>/dev/null)" = "40" ] && \
-  [ -z "$(find "$TD" -maxdepth 1 -name 'conf.json.tmp*')" ]
-check "T77 whitespace config: config and staged bw kept, 9 (either jq version)" 9 "$rc" $?
+# T76~T78: 설정이 JSON 객체 하나가 아니면 앞단 검사가 라이브 변경 전에 9 로 거부한다(#540). 예전 앞단
+#      `jq -e .` 는 문서 두 개를 jq 1.6·1.7 모두, 공백·빈 설정을 jq 1.6 이 통과시켜, 능력을 라이브로
+#      바꾸고 재결합한 뒤에야 커밋 판정(#536)이 9 로 거부했다 — 동작 중 상태와 저장된 설정이 어긋난다.
+#      mlanutl·wpa_cli·iw 스텁은 모두 CALL_LOG 에 남기므로 빈 CALL_LOG 가 '라이브 호출 없음'이다(T70 과 같다).
+# radio_apply_refused <설정 내용> <이름>: 앞단 거부·설정·staged bw·임시 파일·라이브 호출 없음을 확인한다.
+radio_apply_refused() {
+  local rc out
+  fresh_json
+  bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+  printf '%s' "$1" > "$WIFI_INIT_CONF_JSON"
+  cp "$WIFI_INIT_CONF_JSON" "$TD/conf.before"
+  : > "$CALL_LOG"
+  out=$(bash "$WIFI_SH" 0 radio-apply 5 2>&1); rc=$?
+  cmp -s "$TD/conf.before" "$WIFI_INIT_CONF_JSON" && \
+    [ "$(cat /tmp/.radio_pending_mlan0.bw 2>/dev/null)" = "40" ] && \
+    [ -z "$(find "$TD" -maxdepth 1 -name 'conf.json.tmp*')" ] && \
+    printf '%s\n' "$out" | grep -qFx "Error: invalid JSON in $WIFI_INIT_CONF_JSON" && \
+    ! printf '%s\n' "$out" | grep -qF 'JSON commit failed' && \
+    [ ! -s "$CALL_LOG" ]
+  check "$2: refused before live calls, config and staged bw kept, 9" 9 "$rc" $?
+}
+radio_apply_refused $'{"mlan0":{},"mlan1":{},"global":{}}\n{"mlan0":{},"mlan1":{},"global":{}}\n' \
+  "T76 two-document config"
+radio_apply_refused $'  \n' "T77 whitespace config"
+radio_apply_refused '' "T78 empty config"
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

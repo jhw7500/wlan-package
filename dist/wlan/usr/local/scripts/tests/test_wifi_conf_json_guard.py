@@ -8,11 +8,12 @@ jq 는 비었거나 공백뿐인 입력에 아무것도 내지 않고 0 으로 �
 
 wifi.sh 를 실제로 실행한다. logger·sync·systemctl 은 PATH 스텁이고 잠금은 WIFI_RUN_DIR 로 옮긴다
 (test_wifi_iface_log_stat_reset.py 와 같은 방식). radio-apply 경로는 스텁이 많아
-wifi_radio_test.sh 의 T76 이 본다.
+wifi_radio_test.sh 의 T76~T78 이 본다.
 """
 import copy
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -226,6 +227,59 @@ def test_success_output_of_the_fixed_callers_is_unchanged(tmp_path, name):
 
     assert cp.returncode == 0, cp.stderr
     assert cp.stdout == SUCCESS_STDOUT[name].format(conf=wifi.conf)
+
+
+# `set fem|azure` 는 CAL_DATA_CFG 와 TXPWRLIMIT_PATH 를 jq 한 번으로 함께 바꾼다(#540). 예전에는 키마다
+# 따로 써서, 두 번째 쓰기가 실패하면 CAL_DATA_CFG 만 바뀐 채 1 로 끝났다.
+PROFILES = {
+    "fem": ("cts/WlanCalData_ext_a0.conf", "/lib/firmware/cts/txpwrlimit_cfg_9098_a0.conf"),
+    "azure": ("cts/azure/cal_data.conf", "/lib/firmware/cts/azure/txpwrlimit_cfg_9098.conf"),
+}
+
+# 쓰기 실패 대역: TXPWRLIMIT_PATH 를 인자로 받은 jq 호출만 실패하거나(fail) 문서 두 개를 낸다(two-docs).
+# 나머지 jq 호출(판정·다른 키 쓰기)은 진짜 jq 로 넘긴다.
+JQ_WRITE_FAULTS = {
+    "fail": "exit 5\n",
+    "two-docs": 'out=$("$REAL_JQ" "$@") || exit $?\nprintf \'%s\\n%s\\n\' "$out" "$out"\n',
+}
+
+
+@pytest.mark.parametrize("profile", list(PROFILES))
+def test_set_profile_writes_both_global_keys(tmp_path, profile):
+    cal, pwr = PROFILES[profile]
+    wifi = Wifi(tmp_path)
+    wifi.conf.write_text(json.dumps(BASE, indent=2) + "\n")
+
+    cp = wifi.run(["set", profile])
+
+    assert cp.returncode == 0, cp.stderr
+    assert cp.stdout == (f"Updating configuration to {profile} profile...\nUpdated in {wifi.conf}:\n"
+                         f"  CAL_DATA_CFG    = {cal}\n  TXPWRLIMIT_PATH = {pwr}\n")
+    assert cp.stderr == ""
+    expected = copy.deepcopy(BASE)
+    expected["global"].update(CAL_DATA_CFG=cal, TXPWRLIMIT_PATH=pwr)
+    assert json.loads(wifi.conf.read_text()) == expected
+    assert wifi.temps() == []
+
+
+@pytest.mark.parametrize("fault", list(JQ_WRITE_FAULTS))
+@pytest.mark.parametrize("profile", list(PROFILES))
+def test_set_profile_changes_both_keys_or_neither(tmp_path, profile, fault):
+    wifi = Wifi(tmp_path)
+    _exe(tmp_path / "bin" / "jq",
+         f'#!/bin/bash\nREAL_JQ="{shutil.which("jq")}"\nhit=0\n'
+         'for a in "$@"; do [ "$a" = TXPWRLIMIT_PATH ] && hit=1; done\n'
+         '[ "$hit" = 1 ] || exec "$REAL_JQ" "$@"\n' + JQ_WRITE_FAULTS[fault])
+    wifi.conf.write_text(json.dumps(BASE, indent=2) + "\n")
+    before = wifi.conf.read_bytes()
+
+    cp = wifi.run(["set", profile])
+
+    assert cp.returncode == 1, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert wifi.temps() == []
+    assert "TXPWRLIMIT_PATH" in cp.stderr and "Error" in cp.stderr
+    assert "Updated in" not in cp.stdout
 
 
 # wbridge-bench 의 set_engine 도 같은 설정 파일을 jq 결과로 바꾼다. 도구 스크립트처럼
