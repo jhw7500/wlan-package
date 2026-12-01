@@ -3,7 +3,18 @@
 wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약과 전체 버전 목록은
 `dist/wlan/DEBIAN/control`의 Description 필드를 참조하세요.
 
-## Unreleased
+## 0.8.11 (2026-12-01)
+
+> SemVer **patch** — 0.8.10 이후 수정 묶음(#507·#508·#513·#516·#520·#521·#525·#529). radio-apply 가 bw 를 바꾼 뒤 실제 재결합을 확인하고, moal STA 브리지의 무선 송신 큐를 512 패킷으로 줄이며(`wifi N br txq`), nss·antcfg·roam·stat interval CLI 의 입력 검증과 HE 판정(`DEV_CAP_MASK`·`mcs_tier`)을 바로잡고, 같은 버전을 다시 설치할 때 설정을 다시 쓰지 않으며, 호출처 없는 `eth_mac_get.sh` 를 뺀다. 드라이버·FW 는 0.8.10 과 같다.
+
+**업그레이드 때 달라지는 것**
+- bw 만 바꾸는 radio-apply 가 실제 재결합(CONNECTED 이벤트)을 확인한다. 이미 연결된 상태에서 재결합이 일어나지 않으면 rc 0 대신 `8` 로 끝나고 능력을 되돌리며 JSON 에 저장하지 않는다. 결합 대기(기본 15 s)는 실제 시간으로 잰다(#513).
+- `optimize.enabled=true`·`engine=moal` 인 bridge STA 의 무선 송신 큐가 10000 에서 512 패킷으로 줄어든다. 키가 없는 기존 설정도 다음 bridge 시작부터 512 다. 종전 값은 `wifi mlan0 br txq 10000` 으로 되돌린다(#508).
+- `wifi N nss` 는 니블마다 1..2 밖의 값을 거부한다. `nss`·`antcfg` 는 `--force` 를 어느 자리에서든 받고 그 밖의 `-` 옵션은 거부한다(#507).
+- `wifi <iface> roam th`·`roam diff` 는 개행이 붙은 값과 정수 범위를 넘는 긴 숫자를, `stat interval` 은 1..2147483647 밖의 값을 종료 코드 1 로 거부한다. `stat interval` 은 설정을 갱신하지 못하면 원래 파일을 두고 종료 코드 1 로 끝난다(#520·#521·#525).
+- HE 판정이 드라이버·부팅과 같아진다. STANDARD 가 비고 `DEV_CAP_MASK` 가 11ax 를 끈 구성에서 `bw 20` 이 실패하지 않고(#513), `DEV_CAP_MASK` 원시값의 공백·5 GHz 끔을 드라이버처럼 판정하며, `mcs_tier` 의 HE 판정이 iface → global → `DEV_CAP_MASK` 순으로 STANDARD 를 읽는다(#516).
+- 같은 버전을 다시 설치할 때 postinst 의 설정 마이그레이션 세 곳이 바꿀 것이 없으면 설치본을 다시 쓰지 않고 로그도 남기지 않는다(#507).
+- `/usr/local/scripts/eth_mac_get.sh` 가 업그레이드 때 지워진다(#529).
 
 - **radio-apply 가 bw 를 바꾼 뒤 실제 새 결합을 확인하고, 확인하지 못하면 성공으로 보고하지 않는다**(#513, SemVer patch)
   - 지금까지 bw 만 바꾸는 경로는 능력을 바꾼 뒤 `wpa_cli reassociate` 하고 `wpa_state=COMPLETED` 만 기다렸다.
