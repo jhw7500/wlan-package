@@ -19,6 +19,14 @@ wifi_init_conf_status() {
     return 0
 }
 
+# 파일($1)에 JSON 객체가 정확히 하나 있을 때만 0 — 설정 JSON 을 jq 결과로 바꾸기 직전에 본다(#536).
+# jq 는 비었거나 공백뿐인 입력에 아무것도 내지 않고 0 으로 끝나므로, jq 의 종료 코드만 보고 바꾸면
+# 설정이 0바이트가 된다. jq 1.6 은 `jq empty`·`jq -e 'type=="object"'` 도 빈 파일·공백·개행·문서
+# 두 개에 0 을 돌려주므로(실측) -s 로 문서 수까지 본다. 판정만 하고 파일은 옮기거나 지우지 않는다.
+wifi_json_object_ok() {
+    jq -s -e 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1
+}
+
 wifi_init_json_key_exists() {
     local file="$1"
     local query="$2"

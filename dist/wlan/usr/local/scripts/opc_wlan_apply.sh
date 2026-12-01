@@ -92,9 +92,12 @@ WIFI_RUN_DIR="${WIFI_RUN_DIR:-/run/wifi}"
 RADIO_JSON="${WIFI_INIT_CONF_JSON:-/usr/local/etc/wifi_init_conf.json}"
 RADIO_DIR=${RADIO_JSON%/*}
 if [ -n "$MODE$BW" ]; then
+    # 설정은 JSON 객체 하나여야 한다(위에서 source 한 lib 의 wifi_json_object_ok, #536).
+    # jq 1.6 의 `jq -e 'type == "object"'` 는 빈 파일·공백·문서 두 개에도 0 이라, 커밋이 설정을
+    # 0바이트로 바꾸고 0 으로 끝났다.
     command -v mlanutl >/dev/null 2>&1 \
         && wifi_init_conf_status "$RADIO_JSON" \
-        && jq -e 'type == "object"' "$RADIO_JSON" >/dev/null 2>&1 \
+        && wifi_json_object_ok "$RADIO_JSON" \
         || { echo "opc_wlan_apply: invalid/unavailable radio tools or JSON" >&2; exit 4; }
 fi
 wifi_change_guard_acquire "$IFACE" shared \
@@ -226,6 +229,8 @@ opc_radio_snapshot_and_stage() {
         if $m != "" then .[$i].radio.mode = $m else . end |
         if $b != "" then .[$i].radio.bw = $b else . end
     ' "$RADIO_JSON" > "$RADIO_TMP" || return 1
+    # stage 결과도 JSON 객체 하나여야 한다(#536). 드라이버·wpa 를 바꾸기 전에 거부한다.
+    wifi_wpa_run_child_call wifi_json_object_ok "$RADIO_TMP" || return 1
     opc_sync_required "$RADIO_TMP"
 }
 
@@ -324,6 +329,7 @@ opc_transaction_cleanup() {
         RADIO_TMP=$(wifi_wpa_child_exec mktemp "${RADIO_JSON}.opc-rollback.XXXXXX") || RADIO_TMP=""
         if [ -n "$RADIO_TMP" ] \
             && wifi_wpa_run_child cp -p "$RADIO_BAK" "$RADIO_TMP" \
+            && wifi_wpa_run_child_call wifi_json_object_ok "$RADIO_TMP" \
             && opc_sync_required "$RADIO_TMP" \
             && wifi_wpa_run_child mv -f "$RADIO_TMP" "$RADIO_JSON" \
             && opc_sync_required "$RADIO_JSON" && opc_sync_required "$RADIO_DIR"; then

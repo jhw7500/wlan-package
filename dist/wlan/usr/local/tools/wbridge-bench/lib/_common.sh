@@ -20,6 +20,16 @@ WBRIDGE_BENCH_OUTPUT="${WBRIDGE_BENCH_OUTPUT:-/var/log/wbridge-bench}"
 WBRIDGE_BENCH_DURATION="${WBRIDGE_BENCH_DURATION:-60}"
 WBRIDGE_BENCH_ENGINES="${WBRIDGE_BENCH_ENGINES:-pcap tpacket moal}"
 
+# 설정 JSON 단일 객체 판정(wifi_json_object_ok, #536)의 정본은 WLAN 스크립트 lib 이다.
+# 패키지에서 lib/../../../scripts 는 /usr/local/scripts 이고 저장소에서도 같은 lib 을 가리킨다.
+# lib 이 없는 곳(PC 쪽 측정 스크립트)에서는 source 하지 않는다 — set_engine 은 그때 실패로 끝난다.
+_WBRIDGE_WIFI_LIB="$(dirname "${BASH_SOURCE[0]}")/../../../scripts/wifi_init_config_lib.sh"
+[ -r "$_WBRIDGE_WIFI_LIB" ] || _WBRIDGE_WIFI_LIB=/usr/local/scripts/wifi_init_config_lib.sh
+if [ -r "$_WBRIDGE_WIFI_LIB" ]; then
+    # shellcheck source=../../../scripts/wifi_init_config_lib.sh
+    . "$_WBRIDGE_WIFI_LIB"
+fi
+
 # ============================================================
 # 로그 (syslog local0 + stdout/stderr)
 # Design Ref: §10.3
@@ -122,6 +132,11 @@ set_engine() {
     if ! jq --arg e "$new_engine" '.wbridge.engine = $e' "$WBRIDGE_CONF_JSON" > "$tmp"; then
         rm -f "$tmp"
         die "$EXIT_MEASUREMENT_FAILED" "jq failed to update engine to $new_engine"
+    fi
+    # 설정이 비었거나 공백뿐이면 jq 가 빈 결과를 0 으로 낸다 — 그대로 옮기면 설정이 0바이트가 된다.
+    if ! wifi_json_object_ok "$tmp"; then
+        rm -f "$tmp"
+        die "$EXIT_MEASUREMENT_FAILED" "engine not set: jq output is not a single JSON object; $WBRIDGE_CONF_JSON left unchanged"
     fi
     mv "$tmp" "$WBRIDGE_CONF_JSON"
     log_info "engine set in JSON: $new_engine (was=${old_engine:-?})"

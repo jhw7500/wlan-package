@@ -5,6 +5,15 @@ JSON="${WIFI_INIT_CONF_JSON:-/usr/local/etc/wifi_init_conf.json}"
 SYSTEMCTL="${WIFI_LOGGER_SYSTEMCTL:-systemctl}"
 APPLY_ENABLED="${WIFI_LOGGER_APPLY_ENABLED_SH:-/usr/local/scripts/wifi_apply_enabled.sh}"
 SYNC_BIN="${WIFI_LOGGER_SYNC:-sync}"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+# wifi_json_object_ok — wifi.sh 와 같이 옆의 lib 을 먼저, 없으면 설치본을 쓴다.
+if [ -r "$SCRIPT_DIR/wifi_init_config_lib.sh" ]; then
+    # shellcheck source=./wifi_init_config_lib.sh
+    . "$SCRIPT_DIR/wifi_init_config_lib.sh"
+else
+    # shellcheck source=./wifi_init_config_lib.sh
+    . "/usr/local/scripts/wifi_init_config_lib.sh"
+fi
 
 usage() {
     echo "Usage: $0 {system|mlan0|mlan1|eth0} {start|stop|restart|status|enable|disable}" >&2
@@ -192,7 +201,8 @@ update_policy() {
     tmp=$(mktemp "${JSON}.logger.XXXXXX") || return 1
     trap 'rm -f "$tmp"' RETURN
 
-    if ! render_policy "$scope" "$value" "$JSON" "$tmp" || ! jq empty "$tmp" 2>/dev/null; then
+    # `jq empty` 는 빈 파일·공백에도 0 이라 빈 렌더 결과를 받아들였다(#536).
+    if ! render_policy "$scope" "$value" "$JSON" "$tmp" || ! wifi_json_object_ok "$tmp"; then
         echo "Error: failed to render logger policy" >&2
         return 1
     fi

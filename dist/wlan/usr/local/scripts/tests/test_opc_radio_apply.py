@@ -501,6 +501,45 @@ class OpcRadioApplyTests(unittest.TestCase):
         self.assertEqual(json.loads(self.config.read_text()), self.initial_config)
         self.assertFalse(any(call[0] == "mlanutl" for call in self.calls()))
 
+    def test_radio_json_that_is_not_one_object_is_refused_before_any_mutation(self):
+        # #536: jq 1.6 의 `jq empty`·`jq -e 'type == "object"'` 는 빈 파일·공백·문서 두 개에도 0 이라
+        # 입력 검사를 통과했고, 커밋이 설정을 0바이트(또는 문서 두 개)로 바꾼 채 0 으로 끝났다.
+        for name, content in (("empty", ""), ("whitespace", "  \n"),
+                              ("two-docs", '{"mlan0": {}}\n{"mlan0": {}}\n')):
+            with self.subTest(config=name):
+                self.config.write_text(content)
+                result = self.run_helper("mlan0", "freq", "5180", "mode", "ac", "bw", "40")
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertIn("opc_wlan_apply: invalid/unavailable radio tools or JSON", result.stderr)
+                self.assertEqual(self.config.read_text(), content)
+                self.assertEqual(self.profile().read_text(), PROFILE)
+                self.assertEqual(self.driver(), INITIAL_DRIVER)
+                self.assertEqual(self.calls(), [])
+                self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith("wifi.json.")], [])
+
+    def test_staged_radio_json_that_is_not_one_object_is_not_committed(self):
+        # #536: 입력이 정상이어도 stage 의 jq 가 빈 결과를 0 으로 내면 stage 단계에서 거부한다.
+        # 드라이버 SET·disconnect·reconfigure·conf 설치 전이므로 되돌릴 것도 없다. ping·abort_scan 은
+        # 모든 mode/bw 요청에서 stage 전에 일어나는 조회·스캔 정지라 변경으로 세지 않는다.
+        wrapper = self.bin / "jq"
+        wrapper.write_text("#!/bin/sh\ncase \"$*\" in *'.radio.mode = $m'*) exit 0 ;; esac\n"
+                           "exec %s \"$@\"\n" % shutil.which("jq"))
+        wrapper.chmod(0o755)
+        before = self.config.read_bytes()
+        result = self.run_helper("mlan0", "freq", "5180", "mode", "ac", "bw", "40")
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("opc_wlan_apply: radio snapshot/JSON staging failed", result.stderr)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.profile().read_text(), PROFILE)
+        self.assertEqual(self.driver(), INITIAL_DRIVER)
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith("wifi.json.opc.")], [])
+        reads = (["bandcfg"], ["htcapinfo"], ["vhtcfg", "2", "2"], ["11axcfg"])
+        mutations = [call for call in self.calls()
+                     if (call[0] == "wpa_cli" and call[-1] not in ("ping", "abort_scan"))
+                     or (call[0] == "mlanutl" and call[2:] not in reads)
+                     or call[0] == "mv"]
+        self.assertEqual(mutations, [])
+
 
 if __name__ == "__main__":
     unittest.main()

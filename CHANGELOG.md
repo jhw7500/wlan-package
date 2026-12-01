@@ -3,6 +3,16 @@
 wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약과 전체 버전 목록은
 `dist/wlan/DEBIAN/control`의 Description 필드를 참조하세요.
 
+## Unreleased
+
+- **설정 JSON 을 jq 결과로 바꾸는 경로가 빈 결과나 JSON 객체 하나가 아닌 결과를 쓰지 않고 실패를 알린다**(#536, SemVer patch)
+  - #525 가 `stat interval` 한 곳에서 고친 결함이 다른 경로에 남아 있었다. jq 는 비었거나 공백뿐인 설정에 아무것도 내지 않고 종료 코드 0 으로 끝나는데, 각 경로가 그 결과를 그대로 바꿔 써 설정이 0바이트가 되고 성공을 알렸다. `wifi <iface> mcs off|on|reset` 은 jq 가 실패해도 성공 문구를 찍고 `.tmp` 를 남겼다.
+  - init lib 에 판정 함수 `wifi_json_object_ok`(JSON 객체가 정확히 하나일 때만 0)를 두고, `wifi.sh` 의 `update_json_*`(mac·global·iface·roaming·wbridge txq·radio)·`fwcfg_update`(nss·antcfg)·`br profile … apply`·`br <engine>`·`mcs`·`stat interval`·`rate`, `write_mac.sh`, `wifi_logger_control.sh`, `opc_wlan_apply.sh`(OPC mode·bw 의 입력 검사·stage·롤백 — stage 결과는 드라이버·wpa 를 바꾸기 전에 본다), wbridge-bench 의 `set_engine` 이 바꾸기 직전에 부른다. jq 1.6 은 `jq empty`·`jq -e 'type=="object"'` 도 빈 파일·공백·문서 두 개에 0 을 돌려준다(실측). 각 경로의 쓰기 방식(`mv`·`safe_install_sync`·sync 뒤 `mv`)은 그대로다.
+  - `wifi set`·`wifi <iface> standard`·`txpwrlimit`·`cal`·`mac target`·`spoof` 는 갱신 실패를 무시하고 성공 문구와 종료 코드 0 을 냈다. 이제 실패를 그대로 넘기고, `mac target`·`spoof` 는 갱신한 뒤에 성공 문구를 낸다.
+  - postinst 의 `atomic_json_install`(json_merge·antcfg·MCS 마이그레이션이 쓴다)이 같은 판정을 쓰고, `cleanup_retired_roaming_keys` 는 변경 여부를 비교하기 전에 판정한다.
+- **동작 변경**: 설정이 비었거나 공백뿐이거나 문서가 둘이면 위 명령이 성공 대신 오류 문구와 종료 코드 1 로 끝나고 설정을 그대로 둔다(radio-apply 는 9, staged 값 유지, `opc_wlan_apply.sh` 는 4). `mcs off|on|reset` 과 위 호출부 명령은 깨진 JSON 에서도 1 로 끝난다. `write_mac.sh` 는 설정이 비었으면 `.link` 를 쓰기 전에 멈춘다. postinst 는 빈 내용 대신 설치본을 둔다. 업그레이드 때 설치본이 비어 있으면 json_merge 는 병합하지 못해 설치본을 두고, antcfg 마이그레이션이 빈 내용을 쓰지 않아 1 로 끝나 postinst 가 그 단계에서 멈춘다. 종전에는 빈 내용을 쓰고 이어 가다 보드 설정 단계에서 멈췄을 것이다(코드 기준 추정).
+- **테스트**: `test_wifi_conf_json_guard.py` 를 더해 판정 함수(빈·공백·개행·문서 두 개·배열·null·문자열·깨진 JSON·없는 파일)와 `wifi.sh` 경로별 빈·공백·깨진·두 문서 설정, 정상 설정의 기록·성공 출력(양성 대조)을 본다. `wifi_radio_test.sh` 에 T76(문서 두 개 설정)·T77(공백 설정 — jq 버전과 무관하게 radio-apply → 9), `update_mac_test.sh` 에 T31, `test_wifi_logger_control.py` 에 빈·공백 설정, `wifi_fw_config_test.sh` 에 `atomic_json_install`·세 마이그레이션의 빈·공백 설치본 사례, `test_opc_radio_apply.py` 에 빈·공백·두 문서 설정 거부와 빈 stage 결과가 드라이버·wpa 를 바꾸기 전에 거부되는 사례를 더했다. wbridge-bench `set_engine` 의 정상·불량 설정 사례는 `test_wifi_conf_json_guard.py` 에 있다.
+
 ## 0.8.11 (2026-12-01)
 
 > SemVer **patch** — 0.8.10 이후 수정 묶음(#507·#508·#513·#516·#520·#521·#525·#529). radio-apply 가 bw 를 바꾼 뒤 실제 재결합을 확인하고, moal STA 브리지의 무선 송신 큐를 512 패킷으로 줄이며(`wifi N br txq`), nss·antcfg·roam·stat interval CLI 의 입력 검증과 HE 판정(`DEV_CAP_MASK`·`mcs_tier`)을 바로잡고, 같은 버전을 다시 설치할 때 설정을 다시 쓰지 않으며, 호출처 없는 `eth_mac_get.sh` 를 뺀다. 드라이버·FW 는 0.8.10 과 같다.
