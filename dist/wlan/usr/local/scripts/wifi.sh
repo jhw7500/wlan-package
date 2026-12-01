@@ -538,10 +538,11 @@ update_json_mac() {
     fi
 }
 
-# JSON global 설정 수정 함수
+# JSON global 설정 수정 함수 — update_json_global <key> <value> [<key> <value> ...]
+# 쌍을 여럿 주면 jq 한 번으로 함께 쓴다: 모두 바뀌거나 하나도 바뀌지 않는다(#540).
 update_json_global() {
-    local key="$1"
-    local value="$2"
+    local key="" filter="." n=0
+    local -a jq_args=()
 
     if [ ! -f "$WIFI_INIT_CONF_JSON" ]; then
         echo "Error: $WIFI_INIT_CONF_JSON not found"
@@ -553,7 +554,15 @@ update_json_global() {
         return 1
     fi
 
-    if jq --arg k "$key" --arg v "$value" '.global[$k] = $v' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+    while [ "$#" -ge 2 ]; do
+        key="${key:+$key,}$1"
+        jq_args+=(--arg "k$n" "$1" --arg "v$n" "$2")
+        filter="$filter | .global[\$k$n] = \$v$n"
+        n=$((n + 1))
+        shift 2
+    done
+
+    if jq "${jq_args[@]}" "$filter" "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
         if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
             rm -f "${WIFI_INIT_CONF_JSON}.tmp"
             echo "Error: global.${key} not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
@@ -3648,8 +3657,7 @@ case "$1" in
         ;;
     esac
     echo "Updating configuration to $2 profile..."
-    update_json_global "CAL_DATA_CFG" "$CAL_VAL" || exit 1
-    update_json_global "TXPWRLIMIT_PATH" "$PWR_VAL" || exit 1
+    update_json_global "CAL_DATA_CFG" "$CAL_VAL" "TXPWRLIMIT_PATH" "$PWR_VAL" || exit 1
     echo "Updated in $WIFI_INIT_CONF_JSON:"
     echo "  CAL_DATA_CFG    = $CAL_VAL"
     echo "  TXPWRLIMIT_PATH = $PWR_VAL"
@@ -6093,8 +6101,9 @@ case "$2" in
     RADIO_JSON_LOCKED=1
     # bw-only 재결합 확인용 wpa_cli 이벤트 감시기도 어떤 종료 경로에서든 정리한다(#513, 안 붙였으면 no-op).
     trap 'connect_event_monitor_cleanup; wifi_wpa_run_child sync' EXIT
-    # JSON 파손이 '설정 없음(exit 0)'으로 위장하지 않도록 유효성 선검사
-    if ! wifi_wpa_run_child jq -e . "$WIFI_INIT_CONF_JSON" >/dev/null 2>&1; then
+    # JSON 파손이 '설정 없음(exit 0)'으로 위장하지 않도록 유효성 선검사. 빈·공백·문서 두 개 설정도
+    # 라이브 변경 전에 여기서 막는다 — `jq -e .` 는 jq 버전에 따라 이들을 통과시켰다(#540).
+    if ! wifi_wpa_run_child_call wifi_json_object_ok "$WIFI_INIT_CONF_JSON" >/dev/null 2>&1; then
         echo "Error: invalid JSON in $WIFI_INIT_CONF_JSON" >&2
         exit 9
     fi

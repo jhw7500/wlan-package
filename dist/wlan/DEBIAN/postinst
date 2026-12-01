@@ -684,16 +684,22 @@ cpchk() {
   fi
 }
 
+# 파일이 JSON 객체 정확히 하나일 때만 0. postinst 는 wifi_init_config_lib.sh 를 source 하지 않으므로
+# 그 wifi_json_object_ok 와 같은 jq 식을 여기 한 곳에 둔다(같은지는 wifi_fw_config_test.sh 가 본다, #540).
+# jq 1.6 의 `jq empty` 는 빈 내용·공백·문서 두 개에도 0 이다(#536).
+json_object_ok() {
+  jq -s -e 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1
+}
+
 # JSON deep merge: 새 키는 기본값에서 추가, 기존 키는 사용자 값 유지
 atomic_json_install() {
   local content="$1" active="$2" dir tmp
   dir=$(dirname "$active")
   mkdir -p "$dir" || return 1
   tmp=$(mktemp "${active}.merge.XXXXXX") || return 1
-  # JSON 객체가 정확히 하나일 때만 쓴다(wifi_init_config_lib.sh 의 wifi_json_object_ok 와 같은 판정).
-  # jq 1.6 의 `jq empty` 는 빈 내용·공백·문서 두 개에도 0 이라 빈 마이그레이션 결과를 설치본에 썼다(#536).
+  # JSON 객체가 정확히 하나일 때만 쓴다 — 빈 마이그레이션 결과를 설치본에 쓰지 않는다(#536).
   if ! printf '%s\n' "$content" > "$tmp" \
-     || ! jq -s -e 'length == 1 and (.[0] | type == "object")' "$tmp" >/dev/null 2>&1; then
+     || ! json_object_ok "$tmp"; then
     rm -f -- "$tmp"
     return 1
   fi
@@ -903,7 +909,7 @@ cleanup_retired_roaming_keys() {
     )' \
     "$active" > "$tmp"; then
     # 설치본이 비었거나 공백뿐이면 jq 가 빈 결과를 0 으로 내고, 아래 비교는 빈 내용을 "바뀜"으로 본다(#536).
-    if ! jq -s -e 'length == 1 and (.[0] | type == "object")' "$tmp" >/dev/null 2>&1; then
+    if ! json_object_ok "$tmp"; then
       rm -f "$tmp"
       logger -p local0.warn "[$tag:$LINENO] [$KEY] retired roaming key cleanup produced no single JSON object; keep existing $active"
       return 0
