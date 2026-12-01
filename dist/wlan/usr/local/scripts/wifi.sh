@@ -4403,11 +4403,13 @@ case "$2" in
         # jq 나 mv 가 실패하면(깨진·없는 설정, 임시 파일을 못 씀) 원래 파일을 그대로 두고
         # 실패를 알린다. 결과를 보지 않고 mv 하면 빈 출력이 설정 파일 전체를 덮었다(#525).
         # 빈 설정·공백뿐인 설정은 jq 가 아무것도 내지 않고 0 으로 끝나므로 출력이 비었는지도 본다.
+        # 문서가 둘인 설정은 출력도 둘이라 `[ -s ]` 를 지나므로 JSON 객체 하나인지도 본다(#536).
         if jq --argjson v "$INTERVAL_SEC" \
                 --arg iface "$IFACE" \
                 '.[$iface].logger.stat_reset_interval_sec = $v' \
                 "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" \
            && [ -s "${WIFI_INIT_CONF_JSON}.tmp" ] \
+           && wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp" \
            && mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"; then
             echo "stat_reset_interval_sec set to ${INTERVAL_SEC}s for $IFACE in $WIFI_INIT_CONF_JSON"
         else
@@ -5712,6 +5714,12 @@ case "$2" in
            || ! wifi_fw_validate_rate_config "$_rate_tmp" "$IFACE"; then
             rm -f -- "$_rate_tmp"
             echo "Error: invalid rate config (mode 0|1; static 0..100 with low<high, or 255/255; interval positive 10ms multiple, and for mode 1 interval 100..655350 ms)" >&2
+            exit 1
+        fi
+        # 위 검증은 문서를 하나씩 보므로 문서가 둘인 결과를 통과시킨다(#536).
+        if ! wifi_json_object_ok "$_rate_tmp"; then
+            rm -f -- "$_rate_tmp"
+            echo "Error: $IFACE.rate_adapt not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
             exit 1
         fi
         if ! safe_install_sync "$_rate_tmp" "$WIFI_INIT_CONF_JSON"; then

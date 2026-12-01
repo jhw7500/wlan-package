@@ -30,6 +30,8 @@ BASE = {
         "roaming": {"DIFF_TH": 8, "GOOD_SIGNAL_RESET_GATE": {"enable": False}},
         "mcs_tier": {"enabled": True, "ht": "7"},
         "antcfgnss": {"enabled": True, "value": "0x1111"},
+        "logger": {"stat_reset_interval_sec": 3600},
+        "rate_adapt": {"mode": 1, "low_thresh": 30, "high_thresh": 50, "interval_ms": 100},
     },
     "wbridge": {
         "engine": "pcap",
@@ -77,6 +79,11 @@ CASES = [
      "", "02:00:00:00:00:22", "target mac set"),
     ("spoof-dynamic", ["mlan0", "spoof", "dynamic"], ["mac", "mlan0", "target"],
      "02:00:00:00:00:33", "", "spoofing mode set"),
+    # 아래 둘은 빈 결과는 막았지만(`[ -s ]`, rate 검증) 문서 두 개를 그대로 다시 썼다.
+    ("stat-interval", ["mlan0", "stat", "interval", "60"],
+     ["mlan0", "logger", "stat_reset_interval_sec"], 3600, 60, "stat_reset_interval_sec set to"),
+    ("rate", ["mlan0", "rate", "0", "40", "65", "10"], ["mlan0", "rate_adapt", "mode"], 1, 0,
+     "rate_adapt configured"),
 ]
 
 # 정상 설정의 성공 출력 전문 — 실패 전파를 고친 뒤에도 바이트 단위로 같아야 한다.
@@ -89,6 +96,9 @@ SUCCESS_STDOUT = {
     "cal": "CAL_DATA_CFG updated to 'cts/WlanCalData_ext.conf' for mlan0 in {conf}\n",
     "mac-target": "target mac set to 02:00:00:00:00:22 for mlan0\n",
     "spoof-dynamic": "spoofing mode set to dynamic for mlan0\n",
+    "stat-interval": "stat_reset_interval_sec set to 60s for mlan0 in {conf}\n",
+    "rate": "rate_adapt configured for mlan0: mode=0 low=40 high=65 interval_ms=10\n"
+            "Apply: next boot before association. Current connection is unchanged.\n",
 }
 
 BAD = {
