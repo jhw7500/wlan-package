@@ -16,7 +16,7 @@
 # 정하는 런타임 설정이라 초기화 대상이다 (wifi_init.sh resolve_mac: dynamic → target → base).
 #
 # Usage:
-#   wifi_conf_preserve.sh save <snapshot>    템플릿 덮어쓰기 전, active에서 보존 대상만 추출
+#   wifi_conf_preserve.sh save <snapshot>    템플릿 덮어쓰기 전, active(깨졌으면 .bak → .bak.1)에서 보존 대상만 추출
 #   wifi_conf_preserve.sh apply <snapshot>   덮어쓰기 후, active에 되쓰기
 #   wifi_conf_preserve.sh keys               보존 대상 키 목록 출력 (문서/테스트용)
 #
@@ -131,13 +131,13 @@ preserve_keys() {
 }
 
 save_snapshot() {
-    local snapshot="$1" count
+    local snapshot="$1" count source_json="$ACTIVE"
 
     if [ -z "$snapshot" ]; then
         log_msg local0.err "$LINENO" "usage: $tag save <snapshot>"
         return 64
     fi
-    if ! is_valid_json "$ACTIVE"; then
+    if ! is_valid_json "$ACTIVE" && ! snapshot_source_from_backup; then
         log_msg local0.err "$LINENO" "cannot snapshot preserved keys from invalid JSON: $ACTIVE"
         return 1
     fi
@@ -147,9 +147,9 @@ save_snapshot() {
             | reduce ($paths[]) as $p ({};
                 ($src | getpath($p)) as $v
                 | if $v == null then . else setpath($p; $v) end)
-        ' "$ACTIVE" > "$snapshot"; then
+        ' "$source_json" > "$snapshot"; then
         rm -f -- "$snapshot"
-        log_msg local0.err "$LINENO" "failed to extract preserved keys from $ACTIVE"
+        log_msg local0.err "$LINENO" "failed to extract preserved keys from $source_json"
         return 1
     fi
 
@@ -232,6 +232,32 @@ apply_snapshot() {
         log_msg local0.err "$LINENO" "failed to write preserved keys; keep template values: $ACTIVE"
         return 1
     fi
+}
+
+# active 가 JSON 객체 하나가 아니면(빈 파일·공백·문서 두 개·잘린 JSON) 보존 값을 정상본에서 뽑는다.
+# save 가 실패하면 factory_reset.sh 는 템플릿 하드웨어 기본값으로 진행하고, 이어지는
+# wifi_cal_backup.sh reset 이 선택되지 않은 .user-cal 교정 파일과 그 .bak 을 지워 유닛의 생산
+# CAL 이 사라진다(#542). 후보 순서와 JSON 검사는 부팅 복구(wifi_config_backup.sh restore)와 같다 —
+# .bak → .bak.1, 객체 하나이고 필수 최상위 객체 다섯 개가 있을 것. restore 는 보드 설정 적용 성공까지
+# 보지만 여기서는 보지 않는다. default(템플릿)는 유닛 값이 없어 후보가 아니다.
+# 고른 경로를 호출자(save_snapshot)의 지역 변수 source_json 에 넣는다. 쓸 후보가 없으면 1.
+snapshot_source_from_backup() {
+    local candidate
+    for candidate in "${WIFI_INIT_CONF_BACKUP:-${ACTIVE}.bak}" \
+                     "${WIFI_INIT_CONF_PREVIOUS:-${ACTIVE}.bak.1}"; do
+        is_valid_json "$candidate" || continue
+        jq -e '
+            (.global | type) == "object"
+            and (.mlan0 | type) == "object"
+            and (.mlan1 | type) == "object"
+            and (.mac | type) == "object"
+            and (.wbridge | type) == "object"
+        ' "$candidate" >/dev/null 2>&1 || continue
+        source_json="$candidate"
+        log_msg local0.warn "$LINENO" "invalid active JSON $ACTIVE; snapshot preserved keys from backup: $candidate"
+        return 0
+    done
+    return 1
 }
 
 if ! command -v jq >/dev/null 2>&1; then
