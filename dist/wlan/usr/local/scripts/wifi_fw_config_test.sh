@@ -882,6 +882,70 @@ for _case in empty whitespace two-docs one-object; do
     expect_eq "postinst json_object_ok, $_case: rc" "$_want" "$?"
 done
 
+# ===== 설정 객체 판정의 사본도 모두 lib 의 wifi_json_object_ok 와 같은 jq 호출이다(#542) =====
+# lib 을 source 하지 않는 스크립트 다섯도 postinst 처럼 json_object_ok 사본을 둔다. 사본마다 jq 호출이
+# 하나이고 lib 과 바이트 단위로 같으며 그 프로그램을 함수 밖에 다시 적지 않는지 본다. dist/wlan 에서
+# 그 프로그램이 나오는 파일은 lib·postinst·이 다섯뿐이어야 한다(새 사본은 OBJ_COPIES 에 넣어야 한다).
+DIST_WLAN=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
+OBJ_COPIES="usr/local/scripts/wifi_acl.sh usr/local/scripts/wifi_cal_backup.sh
+usr/local/scripts/wifi_conf_preserve.sh usr/local/scripts/wifi_config_backup.sh
+usr/local/scripts/wifi_factory_reset_lib.sh"
+for _copy in $OBJ_COPIES; do
+    _call=$(jq_call_of "$DIST_WLAN/$_copy" json_object_ok)
+    expect_eq "$_copy json_object_ok: one jq call" 1 "$(printf '%s\n' "$_call" | grep -c '^jq ')"
+    [ -n "$_lib_call" ] && [ "$_call" = "$_lib_call" ] \
+        && pass "$_copy json_object_ok uses the jq call of wifi_json_object_ok byte for byte" \
+        || fail "$_copy json_object_ok uses the jq call of wifi_json_object_ok byte for byte (lib: $_lib_call; copy: $_call)"
+    expect_eq "$_copy writes the object-check jq program only in json_object_ok" 1 \
+        "$(grep -cF -- "$_prog" "$DIST_WLAN/$_copy")"
+done
+expect_eq "lib writes the object-check jq program only in wifi_json_object_ok" 1 \
+    "$(grep -cF -- "$_prog" "$SCRIPT_DIR/wifi_init_config_lib.sh")"
+expect_eq "dist/wlan files that write the object-check jq program" \
+    "$(printf '%s\n' DEBIAN/postinst usr/local/scripts/wifi_init_config_lib.sh $OBJ_COPIES | LC_ALL=C sort)" \
+    "$(cd "$DIST_WLAN" && grep -rlF --exclude='*_test.sh' --exclude-dir=tests -- "$_prog" . \
+        | sed 's#^\./##' | LC_ALL=C sort)"
+# 이 파일들에 jq 종료 코드만 보는 옛 유효성 게이트(`jq empty`·`jq -e .`·`jq -e 'type == "object"'`)가
+# 다시 생기면 실패한다. 주석 줄은 보지 않는다. 허용 목록은 logger update_policy 의 `jq empty` 하나다
+# (빈 렌더 결과는 바로 뒤 wifi_json_object_ok 가 막는다, #536).
+_old_gates=$(cd "$DIST_WLAN" && for _f in DEBIAN/postinst usr/local/scripts/wifi_init_config_lib.sh \
+        usr/local/scripts/wifi_logger_control.sh $OBJ_COPIES; do
+    awk -v f="$_f" '!/^[[:space:]]*#/ && /jq empty|jq -e ["'\'']?\.["'\'']?([[:space:]]|$)|jq -e '\''type == "object"'\''/ {
+        sub(/^[[:space:]]+/, ""); print f ": " $0 }' "$_f"
+done)
+expect_eq "object-check files have no jq exit-code-only validity gate outside the allow-list" \
+    'usr/local/scripts/wifi_logger_control.sh: jq empty "$JSON" 2>/dev/null || {' "$_old_gates"
+
+# ===== wifi_acl.sh apply 는 빈·공백·문서 두 개 설정에서 규칙을 그대로 두고 1 로 끝난다(#542) =====
+# 예전 게이트(`jq -e .`)는 그 입력을 통과시켜(빈·공백은 jq 1.6, 문서 두 개는 두 버전) enabled 를 false 로
+# 읽고 적용 중인 nft 테이블을 지웠다. nft 대역은 호출 인자를 기록한다. 깨진 JSON 은 예전부터 malformed
+# 경로였고(보존 확인), 정상 설정이 nft 를 부르는 경우가 대역의 양성 대조다.
+ACL_DIR="$WORK/acl"
+mkdir -p "$ACL_DIR/bin"
+printf '#!/bin/sh\nexit 0\n' > "$ACL_DIR/bin/logger"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$ACL_NFT_CALLS"\ncat >/dev/null\nexit 0\n' > "$ACL_DIR/nft"
+chmod +x "$ACL_DIR/bin/logger" "$ACL_DIR/nft"
+acl_apply() {
+    : > "$ACL_DIR/nft.calls"
+    PATH="$ACL_DIR/bin:$PATH" WIFI_INIT_CONF_JSON="$ACL_DIR/conf.json" WIFI_ACL_NFT="$ACL_DIR/nft" \
+        ACL_NFT_CALLS="$ACL_DIR/nft.calls" bash "$SCRIPT_DIR/wifi_acl.sh" apply 2> "$ACL_DIR/stderr"
+}
+for _case in broken empty whitespace two-docs; do
+    case "$_case" in
+        broken) printf '{' > "$ACL_DIR/conf.json" ;;
+        empty) : > "$ACL_DIR/conf.json" ;;
+        whitespace) printf '  \n' > "$ACL_DIR/conf.json" ;;
+        two-docs) printf '{"mgmt_acl":{"enabled":false}}\n{"mgmt_acl":{"enabled":false}}\n' > "$ACL_DIR/conf.json" ;;
+    esac
+    acl_apply
+    expect_eq "wifi_acl apply, $_case config: rc 1, nft untouched, malformed logged" "1 0 1" \
+        "$? $(wc -l < "$ACL_DIR/nft.calls") $(grep -c 'parse failed (malformed) - rules unchanged' "$ACL_DIR/stderr")"
+done
+printf '{"mgmt_acl":{"enabled":false}}\n' > "$ACL_DIR/conf.json"
+acl_apply
+expect_eq "wifi_acl apply, valid disabled config: rc 0, clears its table once" "0 -f -" \
+    "$? $(cat "$ACL_DIR/nft.calls")"
+
 # ===== 실제 설치 순서(json_merge → 세 마이그레이션)에서도 재설치가 쓰지도 기록하지도 않는다(#507) =====
 # 위 경우들은 json_merge 를 거치지 않는다. postinst 는 json_merge 로 템플릿을 설치본에 깊게 병합한 뒤
 # 마이그레이션을 부르므로, 템플릿이 마이그레이션이 지우는 키를 가지면 병합이 매번 되살리고

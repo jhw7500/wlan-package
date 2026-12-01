@@ -199,6 +199,16 @@ FACTORY_CAL_BACKUP_SH="$SCRIPT_DIR/wifi_cal_backup.sh"
 printf '{bad json\n' > "$WORK/invalid.json"
 expect_rc "invalid template rejected" 1 factory_preflight "$WORK/invalid.json" "$(dirname "$ACTIVE")"
 expect_eq "invalid template keeps active" '{"old":true}' "$(cat "$ACTIVE")"
+# 공백·문서 두 개(정상 템플릿 두 벌)도 템플릿이 아니다 — 예전 `jq -e` 구조 검사는 마지막 문서만 봐
+# 그것들을 통과시켰다(공백은 jq 1.6). 빈 파일은 예전부터 `[ -s ]` 가 막았다(#542).
+: > "$WORK/empty.json"
+printf '  \n' > "$WORK/whitespace.json"
+cat "$TEMPLATE" "$TEMPLATE" > "$WORK/two-docs.json"
+for _bad in empty whitespace two-docs; do
+    expect_rc "$_bad template rejected by the template check" 1 _factory_template_valid "$WORK/$_bad.json"
+    expect_rc "$_bad template rejected by preflight" 1 factory_preflight "$WORK/$_bad.json" "$(dirname "$ACTIVE")"
+done
+expect_eq "rejected templates keep active" '{"old":true}' "$(cat "$ACTIVE")"
 
 FACTORY_BOARD_CONFIG_SH="$BIN/board-fail"
 expect_rc "missing or failed board helper rejects stage" 1 factory_stage_config "$TEMPLATE" "$STAGED" "$SNAPSHOT"

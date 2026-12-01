@@ -995,6 +995,27 @@ for _template in "$WPA_TEMPLATE0" "$WPA_TEMPLATE1"; do
 done
 
 echo ""
+echo "=== wifi_init_conf_status: JSON 객체 하나만 읽을 수 있는 설정이다 (#542) ==="
+# 빈·공백·문서 두 개는 `jq empty` 를 통과해 0(읽을 수 있음)이었고, 호출자가 키 부재 기본값을 적용했다.
+_cs_tmpd=$(mktemp -d)
+conf_status_of() {
+    local rc=0
+    wifi_init_conf_status "$1" || rc=$?
+    printf '%s' "$rc"
+}
+printf '{"mlan0":{}}\n' > "$_cs_tmpd/one.json"
+printf '{"mlan0":' > "$_cs_tmpd/broken.json"
+: > "$_cs_tmpd/empty.json"
+printf '  \n' > "$_cs_tmpd/whitespace.json"
+printf '{"mlan0":{}}\n{"mlan0":{}}\n' > "$_cs_tmpd/two-docs.json"
+expect_equal "conf status: one object is readable" "$(conf_status_of "$_cs_tmpd/one.json")" "0"
+expect_equal "conf status: missing file" "$(conf_status_of "$_cs_tmpd/missing.json")" "1"
+for _cs in broken empty whitespace two-docs; do
+    expect_equal "conf status: $_cs config is unreadable" "$(conf_status_of "$_cs_tmpd/$_cs.json")" "3"
+done
+rm -rf "$_cs_tmpd"
+
+echo ""
 echo "=== wpa_supplicant scan_res_valid_for_connect ==="
 _sv_tmpd=$(mktemp -d)
 
@@ -1018,6 +1039,16 @@ for _sv_bad in 3601 -1 12.5 '"180"' true; do
 done
 printf '{"mlan0":' > "$_sv_tmpd/conf.json"
 expect_equal "scan validity reports unreadable config" "$(sv_resolve mlan0)" " rc=1"
+# 빈·공백·문서 두 개도 읽기 실패다 — 예전에는 빈 값(또는 두 줄)을 0 으로 내 conf 에 그대로 적혔다(#542).
+for _sv_bad in empty whitespace two-docs; do
+    case "$_sv_bad" in
+        empty) : > "$_sv_tmpd/conf.json" ;;
+        whitespace) printf '  \n' > "$_sv_tmpd/conf.json" ;;
+        two-docs) printf '{"mlan0":{"wpa_supplicant":{"scan_res_valid_for_connect":30}}}\n{}\n' \
+            > "$_sv_tmpd/conf.json" ;;
+    esac
+    expect_equal "scan validity reports $_sv_bad config as unreadable" "$(sv_resolve mlan0)" " rc=1"
+done
 rm -f "$_sv_tmpd/conf.json"
 expect_equal "scan validity reports missing config" "$(sv_resolve mlan0)" " rc=1"
 
