@@ -51,6 +51,7 @@ CMD_TIMEOUT_SEC=5
 # 바꿀 수 없게 그냥 대입한다 — 실기에서 우연히 남은 변수가 다른 파일을 가리키지 않도록.
 LINK_JSON_DIR="/var/log/cantops/json"
 WIFI_INIT_CONF="/usr/local/etc/wifi_init_conf.json"
+ROAM_LOG_SOURCE="/var/log/cantops/logger.log"
 
 # 복원에 필요한 상태는 **전역**이어야 한다. EXIT 트랩은 main 이 반환한 뒤 최상위
 # 스코프에서 돌기 때문에, main 의 local 을 참조하면 `set -u` 가 복원을 중단시킨다
@@ -300,8 +301,16 @@ main() {
         exit 72
     }
 
+    # 복원이 되돌릴 원래 DIFF_TH 다. `wifi roam diff` 가 받는 값(0..30 정수, 같은 검사)이 아니면
+    # 복원이 거부돼 시험값이 설정에 남으므로, 트랩을 걸기 전에 멈춘다(#537).
+    local orig_diff
+    orig_diff="$(jq -r --arg i "$IFACE" '.[$i].roaming.DIFF_TH' "$conf" 2>/dev/null)" || orig_diff=""
+    if ! { [[ "$orig_diff" =~ ^[0-9]+$ ]] && [ "$orig_diff" -le 30 ] 2>/dev/null; }; then
+        echo "cannot read the original ${IFACE} DIFF_TH (0..30) from $conf (got '${orig_diff:0:40}') — 복원할 값이 없어 시작하지 않는다" >&2
+        exit 74
+    fi
     RESTORE_UNIT="$unit"
-    RESTORE_ORIG_DIFF="$(jq -r --arg i "$IFACE" '.[$i].roaming.DIFF_TH' "$conf")"
+    RESTORE_ORIG_DIFF="$orig_diff"
     RESTORE_WAS_ACTIVE=0; systemctl is-active --quiet "$unit" && RESTORE_WAS_ACTIVE=1
 
     # EXIT 만으로는 ssh 절단(SIGHUP)·외부 종료(SIGTERM)에서 복원이 돌지 않는다.
@@ -324,6 +333,11 @@ main() {
             wpa enable_network all >/dev/null 2>&1 || true
             cur="$(status_field bssid)"
             echo "seeded: bssid=$cur"
+            # 이동하지 못했으면 전환이 없는 것이 정상인 상태로 구간이 돈다 — 사전조건을 다시 본다(#537).
+            if scan_candidates | current_is_strongest "$cur"; then
+                echo "!! seed-weak 이동 뒤에도 현재 AP($cur)가 최강이다 — 구간을 돌리지 않고 복원한다" >&2 || true
+                exit 69
+            fi
         else
             echo "!! 현재 AP 가 최강이라 전환이 일어나지 않는 것이 정상이다." >&2
             echo "   --seed-weak 로 약한 AP 로 이동한 뒤 실행하라." >&2
@@ -351,14 +365,16 @@ main() {
 
         to_b=""
         for ((i = 1; i <= hold; i++)); do
+            # 남은 구간을 버린 실행은 완주와 구분되게 0 이 아닌 코드로 끝낸다. 복원이 실패하면
+            # 복원 쪽 70 이 이 코드를 덮는다(#537).
             if [ "$(date +%s)" -ge "$deadline" ]; then
                 echo "!! deadline exceeded — 남은 구간을 중단하고 복원한다" >&2 || true
-                return 0
+                exit 73
             fi
             if ! harness_session_alive "$HARNESS_PARENT"; then
                 rlog "parent $HARNESS_PARENT gone — 조기 복원"
                 echo "!! 실행 세션이 사라졌다 — 남은 구간을 중단하고 복원한다" >&2 || true
-                return 0
+                exit 73
             fi
             sleep 1
             # 읽지 못한 BSSID(미연결 등으로 빈 값)는 전환이 아니다(#528). 판정은 마지막으로
@@ -386,8 +402,18 @@ main() {
     if [ -n "$ARTIFACT" ]; then
         # 자격증명·원본 설정은 남기지 않는다 — 판정에 필요한 사실만.
         mkdir -p "$ARTIFACT"
-        grep -a ROAM /var/log/cantops/logger.log 2>/dev/null | tail -200 > "$ARTIFACT/roam.log" || true
-        echo "artifact: $ARTIFACT/roam.log"
+        # 로그를 못 읽었거나 ROAM 줄이 없으면 빈 파일을 결과물로 알리지 않는다(#537).
+        rm -f "$ARTIFACT/roam.log"
+        if [ ! -r "$ROAM_LOG_SOURCE" ]; then
+            echo "!! cannot read $ROAM_LOG_SOURCE — roam.log not written" >&2
+        elif grep -a ROAM "$ROAM_LOG_SOURCE" | tail -200 > "$ARTIFACT/roam.log.tmp" \
+                && [ -s "$ARTIFACT/roam.log.tmp" ]; then
+            mv "$ARTIFACT/roam.log.tmp" "$ARTIFACT/roam.log"
+            echo "artifact: $ARTIFACT/roam.log"
+        else
+            echo "!! no ROAM lines collected from $ROAM_LOG_SOURCE — roam.log not written" >&2
+        fi
+        rm -f "$ARTIFACT/roam.log.tmp"
     fi
 }
 
