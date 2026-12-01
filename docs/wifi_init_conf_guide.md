@@ -1376,9 +1376,11 @@ read-back이 불가한 드라이버에서는 같은 검증에 걸려 결국 실�
 > **⚠️ 어댑터 단위 상태**: `user_htstream`은 라디오(어댑터) 하나의 상태다. antcfg와 같은
 > last-wins 함정이 있어 mlan1은 비활성을 유지한다(제품 불변식이 검사).
 
-> **적용 순서**: 패키지 드라이버 f0e2118 부터 이후의 `antcfg <mask>` SET 은 이 값을 바꾸지 않는다
-> (wlan-driver-v2#133). FW reload 뒤의 intent 는 재지 않았다. 적용 순서는 그대로 antcfg(물리) →
-> antcfgnss(광고)다.
+> **⚠️ FW reload**: 패키지 드라이버 f0e2118 부터 이후의 `antcfg <mask>` SET 은 이 값을 바꾸지 않는다
+> (wlan-driver-v2#133). 그러나 FW reload 는 GET_HW_SPEC 응답에서 intent 를 하드웨어 기본값으로
+> 되돌린다(드라이버 `wlan_ret_get_hw_spec`, 7ed1efd 와 f0e2118 모두. 코드 기준이고 보드에서는 재지 않았다).
+> 제품 스크립트에는 FW reload 뒤 antcfgnss 를 다시 거는 경로가 없어, 이 값은 다음 `wifi_init` 시작 때
+> 다시 걸린다. 적용 순서는 그대로 antcfg(물리) → antcfgnss(광고)다.
 
 **CLI**(`wifi.sh`): §11.4b `antcfg` 와 같이 JSON 만 원자 기록하고, 적용은 다음 `wifi_init`
 시작의 association 전이다.

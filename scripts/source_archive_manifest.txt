@@ -684,14 +684,18 @@ wlan-opc/opcd/systemd_notify.c
 wlan-opc/opcd/systemd_notify.h
 wlan-opc/opcd/tests/Makefile
 wlan-opc/opcd/tests/test_chan_encode.c
+wlan-opc/opcd/tests/test_devinfo_cfg.c
+wlan-opc/opcd/tests/test_essid_marker.c
 wlan-opc/opcd/tests/test_fault_probe.c
 wlan-opc/opcd/tests/test_freq_source.c
 wlan-opc/opcd/tests/test_handler.c
 wlan-opc/opcd/tests/test_inventory.c
 wlan-opc/opcd/tests/test_ip_iface.c
+wlan-opc/opcd/tests/test_iplist.c
 wlan-opc/opcd/tests/test_json_util.c
 wlan-opc/opcd/tests/test_nl80211_parse.c
 wlan-opc/opcd/tests/test_ntp_parse.c
+wlan-opc/opcd/tests/test_nxp_ap_disconnect.c
 wlan-opc/opcd/tests/test_opcd_log.c
 wlan-opc/opcd/tests/test_persist_admission.c
 wlan-opc/opcd/tests/test_persist_failure.c
@@ -699,6 +703,7 @@ wlan-opc/opcd/tests/test_platform_nxp_radio.c
 wlan-opc/opcd/tests/test_reset_cause.c
 wlan-opc/opcd/tests/test_roam_datagram.c
 wlan-opc/opcd/tests/test_roam_notify_conf.c
+wlan-opc/opcd/tests/test_route_lookup.c
 wlan-opc/opcd/tests/test_snapshot.c
 wlan-opc/opcd/tests/test_store_async.c
 wlan-opc/opcd/tests/test_store_atomic.c
