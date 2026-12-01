@@ -66,6 +66,8 @@ IFACE=mlan
 NUM=""
 WPA_CONF_DIR="${WPA_CONF_DIR:-/etc/wpa_supplicant}"
 WIFI_RUN_DIR="${WIFI_RUN_DIR:-/run/wifi}"
+# 미커밋 radio stage(mode/bw) 디렉터리. 제품은 /tmp(재부팅 때 소멸), 시험은 자기 디렉터리를 지정한다(#543).
+WIFI_RADIO_PENDING_DIR="${WIFI_RADIO_PENDING_DIR:-/tmp}"
 # OPC ChangeIp 가 바꾼 ESSID 를 재부팅 때 되돌리기 위한 표식(wlan-opc#161, opcd essid_marker.h).
 # 운영자가 mlan0 의 SSID 를 영구 변경(ssid/connect <ssid>)하면 지워 ChangeIp 체인을 끝낸다(#362).
 OPC_ESSID_MARKER="${OPC_ESSID_MARKER:-/usr/local/opc/etc/changeip_essid.restore}"
@@ -2280,7 +2282,7 @@ connect_prescan_stop() {
 # 미커밋 stage는 재부팅 시 자동 소멸 (mcstier 마커와 동일한 /tmp 관례) —
 # 검증 안 된 설정이 부팅 재적용 경로에 들어가 기기가 고립되는 것을 방지.
 radio_pending_path() {
-    echo "/tmp/.radio_pending_${1}.${2}"
+    echo "${WIFI_RADIO_PENDING_DIR}/.radio_pending_${1}.${2}"
 }
 
 radio_stage_set() { # $1 iface, $2 key, $3 value

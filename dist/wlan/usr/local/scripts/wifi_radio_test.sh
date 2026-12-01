@@ -11,14 +11,18 @@ kill_stub_daemons() {
   [ -f "$TD/daemon.pids" ] || return 0
   while read -r p; do kill "$p" 2>/dev/null; done < "$TD/daemon.pids"
 }
-trap 'kill_stub_daemons; rm -rf "$TD" /tmp/.radio_pending_mlan0.* /tmp/.radio_pending_mlan1.*' EXIT
+trap 'kill_stub_daemons; rm -rf "$TD"' EXIT
 STUB="$TD/bin"
 export STATE_DIR="$TD/state"
 export CALL_LOG="$TD/calls.log"
 export WIFI_RUN_DIR="$TD/run"
+# radio stage 를 이 실행의 디렉터리에 둔다. 공유 /tmp/.radio_pending_* 는 다른 실행·보드의
+# staged 값이라 만들거나 지우지 않는다(#543).
+export WIFI_RADIO_PENDING_DIR="$TD/pending"
+PD="$WIFI_RADIO_PENDING_DIR"
 # wpa_cli -a 데몬 스텁이 PID 를 남기는 곳(남은 데몬 확인·정리용, #513)
 export DAEMON_PIDS="$TD/daemon.pids"
-mkdir -p "$STUB" "$STATE_DIR"
+mkdir -p "$STUB" "$STATE_DIR" "$PD"
 # 11axcfg GET 기본 레코드(2026-11-28 보드 1 실측, 5 GHz, PHY byte0 0x04 = 40/80 MHz) — #510
 export HE_ORIG='02 ff 00 19 00 23 03 08 00 02 00 00 04 30 72 c9 fd 01 a0 0a 00 3d 00 f0 ff f0 ff a1 ff 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00'
 
@@ -202,13 +206,13 @@ check() { # desc expected_rc actual_rc [extra_cond]
 fresh_json() {
   export WIFI_INIT_CONF_JSON="$TD/conf.json"
   echo '{"mlan0":{},"mlan1":{},"global":{}}' > "$WIFI_INIT_CONF_JSON"
-  rm -f "$STATE_DIR"/* "$CALL_LOG" /tmp/.radio_pending_mlan0.* /tmp/.radio_pending_mlan1.*
+  rm -f "$STATE_DIR"/* "$CALL_LOG" "$PD"/.radio_pending_mlan0.* "$PD"/.radio_pending_mlan1.*
 }
 
 # T1: mode SET 정상
 fresh_json
 bash "$WIFI_SH" 0 mode ac >/dev/null 2>&1; rc=$?
-v=$(cat /tmp/.radio_pending_mlan0.mode 2>/dev/null)
+v=$(cat "$PD/.radio_pending_mlan0.mode" 2>/dev/null)
 j=$(jq -r '.mlan0.radio.mode // "none"' "$WIFI_INIT_CONF_JSON")
 [ "$v" = "ac" ] && [ "$j" = "none" ]; check "T1 mode ac staged (not committed)" 0 "$rc" $?
 
@@ -223,7 +227,7 @@ bash "$WIFI_SH" 1 mode ax >/dev/null 2>&1; check "T3 mlan1 ax → 2" 2 $?
 # T4: bw SET 정상
 fresh_json
 bash "$WIFI_SH" 1 bw 40 >/dev/null 2>&1; rc=$?
-v=$(cat /tmp/.radio_pending_mlan1.bw 2>/dev/null)
+v=$(cat "$PD/.radio_pending_mlan1.bw" 2>/dev/null)
 [ "$v" = "40" ]; check "T4 bw 40 staged" 0 "$rc" $?
 
 # T5: bw 잘못된 값 → 2
@@ -245,7 +249,7 @@ grep -q "htcapinfo 0x05c20000" "$CALL_LOG" && \
   ! grep -q "tx_omi" "$CALL_LOG" && \
   ! grep -q "disconnect" "$CALL_LOG" && \
   [ "$(jq -r '.mlan0.radio.bw' "$WIFI_INIT_CONF_JSON")" = "40" ] && \
-  [ ! -f /tmp/.radio_pending_mlan0.bw ]
+  [ ! -f "$PD/.radio_pending_mlan0.bw" ]
 check "T7 bw40 bw-only → reassoc+cap, no omi/disconnect" 0 "$rc" $?
 
 # T8: 성공 경로 (mode ac + bw 40, bandcfg 2회 실패 후 성공)
@@ -278,7 +282,7 @@ echo SCANNING > "$STATE_DIR/wpa_state"
 bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
 grep -q "bandcfg 0x35f" "$CALL_LOG" && \
   [ "$(jq -r '.mlan0.radio.mode // "none"' "$WIFI_INIT_CONF_JSON")" = "none" ] && \
-  [ -f /tmp/.radio_pending_mlan0.mode ]
+  [ -f "$PD/.radio_pending_mlan0.mode" ]
 check "T10 assoc timeout → 8 + rollback + no-commit" 8 "$rc" $?
 
 # T11: wpa_cli disconnect 실패 → 7
@@ -362,13 +366,13 @@ check "T19b empty iface STANDARD falls through to global (display)" 0 0 $?
 # T20: 대문자 입력 정규화 (bw AUTO)
 fresh_json
 bash "$WIFI_SH" 0 bw AUTO >/dev/null 2>&1; rc=$?
-v=$(cat /tmp/.radio_pending_mlan0.bw 2>/dev/null)
+v=$(cat "$PD/.radio_pending_mlan0.bw" 2>/dev/null)
 [ "$v" = "auto" ]; check "T20 bw AUTO → auto staged" 0 "$rc" $?
 
 # T21: mode GET 대문자 → GET 동작 (exit 0, 저장 없음)
 fresh_json
 bash "$WIFI_SH" 0 mode GET >/dev/null 2>&1; rc=$?
-[ ! -f /tmp/.radio_pending_mlan0.mode ]; check "T21 mode GET uppercase" 0 "$rc" $?
+[ ! -f "$PD/.radio_pending_mlan0.mode" ]; check "T21 mode GET uppercase" 0 "$rc" $?
 
 # T22: standard 하향 시 radio.mode 초과 경고
 fresh_json
@@ -474,7 +478,7 @@ fresh_json
 bash "$WIFI_SH" 0 mode ac >/dev/null 2>&1
 bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
 bash "$WIFI_SH" 0 radio-discard >/dev/null 2>&1; rc=$?
-[ ! -f /tmp/.radio_pending_mlan0.mode ] && [ ! -f /tmp/.radio_pending_mlan0.bw ]
+[ ! -f "$PD/.radio_pending_mlan0.mode" ] && [ ! -f "$PD/.radio_pending_mlan0.bw" ]
 check "T35 radio-discard clears staged" 0 "$rc" $?
 
 # T36: staged가 committed를 override + 성공 시 commit 갱신
@@ -485,7 +489,7 @@ bash "$WIFI_SH" 0 mode ac >/dev/null 2>&1
 bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
 grep -q "bandcfg 0x5F" "$CALL_LOG" && \
   [ "$(jq -r '.mlan0.radio.mode' "$WIFI_INIT_CONF_JSON")" = "ac" ] && \
-  [ ! -f /tmp/.radio_pending_mlan0.mode ]
+  [ ! -f "$PD/.radio_pending_mlan0.mode" ]
 check "T36 staged overrides committed + commit" 0 "$rc" $?
 
 # T38: committed만 있고 staged 없음 → 재적용 동작 (commit 변화 없음)
@@ -505,7 +509,7 @@ bash "$WIFI_SH" 0 mode ac >/dev/null 2>&1
 touch "$STATE_DIR/reconn_fail"
 : > "$CALL_LOG"
 bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
-grep -q "bandcfg 0x35f" "$CALL_LOG" && [ -f /tmp/.radio_pending_mlan0.mode ]
+grep -q "bandcfg 0x35f" "$CALL_LOG" && [ -f "$PD/.radio_pending_mlan0.mode" ]
 check "T39 reconnect fail → 7 + rollback" 7 "$rc" $?
 
 # ===== 재설계(reassoc/default) 테스트 =====
@@ -515,7 +519,7 @@ bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
 touch "$STATE_DIR/reassoc_fail"
 : > "$CALL_LOG"
 bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
-! grep -q "disconnect" "$CALL_LOG" && [ -f /tmp/.radio_pending_mlan0.bw ]
+! grep -q "disconnect" "$CALL_LOG" && [ -f "$PD/.radio_pending_mlan0.bw" ]
 check "T40 bw-only reassoc fail → 7 + staged kept" 7 "$rc" $?
 
 # T41: bw default → cap 80 적용 + reassoc + radio.bw 삭제(commit 아님)
@@ -532,7 +536,7 @@ check "T41 bw default → cap80+reassoc+radio.bw deleted" 0 "$rc" $?
 # T42: bw default 입력 검증 (stage 성공)
 fresh_json
 bash "$WIFI_SH" 0 bw default >/dev/null 2>&1; rc=$?
-[ "$(cat /tmp/.radio_pending_mlan0.bw 2>/dev/null)" = "default" ]
+[ "$(cat "$PD/.radio_pending_mlan0.bw" 2>/dev/null)" = "default" ]
 check "T42 bw default staged" 0 "$rc" $?
 
 # T43: mode+bw 동시 stage → mode 경로(disconnect), bw도 cap 적용
@@ -674,7 +678,7 @@ bash "$WIFI_SH" 0 bw 20 >/dev/null 2>&1
 touch "$STATE_DIR/he_set_fail"
 : > "$CALL_LOG"
 bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
-grep -q "htcapinfo 0x05c20000 1" "$CALL_LOG" && [ "$(cat "$STATE_DIR/he")" = "$HE_ORIG" ] && [ -f /tmp/.radio_pending_mlan0.bw ]
+grep -q "htcapinfo 0x05c20000 1" "$CALL_LOG" && [ "$(cat "$STATE_DIR/he")" = "$HE_ORIG" ] && [ -f "$PD/.radio_pending_mlan0.bw" ]
 check "T56 HE SET fail → 12 + rollback" 12 "$rc" $?
 
 # T57: mlan1 + bw 20 → 11axcfg 를 부르지 않는다(mlan1 은 ax 미지원)
@@ -736,7 +740,7 @@ touch "$STATE_DIR/no_reassoc_event"
 : > "$CALL_LOG"
 out=$(bash "$WIFI_SH" 0 radio-apply 2 2>&1); rc=$?
 [ "$(jq -r '.mlan0.radio.bw // "none"' "$WIFI_INIT_CONF_JSON")" = "none" ] && \
-  [ -f /tmp/.radio_pending_mlan0.bw ] && \
+  [ -f "$PD/.radio_pending_mlan0.bw" ] && \
   grep -q "mlanutl mlan0 htcapinfo 0x05c20000 1" "$CALL_LOG" && \
   [ "$(grep -c "wpa_cli -i mlan0 reassociate" "$CALL_LOG")" = 2 ] && \
   printf '%s' "$out" | grep -q "no new association" && \
@@ -787,7 +791,7 @@ echo ASSOCIATING > "$STATE_DIR/wpa_state"
 bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
 ! grep -q "mlanutl mlan0 htcapinfo 0x05c20000$" "$CALL_LOG" && \
   ! grep -q "reassociate" "$CALL_LOG" && \
-  [ -f /tmp/.radio_pending_mlan0.bw ]
+  [ -f "$PD/.radio_pending_mlan0.bw" ]
 check "T64 association in progress → 8, no cap change, no reassociate" 8 "$rc" $?
 
 # T65: 연결 안 된 상태(SCANNING)에서 결합이 안 되면 지금처럼 8, 롤백, 미저장, staged 유지(보존 시험)
@@ -798,7 +802,7 @@ echo SCANNING > "$STATE_DIR/wpa_state"; touch "$STATE_DIR/no_reassoc_event"
 bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
 grep -q "mlanutl mlan0 htcapinfo 0x05c20000 1" "$CALL_LOG" && \
   [ "$(jq -r '.mlan0.radio.bw // "none"' "$WIFI_INIT_CONF_JSON")" = "none" ] && \
-  [ -f /tmp/.radio_pending_mlan0.bw ] && \
+  [ -f "$PD/.radio_pending_mlan0.bw" ] && \
   no_stray_daemon
 check "T65 not connected → 8 + rollback + no commit (preserved)" 8 "$rc" $?
 
@@ -811,7 +815,7 @@ bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
 ! grep -q "wpa_cli -i mlan0 reassociate" "$CALL_LOG" || \
   [ "$(grep -c "wpa_cli -i mlan0 reassociate" "$CALL_LOG")" = 1 ]
 cond1=$?
-grep -q "mlanutl mlan0 htcapinfo 0x05c20000 1" "$CALL_LOG" && [ -f /tmp/.radio_pending_mlan0.bw ] && [ "$cond1" = 0 ]
+grep -q "mlanutl mlan0 htcapinfo 0x05c20000 1" "$CALL_LOG" && [ -f "$PD/.radio_pending_mlan0.bw" ] && [ "$cond1" = 0 ]
 check "T66 monitor attach fail → 7 + rollback, staged kept" 7 "$rc" $?
 
 # T67: 롤백 때 HE 복원 SET 뒤 GET 을 못 읽으면 '확인 불가' 경고만 남긴다 — '복원 실패' 로 떨어지지 않는다
@@ -837,7 +841,7 @@ echo ASSOCIATING > "$STATE_DIR/wpa_state"; echo 1.2 > "$STATE_DIR/status_delay"
 bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
 ! grep -q "mlanutl mlan0 htcapinfo 0x05c20000$" "$CALL_LOG" && \
   ! grep -q "reassociate" "$CALL_LOG" && \
-  [ -f /tmp/.radio_pending_mlan0.bw ]
+  [ -f "$PD/.radio_pending_mlan0.bw" ]
 check "T68 association in progress + deadline-cut empty status → 8, no cap change, no reassociate" 8 "$rc" $?
 
 # T69: 데몬 잔존 검사는 끝났지만 회수되지 않은 좀비를 남은 데몬으로 세지 않는다
@@ -938,7 +942,7 @@ radio_apply_refused() {
   : > "$CALL_LOG"
   out=$(bash "$WIFI_SH" 0 radio-apply 5 2>&1); rc=$?
   cmp -s "$TD/conf.before" "$WIFI_INIT_CONF_JSON" && \
-    [ "$(cat /tmp/.radio_pending_mlan0.bw 2>/dev/null)" = "40" ] && \
+    [ "$(cat "$PD/.radio_pending_mlan0.bw" 2>/dev/null)" = "40" ] && \
     [ -z "$(find "$TD" -maxdepth 1 -name 'conf.json.tmp*')" ] && \
     printf '%s\n' "$out" | grep -qFx "Error: invalid JSON in $WIFI_INIT_CONF_JSON" && \
     ! printf '%s\n' "$out" | grep -qF 'JSON commit failed' && \
@@ -949,6 +953,21 @@ radio_apply_refused $'{"mlan0":{},"mlan1":{},"global":{}}\n{"mlan0":{},"mlan1":{
   "T76 two-document config"
 radio_apply_refused $'  \n' "T77 whitespace config"
 radio_apply_refused '' "T78 empty config"
+
+# T79: pending 디렉터리는 지정하지 않거나 빈 값이면 제품 경로 /tmp 그대로, 지정하면 그 디렉터리(#543).
+PENDING_DEFS=$(sed -n '/^WIFI_RADIO_PENDING_DIR=/p; /^radio_pending_path() {/,/^}/p' "$WIFI_SH")
+p_unset=$(unset WIFI_RADIO_PENDING_DIR; eval "$PENDING_DEFS"; radio_pending_path mlan0 mode)
+p_empty=$(WIFI_RADIO_PENDING_DIR=''; eval "$PENDING_DEFS"; radio_pending_path mlan0 mode)
+p_set=$(eval "$PENDING_DEFS"; radio_pending_path mlan1 bw)
+[ "$p_unset" = /tmp/.radio_pending_mlan0.mode ] && [ "$p_empty" = /tmp/.radio_pending_mlan0.mode ] && \
+  [ "$p_set" = "$PD/.radio_pending_mlan1.bw" ]
+check "T79 pending dir: unset/empty -> /tmp, set -> that dir" 0 0 $?
+
+# T80: 없는 pending 디렉터리를 지정하면 stage 를 못 써서 9 로 끝난다(다른 곳으로 몰래 돌리지 않는다, #543).
+fresh_json
+out=$(WIFI_RADIO_PENDING_DIR="$TD/missing" bash "$WIFI_SH" 0 mode ac 2>&1); rc=$?
+[ ! -e "$TD/missing" ] && printf '%s\n' "$out" | grep -qF 'stage write failed'
+check "T80 missing pending dir: stage write failed, 9" 9 "$rc" $?
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

@@ -32,6 +32,10 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **소스 아카이브(`wlan-package.tar`)에 opcd 소스 8개와 시험 소스 5개를 더한다**(SemVer patch)
   - `wlan-opc/opcd/` 의 `devinfo_cfg`·`essid_marker`·`iplist_text`·`route_lookup` `.c/.h` 가 목록에 없었다. 목록의 파일만으로는 opcd 가 `essid_marker.h` 를 찾지 못해 빌드되지 않았다.
   - 같은 이유로 `wlan-opc/opcd/tests/` 의 `test_devinfo_cfg`·`test_essid_marker`·`test_iplist`·`test_nxp_ap_disconnect`·`test_route_lookup` `.c` 도 없어 `make check` 가 돌지 않았다.
+- **`wifi_radio_test.sh` 가 공유 `/tmp/.radio_pending_*` 를 쓰지 않아, 같은 호스트에서 동시에 돌려도 서로 실패시키지 않는다**(#543, SemVer patch)
+  - `wifi.sh` 의 미커밋 radio stage(mode/bw) 디렉터리를 `WIFI_RADIO_PENDING_DIR` 로 바꿀 수 있게 했다. 지정하지 않거나 빈 값이면 지금과 같은 `/tmp` 다(`WIFI_RUN_DIR` 과 같은 방식). 없는 디렉터리를 지정하면 지금처럼 stage 쓰기 실패(종료 코드 9)로 끝난다.
+  - 시험은 `mktemp -d` 아래 자기 디렉터리를 지정하고, 준비 단계와 EXIT 트랩에서 `/tmp/.radio_pending_*` 를 지우지 않는다. 고치기 전에는 같은 호스트의 다른 실행이 쓰던 staged 값(보드에서는 실제 staged 값)을 지워, 바뀐 코드와 무관한 시험이 실행마다 다르게 실패했다.
+- **테스트**: `wifi_radio_test.sh` 에 T79(지정하지 않음·빈 값은 `/tmp`, 지정하면 그 디렉터리)와 T80(없는 디렉터리면 `stage write failed`, 9)을 더했다.
 
 ## 0.8.11 (2026-12-01)
 
