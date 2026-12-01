@@ -182,6 +182,39 @@ else
 fi
 expect_eq "invalid snapshot keeps template" "cts/wifi_mod_para.conf" "$(value_of global MOD_PARA)"
 
+# --- 빈·공백·문서 두 개도 손상이다: save 는 스냅샷을 만들지 않고 apply 는 스냅샷·대상을 거부한다(#542) ---
+# 예전 `jq -e 'type == "object"'` 는 공백(jq 1.6)·문서 두 개를 통과시켰다. 빈 파일은 예전부터 `[ -s ]` 가 막았다.
+for bad in empty whitespace two-docs; do
+    case "$bad" in
+        empty) : > "$WORK/bad.json" ;;
+        whitespace) printf '  \n' > "$WORK/bad.json" ;;
+        two-docs) { template_json; template_json; } > "$WORK/bad.json" ;;
+    esac
+    : > "$LOG"
+    cp "$WORK/bad.json" "$ACTIVE"
+    rm -f "$SNAPSHOT"
+    rc=0
+    run_preserve save "$SNAPSHOT" 2>/dev/null || rc=$?
+    expect_eq "$bad active: save refuses without a snapshot" "1 1 absent" \
+        "$rc $(grep -c 'cannot snapshot preserved keys' "$LOG") $([ -e "$SNAPSHOT" ] && echo present || echo absent)"
+
+    : > "$LOG"
+    template_json > "$ACTIVE"
+    cp "$WORK/bad.json" "$SNAPSHOT"
+    rc=0
+    run_preserve apply "$SNAPSHOT" 2>/dev/null || rc=$?
+    expect_eq "$bad snapshot: apply refuses and keeps template" "1 1 cts/wifi_mod_para.conf" \
+        "$rc $(grep -c 'invalid preserve snapshot' "$LOG") $(value_of global MOD_PARA)"
+
+    : > "$LOG"
+    cp "$WORK/bad.json" "$ACTIVE"
+    jq -n '{global: {STANDARD: "ax"}}' > "$SNAPSHOT"
+    rc=0
+    run_preserve apply "$SNAPSHOT" 2>/dev/null || rc=$?
+    expect_eq "$bad target: apply refuses and leaves it" "1 1 same" \
+        "$rc $(grep -c 'invalid target JSON' "$LOG") $(cmp -s "$WORK/bad.json" "$ACTIVE" && echo same || echo changed)"
+done
+
 # --- 보존 목록 밖의 키는 snapshot에 있어도 되쓰지 않는다 ---
 : > "$LOG"
 template_json > "$ACTIVE"

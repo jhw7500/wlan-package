@@ -60,10 +60,17 @@ log_msg() {
     "$LOGGER_BIN" -p "$priority" "[$tag:$line] $*" || true
 }
 
+# 설정이 JSON 객체 하나인지. wifi_init_config_lib.sh 의 wifi_json_object_ok 와 같은 jq 호출이다
+# (이 스크립트는 lib 을 source 하지 않는다 — 같은지는 wifi_fw_config_test.sh 가 본다, #542).
+# `jq -e 'type == "object"'` 는 공백(jq 1.6)·문서 두 개를 통과시킨다.
+json_object_ok() {
+    jq -s -e 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1
+}
+
 is_valid_json() {
     local path="$1"
     [ -s "$path" ] || return 1
-    jq -e 'type == "object"' "$path" >/dev/null 2>&1
+    json_object_ok "$path"
 }
 
 # 값이 가리키는 파일이 실제로 있는지. MOD_PARA와 CAL_DATA_CFG는 /lib/firmware 기준

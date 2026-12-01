@@ -244,5 +244,32 @@ expect "reset seeds unselected package-name CAL backup from baseline" \
 expect "reset removes unselected package-name CAL marker" \
     test ! -e "$CTS/WlanCalData_ext.conf.user-cal"
 
+# 빈·공백·문서 두 개 JSON 에서는 선택을 읽을 수 없다: protect·reset 이 거부하고 reset 은 표식된 사용자
+# CAL·.bak·marker 를 지우지 않는다(#542). 예전 `jq -e 'type == "object"'` 는 빈·공백(jq 1.6)·문서
+# 두 개를 통과시켜 아무것도 선택되지 않은 것으로 읽고 그것들을 지웠다(위 "reset removes unselected
+# custom ..." 가 지우는 경로의 양성 대조다).
+for bad in empty whitespace two-docs; do
+    cal_data B2 > "$CTS/keep-on-bad-json.conf"
+    run_cal mark "$CTS/keep-on-bad-json.conf"
+    case "$bad" in
+        empty) : > "$JSON" ;;
+        whitespace) printf '  \n' > "$JSON" ;;
+        two-docs) printf '{"global":{"CAL_DATA_CFG":""}}\n{"global":{"CAL_DATA_CFG":""}}\n' > "$JSON" ;;
+    esac
+    if run_cal protect; then
+        expect "protect refuses $bad JSON" false
+    else
+        expect "protect refuses $bad JSON" true
+    fi
+    if run_cal reset; then
+        expect "reset refuses $bad JSON" false
+    else
+        expect "reset refuses $bad JSON" true
+    fi
+    expect "reset with $bad JSON keeps the marked calibration, backup and marker" \
+        test -s "$CTS/keep-on-bad-json.conf" -a -s "$CTS/keep-on-bad-json.conf.bak" \
+            -a -s "$CTS/keep-on-bad-json.conf.user-cal"
+done
+
 printf '\nResult: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

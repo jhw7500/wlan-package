@@ -141,9 +141,17 @@ _factory_apply_topology_profile() {
     rm -f -- "$candidate"
 }
 
+# 설정이 JSON 객체 하나인지. wifi_init_config_lib.sh 의 wifi_json_object_ok 와 같은 jq 호출이다
+# (이 lib 은 그것을 source 하지 않는다 — 같은지는 wifi_fw_config_test.sh 가 본다, #542).
+# 아래 구조 검사의 `jq -e` 는 마지막 문서만 보므로 공백(jq 1.6)·문서 두 개를 통과시킨다.
+json_object_ok() {
+    jq -s -e 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1
+}
+
 _factory_template_valid() {
     local path="$1"
     [ -s "$path" ] || return 1
+    json_object_ok "$path" || return 1
     jq -e '
         type == "object"
         and (.global | type) == "object"
