@@ -709,11 +709,11 @@ PI_LIB_PATH=/usr/local/scripts/wifi_fw_config_lib.sh
 pi_fn() {
     awk -v head="$1() {" '$0 == head {p = 1} p {print} p && $0 == "}" {exit}' "$POSTINST"
 }
-for _fn in json_content_unchanged atomic_json_install migrate_product_antcfg \
+for _fn in json_content_unchanged json_object_ok atomic_json_install migrate_product_antcfg \
            normalize_legacy_mcs_tier cleanup_retired_roaming_keys; do
     pi_fn "$_fn"
 done | sed "s#$PI_LIB_PATH#$LIB#g" > "$PI_DEFS"
-for _fn in atomic_json_install migrate_product_antcfg normalize_legacy_mcs_tier \
+for _fn in json_object_ok atomic_json_install migrate_product_antcfg normalize_legacy_mcs_tier \
            cleanup_retired_roaming_keys; do
     grep -q "^$_fn() {" "$PI_DEFS" \
         && pass "postinst function extracted: $_fn" \
@@ -847,6 +847,39 @@ for _bad in empty whitespace; do
     grep -Fq "keep existing $PI_FILE" "$PI_FILE.logger" \
         && pass "postinst roaming cleanup, $_bad installed file: logs that it kept the file" \
         || fail "postinst roaming cleanup, $_bad installed file: logs that it kept the file"
+done
+
+# ===== postinst 의 JSON 객체 판정은 json_object_ok 한 곳이고 lib 의 wifi_json_object_ok 와 같은 식이다(#540) =====
+# postinst 는 wifi_init_config_lib.sh 를 source 하지 않아 식을 따로 적는다. 두 원문에서 jq 호출
+# (옵션과 프로그램)을 꺼내 바이트 단위로 비교하고, postinst 가 그 프로그램을 helper 밖에 다시 적지 않는지 본다.
+# jq_call_of <파일> <함수>: 함수 본문의 jq 호출(`jq <옵션> '<프로그램>'`)을 한 줄에 하나씩 낸다.
+jq_call_of() {
+    awk -v head="$2() {" '$0 == head {p = 1} p {print} p && $0 == "}" {exit}' "$1" \
+        | grep -o "jq [^']*'[^']*'"
+}
+_lib_call=$(jq_call_of "$SCRIPT_DIR/wifi_init_config_lib.sh" wifi_json_object_ok)
+_pi_call=$(jq_call_of "$POSTINST" json_object_ok)
+expect_eq "postinst json_object_ok and lib wifi_json_object_ok: one jq call each" "1 1" \
+    "$(printf '%s\n' "$_lib_call" | grep -c '^jq ') $(printf '%s\n' "$_pi_call" | grep -c '^jq ')"
+[ -n "$_lib_call" ] && [ "$_pi_call" = "$_lib_call" ] \
+    && pass "postinst json_object_ok uses the jq call of wifi_json_object_ok byte for byte" \
+    || fail "postinst json_object_ok uses the jq call of wifi_json_object_ok byte for byte (lib: $_lib_call; postinst: $_pi_call)"
+_prog=${_lib_call#*\'}
+_prog=${_prog%\'}
+expect_eq "postinst writes the object-check jq program only in json_object_ok" 1 \
+    "$(grep -cF -- "$_prog" "$POSTINST")"
+# 판정 자체: 빈·공백·문서 두 개는 거부하고 객체 하나는 통과한다(jq 버전과 무관해야 한다).
+_dir="$WORK/pi/object-ok"
+mkdir -p "$_dir"
+for _case in empty whitespace two-docs one-object; do
+    case "$_case" in
+        empty) : > "$_dir/$_case.json"; _want=1 ;;
+        whitespace) printf '  \n' > "$_dir/$_case.json"; _want=1 ;;
+        two-docs) printf '{}\n{}\n' > "$_dir/$_case.json"; _want=1 ;;
+        one-object) printf '{"a": 1}\n' > "$_dir/$_case.json"; _want=0 ;;
+    esac
+    pi_run "$_dir/$_case.logger" json_object_ok "$_dir/$_case.json"
+    expect_eq "postinst json_object_ok, $_case: rc" "$_want" "$?"
 done
 
 # ===== 실제 설치 순서(json_merge → 세 마이그레이션)에서도 재설치가 쓰지도 기록하지도 않는다(#507) =====
