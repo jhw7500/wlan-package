@@ -18,6 +18,20 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - `wifi set fem|azure` 는 `CAL_DATA_CFG`·`TXPWRLIMIT_PATH` 를 키마다 따로 써서, 두 번째 쓰기가 실패하면 `CAL_DATA_CFG` 만 바뀐 채 1 로 끝났다. `update_json_global` 이 키·값 쌍을 여럿 받아 jq 한 번으로 쓰고 `set fem|azure` 가 두 키를 한 번에 넘긴다. 정상 설정의 출력은 같다.
 - **동작 변경**: 설정이 비었거나 공백뿐이거나 문서가 둘이면 radio-apply 가 능력 변경·재결합 없이 `Error: invalid JSON in <설정 파일>` 과 종료 코드 9 로 끝나고 staged 값을 둔다. 종전에는 라이브로 적용한 뒤 커밋을 거부해(역시 9) 동작 중 상태와 저장된 설정이 어긋난 채 남았다. `set fem|azure` 는 쓰기가 실패하면 두 키 모두 바꾸지 않는다(종료 코드 1 은 같다).
 - **테스트**: `wifi_radio_test.sh` 의 T76(문서 두 개)·T77(공백)을 앞단 거부로 바꾸고 T78(빈 설정)을 더해 종료 코드 9·`invalid JSON` 문구·설정과 staged bw 유지·mlanutl·wpa_cli·iw 호출 없음을 본다. `wifi_fw_config_test.sh` 에 `json_object_ok` 의 jq 호출이 `wifi_json_object_ok` 와 바이트 단위로 같은지, postinst 가 그 식을 helper 밖에 다시 적지 않는지, 빈·공백·문서 두 개 거부와 객체 하나 통과를 더했다. `test_wifi_conf_json_guard.py` 에 `set fem|azure` 의 두 키 기록·성공 출력과, `TXPWRLIMIT_PATH` 쓰기가 실패하거나 문서 두 개를 낼 때 설정이 그대로인 사례를 더했다.
+- **i.MX93 드라이버를 wlan-driver-v2 f0e2118 로 올린다**(#534, SemVer patch)
+  - 패키지 드라이버 고정이 7ed1efd 에서 f0e2118 로 바뀐다. `mlan_imx93.ko` 의 srcversion 이 3B7FDEE3… 에서 A3447C78… 로 바뀌고, `moal_imx93.ko`·`mlanutl_imx93` 도 같은 ref 로 다시 빌드했다. imx8 모듈과 FW 는 그대로다.
+  - 담긴 드라이버 수정
+    - antcfg(RF_ANTENNA) SET 응답이 광고 NSS intent(`user_htstream`)를 안테나 비트 수로 다시 쓰지 않는다(wlan-driver-v2#133).
+    - 보조 인터페이스 잠금이나 인터페이스 구조체 할당이 실패하면 드라이버 초기화가 실패로 끝나고, 초기화되지 않은 인터페이스의 잠금을 잡지 않는다(wlan-driver-v2#132·#136).
+    - 7ed1efd 뒤에 들어온 mlanutl 조회 명령(wlan-driver-v2 PR #128)도 함께 실린다.
+  - antcfg 서술 여섯 곳(가이드 §11.4b·§11.4c, schema, WebUI 인계, 템플릿 `_comment`, `wifi_init.sh` 주석)을 i.MX93 새 동작에 맞추고, i.MX8(505.p14 드라이버, 이번에 그대로)은 SET 때 여전히 intent 를 다시 계산한다고 구분했다. 적용 순서(antcfg → antcfgnss)는 그대로다.
+- **업그레이드 때 달라지는 것**: 제품 기본(antcfg 비활성)의 동작은 같다. antcfg 를 켠 i.MX93 커스텀 구성만 달라진다(i.MX8 은 드라이버가 그대로라 같다).
+  - antcfg SET 이 antcfgnss 로 건 광고 NSS 를 덮어쓰지 않는다.
+  - antcfgnss 를 끈 채 antcfg 만 켠 구성은 광고 NSS 를 더 이상 안테나 마스크에서 유도하지 않고, SET 전 intent(하드웨어 기본)를 그대로 광고한다.
+  - `antcfg.verify.user_htstream` 은 SET 전 intent 와 비교된다. 옛 재계산값(마스크 비트 수)을 넣어 둔 구성은 검증이 어긋나 재시도 뒤 미반영으로 기록된다(association 은 계속).
+- **소스 아카이브(`wlan-package.tar`)에 opcd 소스 8개와 시험 소스 5개를 더한다**(SemVer patch)
+  - `wlan-opc/opcd/` 의 `devinfo_cfg`·`essid_marker`·`iplist_text`·`route_lookup` `.c/.h` 가 목록에 없었다. 목록의 파일만으로는 opcd 가 `essid_marker.h` 를 찾지 못해 빌드되지 않았다.
+  - 같은 이유로 `wlan-opc/opcd/tests/` 의 `test_devinfo_cfg`·`test_essid_marker`·`test_iplist`·`test_nxp_ap_disconnect`·`test_route_lookup` `.c` 도 없어 `make check` 가 돌지 않았다.
 - **설정 유효성 게이트가 빈·공백·문서 두 개 설정을 깨진 설정으로 본다**(#542, SemVer patch)
   - #536·#540 의 후속이다. 설정이 JSON 객체 하나인지를 jq 종료 코드만으로 보던 게이트(`jq empty`·`jq -e .`·`jq -e 'type == "object"'`, 구조 검사의 `jq -e`)는 빈·공백(jq 1.6)·문서 두 개(1.7.1 도) 설정을 통과시켜(실측), 뒤 단계가 키 부재 기본값을 적용하거나 그 설정을 그대로 커밋했다. 공용 판정 `wifi_init_conf_status` 와 `wifi_logger_control.sh` status 가 `wifi_json_object_ok` 를 쓴다.
   - init lib 을 source 하지 않는 `wifi_acl.sh`·`wifi_config_backup.sh`·`wifi_cal_backup.sh`·`wifi_conf_preserve.sh`·`wifi_factory_reset_lib.sh` 는 postinst(#540)처럼 같은 jq 호출의 `json_object_ok` 사본을 두고 게이트가 그것을 먼저 부른다. 구조 검사는 그 뒤에 그대로 둔다. lib 을 source 하게 하면 부분 갱신으로 옛 lib 이 남은 기기에서 부팅 복구가 모든 후보를 거부한다.

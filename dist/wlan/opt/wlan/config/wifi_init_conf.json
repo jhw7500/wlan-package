@@ -351,7 +351,7 @@
         "antcfg": {
             "_comment": [
                 "FW Tx/Rx 안테나 경로(물리 전용). 제품 기본은 비활성(미적용) — RF_ANTENNA를 발행하지 않고 물리를 FW 기본(2x2)에 둔다 (driver#41)",
-                "광고 NSS intent는 아래 antcfgnss 섹션이 담당한다. 이 섹션을 켜서 SET하면 intent(user_htstream)가 안테나 마스크로부터 재계산돼 antcfgnss 값을 덮어쓴다 — 켜야 한다면 적용 순서는 항상 antcfg → antcfgnss",
+                "광고 NSS intent는 아래 antcfgnss 섹션이 담당한다. i.MX93(드라이버 f0e2118부터)에서는 이 섹션을 켜서 SET해도 intent(user_htstream)가 바뀌지 않지만, i.MX8(505.p14 드라이버)은 SET 때 안테나 마스크로부터 intent를 다시 계산한다 — 적용 순서는 antcfg → antcfgnss로 둔다",
                 "enabled: (bool) 적용 ON/OFF. tx/rx: (string) 경로 비트맵(10진 또는 0x 16진; rx가 비면 tx가 Tx/Rx 공통)",
                 "9098 비트맵: LOW BYTE=2G, HIGH BYTE=5G. 각 바이트에서 bit0=path A, bit1=path B. 예: 0x303=2G/5G 모두 A+B(2x2)",
                 "주의: physical 1-path(예: 0x0101/0x0101)는 p149.115 scan wedge cofactor다 — 제품 부팅 불변식이 antcfg 비활성을 강제하는 이유",
