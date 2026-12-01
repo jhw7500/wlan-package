@@ -799,6 +799,56 @@ pi_case "postinst roaming cleanup, retired key present" cleanup_retired_roaming_
 expect_eq "postinst roaming cleanup, retired key present: key removed" false \
     "$(jq -r '.mlan0.roaming | has("LOAD_BASED_ROAM")' "$PI_FILE")"
 
+# ===== postinst 는 비었거나 JSON 객체 하나가 아닌 내용으로 설치본을 바꾸지 않는다(#536) =====
+# jq 1.6 의 `jq empty` 는 빈 파일·공백·개행·문서 두 개에 0 을 돌려준다. 설치본이 비었거나 공백뿐이면
+# 마이그레이션이 빈 결과를 종료 코드 0 으로 내고, atomic_json_install 은 그것을 개행 하나로 썼으며
+# cleanup_retired_roaming_keys 는 빈 결과를 "바뀜"으로 보고 설치본을 덮었다.
+# pi_keep <이름> <설치본> <기대 rc> <함수와 인자...>: 설치본의 inode·내용이 그대로이고 임시 파일이 없는지 본다.
+pi_keep() {
+    local name="$1" file="$2" want="$3" log rc ino0 sum0
+    shift 3
+    log="$file.logger"
+    : > "$log"
+    ino0=$(stat -c %i "$file"); sum0=$(sha256sum < "$file")
+    pi_run "$log" "$@"
+    rc=$?
+    expect_eq "$name: rc" "$want" "$rc"
+    [ "$(stat -c %i "$file")" = "$ino0" ] && [ "$(sha256sum < "$file")" = "$sum0" ] \
+        && pass "$name: keeps the installed file" \
+        || fail "$name: keeps the installed file"
+    expect_eq "$name: no temporary file left" 1 \
+        "$(find "$(dirname "$file")" -maxdepth 1 -name 'wifi_init_conf.json*' ! -name '*.logger' | wc -l)"
+}
+PI_FILE=$(pi_setup install-guard '.')
+for _bad in empty whitespace two-docs; do
+    case "$_bad" in
+        empty) _content='' ;;
+        whitespace) _content='   ' ;;
+        two-docs) _content=$(printf '{}\n{}') ;;
+    esac
+    pi_keep "postinst atomic_json_install, $_bad content" "$PI_FILE" 1 \
+        atomic_json_install "$_content" "$PI_FILE"
+done
+# 양성 대조: 객체 하나는 지금처럼 쓴다(inode 가 바뀌고 내용이 그 객체다).
+_ino0=$(stat -c %i "$PI_FILE")
+pi_run "$PI_FILE.logger" atomic_json_install '{"a": 1}' "$PI_FILE"
+expect_eq "postinst atomic_json_install, one object: rc" 0 "$?"
+expect_eq "postinst atomic_json_install, one object: written" '{"a":1} changed' \
+    "$(jq -c . "$PI_FILE") $([ "$(stat -c %i "$PI_FILE")" != "$_ino0" ] && echo changed)"
+for _bad in empty whitespace; do
+    PI_FILE=$(pi_setup "guard-$_bad" '.')
+    if [ "$_bad" = empty ]; then : > "$PI_FILE"; else printf '  \n' > "$PI_FILE"; fi
+    pi_keep "postinst antcfg migration, $_bad installed file" "$PI_FILE" 1 \
+        migrate_product_antcfg "$PI_FILE" imx93
+    pi_keep "postinst MCS normalization, $_bad installed file" "$PI_FILE" 1 \
+        normalize_legacy_mcs_tier "$PI_FILE"
+    pi_keep "postinst roaming cleanup, $_bad installed file" "$PI_FILE" 0 \
+        cleanup_retired_roaming_keys "$PI_FILE"
+    grep -Fq "keep existing $PI_FILE" "$PI_FILE.logger" \
+        && pass "postinst roaming cleanup, $_bad installed file: logs that it kept the file" \
+        || fail "postinst roaming cleanup, $_bad installed file: logs that it kept the file"
+done
+
 # ===== 실제 설치 순서(json_merge → 세 마이그레이션)에서도 재설치가 쓰지도 기록하지도 않는다(#507) =====
 # 위 경우들은 json_merge 를 거치지 않는다. postinst 는 json_merge 로 템플릿을 설치본에 깊게 병합한 뒤
 # 마이그레이션을 부르므로, 템플릿이 마이그레이션이 지우는 키를 가지면 병합이 매번 되살리고

@@ -924,6 +924,20 @@ bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
 grep -qF 'SNAP_BAND empty' "$STATE_DIR/logger.log" 2>/dev/null
 check "T75 mode-path rollback with unreadable bandcfg keeps the SNAP_BAND warning (preserved), 7" 7 "$rc" $?
 
+# T76: 설정이 공백뿐이면 앞단의 `jq -e .` 를 통과하고, 커밋의 jq 가 빈 결과를 종료 코드 0 으로 내
+#      설정을 0바이트로 덮고 rc 0 이었다(#536). 이제 커밋을 거부해 9 로 끝나고 설정·staged 값을 둔다.
+fresh_json
+bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
+printf '  \n' > "$WIFI_INIT_CONF_JSON"
+cp "$WIFI_INIT_CONF_JSON" "$TD/conf.before"
+: > "$CALL_LOG"
+out=$(bash "$WIFI_SH" 0 radio-apply 5 2>&1); rc=$?
+cmp -s "$TD/conf.before" "$WIFI_INIT_CONF_JSON" && \
+  [ "$(cat /tmp/.radio_pending_mlan0.bw 2>/dev/null)" = "40" ] && \
+  [ -z "$(find "$TD" -maxdepth 1 -name 'conf.json.tmp*')" ] && \
+  printf '%s\n' "$out" | grep -qF 'JSON commit failed'
+check "T76 whitespace config: JSON commit refused, config and staged bw kept, 9" 9 "$rc" $?
+
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" = "0" ]

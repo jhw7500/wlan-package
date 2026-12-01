@@ -8,6 +8,14 @@
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 # shellcheck source=./mac_link_lib.sh
 . "$SCRIPT_DIR/mac_link_lib.sh"
+# wifi_json_object_ok — wifi.sh 와 같이 옆의 lib 을 먼저, 없으면 설치본을 쓴다.
+if [ -r "$SCRIPT_DIR/wifi_init_config_lib.sh" ]; then
+    # shellcheck source=./wifi_init_config_lib.sh
+    . "$SCRIPT_DIR/wifi_init_config_lib.sh"
+else
+    # shellcheck source=./wifi_init_config_lib.sh
+    . "/usr/local/scripts/wifi_init_config_lib.sh"
+fi
 
 tag=$(basename "$0")
 IFACE="${1:-}"
@@ -58,8 +66,10 @@ if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
       logger -p local0.err "[$tag:$LINENO] [$IFACE] failed to create JSON temp file"
       exit 1
     }
+    # 설정이 비었거나 공백뿐이면 jq 가 빈 결과를 0 으로 낸다 — 그때는 .link 도 쓰지 않는다(#536).
     if ! jq --arg v "$NEW_MAC" ".mac.${IFACE}.base = \$v" \
         "$WIFI_INIT_CONF_JSON" > "$tmp_json" \
+        || ! wifi_json_object_ok "$tmp_json" \
         || ! mv "$tmp_json" "$WIFI_INIT_CONF_JSON"; then
       logger -p local0.err "[$tag:$LINENO] [$IFACE] failed to update JSON"
       exit 1

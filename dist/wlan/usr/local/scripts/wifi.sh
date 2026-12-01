@@ -304,6 +304,11 @@ fwcfg_update() {
             return 1
         fi
     fi
+    if ! wifi_json_object_ok "$tmp"; then
+        rm -f -- "$tmp"
+        echo "Error: $IFACE.$section not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+        return 1
+    fi
     if ! safe_install_sync "$tmp" "$WIFI_INIT_CONF_JSON"; then
         rm -f -- "$tmp"
         echo "Error: failed to write $WIFI_INIT_CONF_JSON; $IFACE.$section not changed" >&2
@@ -520,6 +525,11 @@ update_json_mac() {
     fi
 
     if jq --arg v "$value" ".mac.${iface}.${key} = \$v" "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+        if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: mac.${iface}.${key} not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            return 1
+        fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -544,6 +554,11 @@ update_json_global() {
     fi
 
     if jq --arg k "$key" --arg v "$value" '.global[$k] = $v' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+        if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: global.${key} not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            return 1
+        fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -568,6 +583,11 @@ update_json_iface() {
     fi
 
     if jq --arg i "$iface" --arg k "$key" --arg v "$value" '.[$i][$k] = $v' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+        if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: ${iface}.${key} not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            return 1
+        fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -593,6 +613,11 @@ update_json_roaming_int() {
     fi
 
     if jq --arg i "$iface" --arg k "$key" --argjson v "$value" '.[$i].roaming[$k] = $v' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+        if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: ${iface}.roaming.${key} not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            return 1
+        fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -616,6 +641,11 @@ update_json_wbridge_txq() {
     fi
 
     if jq --argjson v "$value" '.wbridge.optimize.wlan_txqueuelen = $v' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+        if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: wbridge.optimize.wlan_txqueuelen not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            return 1
+        fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -677,6 +707,11 @@ update_json_roaming_section() {
     if jq --arg i "$iface" --arg s "$section" --arg k "$key" --argjson v "$value" \
          '.[$i].roaming[$s] = ((.[$i].roaming[$s] // {}) | .[$k] = $v)' \
          "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+        if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: ${iface}.roaming.${section}.${key} not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            return 1
+        fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -2384,6 +2419,11 @@ update_json_radio() {
     tmp="$(wifi_wpa_child_call safe_tmp_for "$WIFI_INIT_CONF_JSON")" || return 1
     if wifi_wpa_run_child jq --arg i "$iface" --arg m "$mode" --arg b "$bw" "$filter" \
         "$WIFI_INIT_CONF_JSON" > "$tmp"; then
+        # 실패하면 위 RETURN trap 이 tmp 를 지우고 잠금을 푼다(아래 mv 실패와 같은 경로).
+        if ! wifi_wpa_run_child_call wifi_json_object_ok "$tmp"; then
+            echo "Error: ${iface}.radio not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            return 1
+        fi
         wifi_wpa_run_child chmod 0644 "$tmp" 2>/dev/null
         if ! wifi_wpa_run_child mv "$tmp" "$WIFI_INIT_CONF_JSON"; then
             return 1
@@ -3444,6 +3484,11 @@ _bridge_profile() {
          .wbridge.moal.local_hairpin=(if $lhp=="" then "" else ($lhp|tonumber) end) |
          .wbridge.eth_fallback.enabled=$ef' \
         "$J" > "${J}.tmp"; then
+        if ! wifi_json_object_ok "${J}.tmp"; then
+            rm -f "${J}.tmp"
+            echo "Error: profile '$name' not applied: jq output is not a single JSON object; $J left unchanged" >&2
+            return 1
+        fi
         mv "${J}.tmp" "$J"
         echo "  applied (backup: ${J}.bak-profile). 다음 부팅 시 적용."
         echo "  hairpin 은 runtime 즉시 반영 가능: echo ${lhp:-0} > /sys/module/moal/parameters/bridge_local_hairpin"
@@ -3603,8 +3648,8 @@ case "$1" in
         ;;
     esac
     echo "Updating configuration to $2 profile..."
-    update_json_global "CAL_DATA_CFG" "$CAL_VAL"
-    update_json_global "TXPWRLIMIT_PATH" "$PWR_VAL"
+    update_json_global "CAL_DATA_CFG" "$CAL_VAL" || exit 1
+    update_json_global "TXPWRLIMIT_PATH" "$PWR_VAL" || exit 1
     echo "Updated in $WIFI_INIT_CONF_JSON:"
     echo "  CAL_DATA_CFG    = $CAL_VAL"
     echo "  TXPWRLIMIT_PATH = $PWR_VAL"
@@ -4133,6 +4178,11 @@ case "$2" in
             exit 1
         fi
         if jq --arg i "$IFACE" --arg e "$3" '.wbridge.bridge_iface = $i | .wbridge.engine = $e' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+            if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
+                rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+                echo "Error: wbridge.engine not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+                exit 1
+            fi
             mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
             echo "wbridge updated: bridge_iface=$IFACE engine=$3 (다음 wifi up/부팅 시 적용)"
         else
@@ -4428,7 +4478,7 @@ case "$2" in
         mlanutl $IFACE hostcmd $CONF txpwrlimit_5g_cfg_set_sub2 > /dev/null 2>&1
         mlanutl $IFACE hostcmd $CONF txpwrlimit_5g_cfg_set_sub3 > /dev/null 2>&1
     fi
-    update_json_iface "$IFACE" "TXPWRLIMIT_PATH" "$TXPWR_PERSIST"
+    update_json_iface "$IFACE" "TXPWRLIMIT_PATH" "$TXPWR_PERSIST" || exit 1
     echo "TXPWRLIMIT_PATH persisted as '$TXPWR_PERSIST' for $IFACE"
     # 새 정책의 .bak을 즉시 동기화하여 다음 부팅 self-healing 사각지대 제거
     if [ -n "$CONF" ] && [ -s "$CONF" ]; then
@@ -4491,8 +4541,8 @@ case "$2" in
             echo "       동적 spoofing으로 되돌리려면: wifi $1 spoof dynamic" >&2
             exit 1
         fi
+        update_json_mac "$IFACE" "target" "$4" || exit 1
         echo "target mac set to $4 for $IFACE"
-        update_json_mac "$IFACE" "target" "$4"
     else
         usage
     fi
@@ -4510,7 +4560,7 @@ case "$2" in
     else
         usage
     fi
-    update_json_iface "$IFACE" "CAL_DATA_CFG" "$CAL_VAL"
+    update_json_iface "$IFACE" "CAL_DATA_CFG" "$CAL_VAL" || exit 1
     echo "CAL_DATA_CFG updated to '$CAL_VAL' for $IFACE in $WIFI_INIT_CONF_JSON"
     ;;
   mfg)
@@ -4544,16 +4594,16 @@ case "$2" in
     ;;
   spoof)
     if [ "$3" == "dynamic" ] || [ "$3" == "0" ]; then
+        update_json_mac "$IFACE" "target" "" || exit 1
         echo "spoofing mode set to dynamic for $IFACE"
-        update_json_mac "$IFACE" "target" ""
     elif [ "$3" == "static" ] || [ "$3" == "1" ]; then
         if [ ! -f /tmp/eth0_client_mac ]; then
             echo "Error: /tmp/eth0_client_mac not found"
             exit 1
         fi
         SPOOF_MAC=$(cat /tmp/eth0_client_mac)
+        update_json_mac "$IFACE" "target" "$SPOOF_MAC" || exit 1
         echo "spoofing mode set to static for $IFACE (mac=$SPOOF_MAC)"
-        update_json_mac "$IFACE" "target" "$SPOOF_MAC"
     else
         usage
     fi
@@ -5699,24 +5749,43 @@ case "$2" in
         fi
     elif [ "$3" == "off" ] || [ "$3" == "0" ]; then
         # Disable mcs_tier
-        jq --arg iface "$IFACE" '.[$iface].mcs_tier.enabled = false' \
-            "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" && \
-            mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
-        echo "mcs_tier disabled for $IFACE in $WIFI_INIT_CONF_JSON"
-        echo "(applies before association on next boot; current association is unchanged)"
+        # 성공 문구는 실제로 바꿨을 때만 — jq 실패·빈 결과에도 성공을 알렸다(#536).
+        if jq --arg iface "$IFACE" '.[$iface].mcs_tier.enabled = false' \
+                "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" \
+           && wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp" \
+           && mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"; then
+            echo "mcs_tier disabled for $IFACE in $WIFI_INIT_CONF_JSON"
+            echo "(applies before association on next boot; current association is unchanged)"
+        else
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: $IFACE.mcs_tier.enabled not updated; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            exit 1
+        fi
     elif [ "$3" == "on" ] || [ "$3" == "1" ]; then
         # Enable mcs_tier with stored JSON values (re-apply ht/vht/he)
-        jq --arg iface "$IFACE" '.[$iface].mcs_tier.enabled = true' \
-            "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" && \
-            mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
-        echo "mcs_tier enabled for $IFACE in $WIFI_INIT_CONF_JSON"
-        echo "(applies and is GET-verified before association on next boot)"
+        if jq --arg iface "$IFACE" '.[$iface].mcs_tier.enabled = true' \
+                "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" \
+           && wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp" \
+           && mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"; then
+            echo "mcs_tier enabled for $IFACE in $WIFI_INIT_CONF_JSON"
+            echo "(applies and is GET-verified before association on next boot)"
+        else
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: $IFACE.mcs_tier.enabled not updated; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            exit 1
+        fi
     elif [ "$3" == "reset" ]; then
         # Reset: disable in JSON + restore live
-        jq --arg iface "$IFACE" '.[$iface].mcs_tier.enabled = false' \
-            "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" && \
-            mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
-        echo "mcs_tier disabled for $IFACE (FW defaults return on next boot)"
+        if jq --arg iface "$IFACE" '.[$iface].mcs_tier.enabled = false' \
+                "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" \
+           && wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp" \
+           && mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"; then
+            echo "mcs_tier disabled for $IFACE (FW defaults return on next boot)"
+        else
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: $IFACE.mcs_tier.enabled not updated; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            exit 1
+        fi
     else
         # SET: wifi 0 mcs ht 7 vht 7 he 7
         shift 2  # remove iface and "mcs"
@@ -5765,6 +5834,7 @@ case "$2" in
                 | if $vht != "" then .[$iface].mcs_tier.vht = $vht else . end
                 | if $he != "" then .[$iface].mcs_tier.he = $he else . end
             ' "$WIFI_INIT_CONF_JSON" > "$_mcs_tmp" \
+           || ! wifi_json_object_ok "$_mcs_tmp" \
            || ! safe_install_sync "$_mcs_tmp" "$WIFI_INIT_CONF_JSON"; then
             rm -f -- "$_mcs_tmp"
             echo "Error: failed to update mcs_tier JSON" >&2
@@ -5874,7 +5944,7 @@ case "$2" in
         echo "         Lower it with 'wifi $NUM mode $VAL' or bandcfg will fail after reboot." >&2
     fi
 
-    update_json_iface "$IFACE" "STANDARD" "$VAL"
+    update_json_iface "$IFACE" "STANDARD" "$VAL" || exit 1
     echo "STANDARD updated to $VAL for $IFACE in $WIFI_INIT_CONF_JSON"
     ;;
   mode)
