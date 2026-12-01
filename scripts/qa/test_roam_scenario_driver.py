@@ -285,10 +285,13 @@ class RemoteSafety(unittest.TestCase):
         """EXIT 만으로는 ssh 절단(HUP)·외부 종료(TERM)에서 복원이 돌지 않는다."""
         body = DRIVER.read_text(encoding="utf-8")
         # assertIn 은 실패 시 스크립트 전문을 덤프해 로그를 못 쓰게 만든다 — 짧게 말한다.
-        self.assertTrue(
-            "trap restore EXIT INT TERM HUP" in body,
-            "trap 이 EXIT 만 잡으면 ssh 절단(HUP)·외부 종료(TERM)에서 복원이 돌지 않는다",
-        )
+        # 신호마다 종료 코드를 넘기는 배선이다(#537). 동작은 MainRun 의 신호 시험이 본다.
+        for line in ("trap restore EXIT", "trap 'restore 129' HUP",
+                     "trap 'restore 130' INT", "trap 'restore 143' TERM"):
+            self.assertTrue(
+                line in body,
+                f"'{line}' 가 없다 — ssh 절단(HUP)·외부 종료(TERM)·중단(INT)에서 복원이 돌지 않거나 0 으로 끝난다",
+            )
 
     def test_injector_is_launched_with_detached_stdio(self):
         """주입 루프가 ssh 의 stdout 을 물고 있으면 세션이 닫히지 않아 하네스가 남는다."""
@@ -575,6 +578,8 @@ case "$1" in
         while [ "$#" -gt 1 ] && [ "$n" -gt 1 ]; do shift; n=$((n - 1)); done
         b="$1"; [ "$b" = - ] && b=""
       elif [ "$n" -eq 1 ]; then b="${STUB_BSSID_POST_FIRST-$STUB_BSSID_POST}"; else b="$STUB_BSSID_POST"; fi
+    elif [ -e "$STUB_DIR/roamed" ]; then
+      b="$(cat "$STUB_DIR/roamed")"
     else
       b="$STUB_BSSID_PRE"
     fi
@@ -585,6 +590,12 @@ case "$1" in
     printf 'bssid / frequency / signal level / flags / ssid\n'
     printf 'aa:aa:aa:aa:aa:01\t5180\t-70\t[ESS]\tlab\n'
     printf 'aa:aa:aa:aa:aa:02\t5180\t-40\t[ESS]\tlab\n' ;;
+  roam)
+    # STUB_ROAM_MOVES 가 있을 때만 실제로 옮겨 간다(없으면 OK 만 내고 그대로 남는다).
+    if [ -n "${STUB_ROAM_MOVES-}" ]; then echo "$2" > "$STUB_DIR/roamed"; fi
+    echo OK ;;
+  enable_network)
+    if [ -n "${STUB_ENABLE_FAIL-}" ]; then echo FAIL; else echo OK; fi ;;
   *) echo OK ;;
 esac
 ''',
@@ -600,7 +611,11 @@ exec "$@"
 ''',
     }
 
-    def _run(self, schedule: str, env: dict | None = None) -> tuple[subprocess.CompletedProcess, list[str]]:
+    CONF = '{"mlan0": {"roaming": {"DIFF_TH": 7}}}'
+
+    def _run(self, schedule: str, env: dict | None = None, *, args: tuple[str, ...] = (),
+             pre: str = "", conf: str | None = CONF) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """`pre` 는 source 뒤·main 앞에 넣는 셸 줄, `conf` 는 설정 파일 내용(None 이면 파일 없음)."""
         import json
         import tempfile
         d = Path(tempfile.mkdtemp())
@@ -614,7 +629,8 @@ exec "$@"
         (d / "mlan0").mkdir()
         (d / "mlan0" / "link.json").write_text(
             json.dumps({"link": {"signal": "-40 dBm", "signal_avg": "-40 dBm"}}))
-        (d / "conf.json").write_text(json.dumps({"mlan0": {"roaming": {"DIFF_TH": 7}}}))
+        if conf is not None:
+            (d / "conf.json").write_text(conf)
         (d / "s.tsv").write_text(schedule)
         log = d / "calls"
         log.write_text("")
@@ -623,7 +639,9 @@ exec "$@"
             f"LINK_JSON_DIR={shlex.quote(str(d))}\n"
             f"WIFI_INIT_CONF={shlex.quote(str(d / 'conf.json'))}\n"
             "RESTORE_DIFF_RETRY_SEC=0\n"
-            f"main --iface mlan0 --schedule {shlex.quote(str(d / 's.tsv'))} --ack\n"
+            f"{pre}\n"
+            f"main --iface mlan0 --schedule {shlex.quote(str(d / 's.tsv'))} --ack"
+            f" {' '.join(shlex.quote(a) for a in args)}\n"
         )
         r = subprocess.run(
             ["bash", str(d / "harness.sh")], capture_output=True, text=True, timeout=60,
@@ -719,6 +737,141 @@ exec "$@"
         self.assertNotIn("ROAMED", r.stdout)
         self.assertNotIn("no transition", r.stdout)
         self.assertIn("-> undetermined", r.stdout)
+
+    # ── #537: 일부만 돈 실행·seed 실패·원래 DIFF_TH·로그 수집 ──────────────────────
+    def _touched(self, calls: list[str]) -> list[str]:
+        return [l for l in calls if l.startswith(("wpa_cli ", "wifi ", "systemctl stop", "systemctl start"))]
+
+    def test_a_run_cut_short_by_the_deadline_restores_and_fails(self):
+        """남은 구간을 버린 실행을 완주(0)와 구분한다(#537)."""
+        r, calls = self._run("-85 2 3\n-80 2 4\n", pre="DEADLINE_MARGIN_SEC=-1000")
+        self.assertEqual(r.returncode, 73, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn("deadline exceeded", r.stderr)
+        self.assertNotIn("rssi=", r.stdout)
+        self.assertIn("DIFF_TH=7, all networks enabled, wifi_logger_link@mlan0 restored", r.stdout)
+        self.assertEqual(self._diffs(calls), ["3", "7"])
+
+    def test_a_run_whose_session_is_gone_restores_and_fails(self):
+        # 이미 거둔 자식의 PID 는 /proc 에 없다 — 사라진 실행 세션과 같다.
+        r, calls = self._run("-85 2 3\n-80 2 4\n",
+                             pre='( exit 0 ) & HARNESS_PARENT=$!; wait "$HARNESS_PARENT"')
+        self.assertEqual(r.returncode, 73, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn("실행 세션이 사라졌다", r.stderr)
+        self.assertNotIn("rssi=", r.stdout)
+        self.assertIn("DIFF_TH=7, all networks enabled, wifi_logger_link@mlan0 restored", r.stdout)
+        self.assertEqual(self._diffs(calls), ["3", "7"])
+
+    def test_a_restore_failure_still_wins_over_a_cut_short_run(self):
+        r, _ = self._run("-85 2 3\n", {"STUB_ENABLE_FAIL": "1"}, pre="DEADLINE_MARGIN_SEC=-1000")
+        self.assertEqual(r.returncode, 70, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn("networks NOT re-enabled", r.stdout)
+
+    def _signal_run(self, sig: str, env: dict | None = None) -> tuple[subprocess.CompletedProcess, list[str], str]:
+        """첫 DIFF_TH 적용(트랩을 건 뒤)을 호출 로그에서 본 뒤 `sig` 를 보낸다."""
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        rlog = d / "restore.log"
+        slp = shlex.quote(shutil.which("sleep") or "sleep")
+        watcher = (f"( for _ in $(seq 400); do grep -q '^wifi ' \"$STUB_LOG\" && break; {slp} 0.05; done; "
+                   f"kill -{sig} $$ ) </dev/null >/dev/null 2>&1 &")
+        r, calls = self._run("-85 600 3\n-80 600 4\n", {"RESTORE_LOG": str(rlog), **(env or {})}, pre=watcher)
+        return r, calls, rlog.read_text() if rlog.exists() else ""
+
+    def test_a_run_cut_short_by_a_signal_restores_and_fails(self):
+        """ssh 절단(HUP)·외부 종료(TERM)·중단(INT)도 남은 구간을 버린 실행이다(#537, Tribunal A-R1-001)."""
+        for sig, code in (("HUP", 129), ("INT", 130), ("TERM", 143)):
+            with self.subTest(sig):
+                r, calls, rlog = self._signal_run(sig)
+                self.assertEqual(r.returncode, code, f"stdout={r.stdout} stderr={r.stderr}")
+                self.assertNotIn("rssi=", r.stdout)
+                self.assertIn("DIFF_TH=7, all networks enabled, wifi_logger_link@mlan0 restored", r.stdout)
+                self.assertEqual(self._diffs(calls), ["3", "7"])
+                self.assertIn(f"restore: enter rc={code}", rlog)
+                self.assertIn(f"restore: leave rc={code}", rlog)
+
+    def test_a_restore_failure_still_wins_over_a_signal(self):
+        r, _, rlog = self._signal_run("HUP", {"STUB_ENABLE_FAIL": "1"})
+        self.assertEqual(r.returncode, 70, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn("networks NOT re-enabled", r.stdout)
+        self.assertIn("restore: leave rc=70", rlog)
+
+    def test_seed_weak_stops_when_the_strongest_ap_is_still_current(self):
+        """이동하지 못했으면 전환이 없는 것이 정상인 상태라 구간을 돌리지 않는다(#537)."""
+        r, calls = self._run("-85 2 3\n", {"STUB_BSSID_PRE": self.B}, args=("--seed-weak",))
+        self.assertEqual(r.returncode, 69, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn(f"wpa_cli roam {self.A}", calls)
+        self.assertIn("seed-weak", r.stderr)
+        self.assertNotIn("rssi=", r.stdout)
+        self.assertIn("DIFF_TH=7, all networks enabled, wifi_logger_link@mlan0 restored", r.stdout)
+        self.assertEqual(self._diffs(calls), ["7"])
+
+    def test_seed_weak_runs_the_schedule_after_a_real_move(self):
+        r, calls = self._run("-85 2 3\n", {"STUB_BSSID_PRE": self.B, "STUB_ROAM_MOVES": "1"},
+                             args=("--seed-weak",))
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn(f"seeded: bssid={self.A}", r.stdout)
+        self.assertIn(f"-> no transition (still {self.A})", r.stdout)
+        self.assertEqual(self._diffs(calls), ["3", "7"])
+
+    def test_an_unreadable_original_diff_th_stops_before_touching_the_device(self):
+        """복원이 되돌릴 값이 없으면 시험값이 설정에 남는다 — 트랩을 걸기 전에 멈춘다(#537)."""
+        cases = {
+            "missing key": '{"mlan0": {"roaming": {}}}',
+            "null": '{"mlan0": {"roaming": {"DIFF_TH": null}}}',
+            "text": '{"mlan0": {"roaming": {"DIFF_TH": "abc"}}}',
+            "out of range": '{"mlan0": {"roaming": {"DIFF_TH": 31}}}',
+            "negative": '{"mlan0": {"roaming": {"DIFF_TH": -1}}}',
+            "fraction": '{"mlan0": {"roaming": {"DIFF_TH": 7.5}}}',
+            "broken json": '{"mlan0": ',
+            "no file": None,
+        }
+        for name, conf in cases.items():
+            with self.subTest(name):
+                r, calls = self._run("-85 2 3\n", conf=conf)
+                self.assertEqual(r.returncode, 74, f"stdout={r.stdout} stderr={r.stderr}")
+                self.assertIn("DIFF_TH", r.stderr)
+                self.assertNotIn("== restore ==", r.stdout)
+                self.assertEqual(self._touched(calls), [], calls)
+
+    def test_original_diff_th_at_the_cli_bounds_is_restored(self):
+        for value in ("0", "30"):
+            with self.subTest(value):
+                r, calls = self._run("-85 2 3\n", conf=f'{{"mlan0": {{"roaming": {{"DIFF_TH": {value}}}}}}}')
+                self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+                self.assertEqual(self._diffs(calls), ["3", value])
+
+    def _artifact_run(self, logger: str | None) -> tuple[subprocess.CompletedProcess, Path]:
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        source = d / "logger.log"
+        if logger is not None:
+            source.write_text(logger)
+        art = d / "artifact"
+        r, _ = self._run("-85 2 3\n", args=("--artifact", str(art)),
+                         pre=f"ROAM_LOG_SOURCE={shlex.quote(str(source))}")
+        return r, art
+
+    def test_a_missing_logger_log_is_not_reported_as_an_artifact(self):
+        r, art = self._artifact_run(None)
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertNotIn("artifact:", r.stdout)
+        self.assertIn("roam.log not written", r.stderr)
+        self.assertFalse((art / "roam.log").exists())
+
+    def test_a_logger_log_without_roam_lines_is_not_reported_as_an_artifact(self):
+        r, art = self._artifact_run("boot\nlink up\n")
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertNotIn("artifact:", r.stdout)
+        self.assertIn("roam.log not written", r.stderr)
+        self.assertFalse((art / "roam.log").exists())
+
+    def test_collected_roam_lines_are_reported_as_the_artifact(self):
+        r, art = self._artifact_run("t1 ROAM a->b\nlink up\nt2 ROAM b->a\n")
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout} stderr={r.stderr}")
+        self.assertIn(f"artifact: {art}/roam.log", r.stdout)
+        self.assertEqual((art / "roam.log").read_text(), "t1 ROAM a->b\nt2 ROAM b->a\n")
 
 
 class ModuleWiring(unittest.TestCase):
