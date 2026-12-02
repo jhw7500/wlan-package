@@ -1,5 +1,5 @@
 Package: wlan-proc
-Version: 0.8.12
+Version: 0.8.13
 Section: net
 Priority: optional
 Architecture: arm64
@@ -86,3 +86,4 @@ Description: WLAN Application
  0.8.10 : 무선 기능 묶음(#503·#504·#505·#510) — imx93 드라이버를 wlan-driver-v2 7ed1efd 로 바꿔 monitor 모드 radiotap 의 HE GI·형식·대역폭·LDPC 표시를 바로잡음(적용은 wifi_init 재시작이나 재부팅 때), wifi N nss·wifi N antcfg 로 광고 NSS·안테나 경로 조회·설정(마이그레이션은 빈 antcfgnss 만 0x1111 로 채움), ax 에서 bw 20 이 HE 능력의 5 GHz 40/80 MHz 비트도 내려 수신 폭까지 묶음(radio-apply 실패 종료 코드 12), WebUI 인계 문서·스키마에 현장 전송 제한 정리
  0.8.11 : 수정 묶음(#507·#508·#513·#516·#520·#521·#525·#529) — radio-apply 가 bw 변경 뒤 실제 재결합을 확인(못 하면 rc 8·롤백), moal STA 브리지 무선 송신 큐 512(wifi N br txq), nss·antcfg·roam·stat interval 입력 검증과 HE 판정(DEV_CAP_MASK·mcs_tier) 정정, 같은 버전 재설치 때 설정 미재기록, 호출처 없는 eth_mac_get.sh 제거
  0.8.12 : 수정 묶음(#534·#536·#540·#542·#543·#544) — imx93 드라이버를 wlan-driver-v2 f0e2118 로 바꿔 antcfg SET 이 광고 NSS intent 를 다시 쓰지 않고 초기화 실패를 처리(적용은 재부팅 때), 설정 JSON 이 비었거나 공백뿐이거나 문서가 둘이면 쓰기 경로·radio-apply·설정 유효성 게이트가 거부(set fem·azure 는 두 키를 한 번에), OPC SetIpConfigList 가 IP 주소 리스트 전체를 교체(장치 IP 0.0.0.0 은 NG 0x0011), 소스 아카이브에 opcd 소스·시험 소스 추가
+ 0.8.13 : 수정 묶음(#510·#551·#554·#555·#558) — i.MX93(SDIO) 전용으로 정리해 i.MX8·PCIe 파일과 chk_mmc 를 빼고, moal 브리지 무선 송신 큐 기본값을 256 으로 낮춰 0.8.12 이하에서 올릴 때 한 번 맞추며, ax 에서 bw 20 이 보드 송신도 20 MHz 로 묶고, OPC IP 리스트의 정의 밖 List Boundary Flag 를 거절한다
