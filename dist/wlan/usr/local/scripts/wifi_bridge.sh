@@ -26,8 +26,6 @@ _load_wbridge_json_defaults() {
         # JSON이 SSoT — env 파일 값을 덮어씀
         export "$key=$val"
     done < <(jq -r '
-        "WBRIDGE_BOARD_TYPE=\(.global.BOARD_TYPE // "imx8mm")",
-        "WBRIDGE_BUS_TYPE=\(.global.BUS_TYPE // "pcie")",
         (.wbridge |
         "WBRIDGE_ENABLED=\(if .enabled then 1 else 0 end)",
         "WBRIDGE_OPTIMIZE=\(if .optimize.enabled then 1 else 0 end)",
@@ -274,7 +272,9 @@ if [ "$USE_OPTIMIZATION" -eq 1 ]; then
     # 2. IRQ Affinity 최적화 (모드별)
     if [ -x "$OPT_DIR/setup-irq-affinity.sh" ]; then
         IRQ_AFFINITY_POLICY=${WBRIDGE_IRQ_AFFINITY:-auto}
-        BUS_TYPE=${WBRIDGE_BUS_TYPE:-pcie}
+        # i.MX93(SDIO) 전용(#551). wlan-bridge setup-irq-affinity.sh 는 --bus-type 이 없으면
+        # pcie 로 보므로 늘 sdio 를 넘긴다.
+        BUS_TYPE=sdio
         logger -p local0.info "[$tag:$LINENO] [$IFACE] Setting up IRQ affinity (effective mode: $EFFECTIVE_MODE, affinity: $IRQ_AFFINITY_POLICY, bus: $BUS_TYPE)..."
         if WBRIDGE_IRQ_AFFINITY="$IRQ_AFFINITY_POLICY" "$OPT_DIR/setup-irq-affinity.sh" --mode "$EFFECTIVE_MODE" --bus-type "$BUS_TYPE" "$WIRED_IF" "$IFACE" > /dev/null 2>&1; then
             IRQ_OPT_RESULT="applied"

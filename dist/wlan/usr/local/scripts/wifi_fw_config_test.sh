@@ -373,26 +373,6 @@ expect_eq "migration keeps 0x2121 like any other operator value" 'true 0x2121 0x
     "$(jq -r '.mlan0.antcfgnss | "\(.enabled) \(.value) \(.verify.user_htstream)"' \
         "$WORK/nss-2121-after.json" 2>/dev/null)"
 
-# p149.115/antcfgnss 계약은 현재 imx93 543.p18 조합에만 qualification 됐다.
-# imx8의 505.p14 utility는 user_htstream GET ABI가 없으므로 legacy disabled나
-# 중간 후보 패키지가 주입한 exact product profile을 엄격 verify로 승격하면 안 된다.
-wifi_fw_migrate_product_antcfg_json "$WORK/legacy-antcfg-off.json" imx8mm \
-    > "$WORK/migrated-antcfg-imx8.json" 2>/dev/null
-expect_eq "imx8 legacy disabled antcfg remains disabled" \
-    'false   false' \
-    "$(jq -r '.mlan0.antcfg | "\(.enabled) \(.tx) \(.rx) \(.verify != null)"' \
-        "$WORK/migrated-antcfg-imx8.json" 2>/dev/null)"
-
-wifi_fw_migrate_product_antcfg_json "$TEMPLATE" imx8mm \
-    > "$WORK/migrated-product-antcfg-imx8.json" 2>/dev/null
-expect_eq "imx8 candidate upgrade neutralizes injected strict product profile" \
-    'false   false' \
-    "$(jq -r '.mlan0.antcfg | "\(.enabled) \(.tx) \(.rx) \(.verify != null)"' \
-        "$WORK/migrated-product-antcfg-imx8.json" 2>/dev/null)"
-expect_eq "imx8 candidate upgrade neutralizes injected product antcfgnss" 'false' \
-    "$(jq -r '.mlan0.antcfgnss.enabled' \
-        "$WORK/migrated-product-antcfg-imx8.json" 2>/dev/null)"
-
 # --- antcfgnss 적용 경로 (driver#41: RF_ANTENNA 미발행 host 전용 knob) ---
 NSS_CONF="$WORK/antcfgnss.json"
 jq '.mlan0.antcfgnss = {
@@ -493,12 +473,9 @@ expect_eq "detect maps i.MX93 to canonical identity" \
        sed -n "s/^BOARD_TYPE='\\([^']*\\)'/\\1/p; s/^BUS_TYPE='\\([^']*\\)'/\\1/p" |
        paste -sd ' ' -)"
 
-_detected=$(WIFI_SOC_ID_PATH="$SOC_IMX8" "$BOARD_CONFIG" --detect 2>/dev/null)
-expect_eq "detect maps i.MX8MM to canonical identity" \
-    "imx8mm pcie" \
-    "$(printf '%s\n' "$_detected" |
-       sed -n "s/^BOARD_TYPE='\\([^']*\\)'/\\1/p; s/^BUS_TYPE='\\([^']*\\)'/\\1/p" |
-       paste -sd ' ' -)"
+# 제품은 i.MX93 전용이다(#551). i.MX8MM 도 다른 미지원 SoC 와 같은 경로로 거부한다.
+expect_rc "detect rejects i.MX8MM (product is i.MX93 only)" 1 \
+    env WIFI_SOC_ID_PATH="$SOC_IMX8" "$BOARD_CONFIG" --detect
 
 expect_rc "detect rejects unsupported SoC" 1 \
     env WIFI_SOC_ID_PATH="$SOC_UNKNOWN" "$BOARD_CONFIG" --detect
@@ -570,57 +547,39 @@ expect_rc "module verifier rejects trailing-empty duplicate KO metadata" 1 \
     env WIFI_SYS_MODULE_ROOT="$SYS_MODULE" "$BOARD_CONFIG" --verify-loaded imx93 \
         "$BAD_KO_DIR/mlan_imx93.ko" "$BAD_KO_DIR/moal_imx93.ko"
 
-jq '.global.BOARD_TYPE="imx93"
-    | .global.BUS_TYPE="sdio"
+jq '.global.BOARD_TYPE="stale-board"
+    | .global.BUS_TYPE="stale-bus"
     | .mcp.iio_device="/tmp/stale-iio"' \
-    "$TEMPLATE" > "$WORK/board-imx8.json"
+    "$TEMPLATE" > "$WORK/board-stale.json"
 BOARD_CONF_UID=$(id -u)
 BOARD_CONF_GID=$(id -g)
-chmod 0644 "$WORK/board-imx8.json"
+chmod 0644 "$WORK/board-stale.json"
 if [ "$BOARD_CONF_UID" -eq 0 ]; then
     BOARD_CONF_UID=12345
     BOARD_CONF_GID=12346
-    chown "$BOARD_CONF_UID:$BOARD_CONF_GID" "$WORK/board-imx8.json"
+    chown "$BOARD_CONF_UID:$BOARD_CONF_GID" "$WORK/board-stale.json"
 fi
-if WIFI_SOC_ID_PATH="$SOC_IMX8" \
-   "$BOARD_CONFIG" "$WORK/board-imx8.json" >/dev/null 2>&1; then
-    pass "imx8 board config succeeds on package template"
+if WIFI_SOC_ID_PATH="$SOC_IMX93" \
+   "$BOARD_CONFIG" "$WORK/board-stale.json" >/dev/null 2>&1; then
+    pass "board config succeeds over stale persisted board facts"
 else
-    fail "imx8 board config succeeds on package template"
+    fail "board config succeeds over stale persisted board facts"
 fi
-expect_eq "detected imx8 identity replaces stale persisted board facts" \
-    'imx8mm pcie' \
+expect_eq "detected i.MX93 identity replaces stale persisted board facts" \
+    'imx93 sdio' \
     "$(jq -r '.global | "\(.BOARD_TYPE) \(.BUS_TYPE)"' \
-        "$WORK/board-imx8.json" 2>/dev/null)"
-if [ "$(jq -r '.mcp.iio_device' "$WORK/board-imx8.json" 2>/dev/null)" != "/tmp/stale-iio" ]; then
+        "$WORK/board-stale.json" 2>/dev/null)"
+if [ "$(jq -r '.mcp.iio_device' "$WORK/board-stale.json" 2>/dev/null)" != "/tmp/stale-iio" ]; then
     pass "detected IIO path replaces stale persisted path"
 else
     fail "detected IIO path replaces stale persisted path"
 fi
 expect_eq "board normalization preserves existing mode" \
-    '644' "$(stat -c '%a' "$WORK/board-imx8.json")"
+    '644' "$(stat -c '%a' "$WORK/board-stale.json")"
 expect_eq "board normalization preserves existing uid/gid" \
     "$BOARD_CONF_UID:$BOARD_CONF_GID" \
-    "$(stat -c '%u:%g' "$WORK/board-imx8.json")"
+    "$(stat -c '%u:%g' "$WORK/board-stale.json")"
 
-# factory reset은 postinst migrate 없이 template+board stage만 타므로, 제품
-# antcfgnss(현행 0x1111) 중화는 board normalization에서도 일어나야 한다 (#221 P1).
-expect_eq "board normalization disables product antcfgnss on imx8" \
-    'false' "$(jq -r '.mlan0.antcfgnss.enabled' "$WORK/board-imx8.json" 2>/dev/null)"
-expect_eq "board normalization keeps neutralized antcfgnss value (log-only)" \
-    '0x1111' "$(jq -r '.mlan0.antcfgnss.value' "$WORK/board-imx8.json" 2>/dev/null)"
-jq '.mlan0.antcfgnss = {enabled: true, value: "0x2211"}' \
-    "$TEMPLATE" > "$WORK/board-imx8-custom-nss.json"
-if WIFI_SOC_ID_PATH="$SOC_IMX8" \
-   "$BOARD_CONFIG" "$WORK/board-imx8-custom-nss.json" >/dev/null 2>&1; then
-    pass "imx8 board config succeeds on custom antcfgnss"
-else
-    fail "imx8 board config succeeds on custom antcfgnss"
-fi
-expect_eq "board normalization preserves custom antcfgnss on imx8" \
-    'true 0x2211' \
-    "$(jq -r '.mlan0.antcfgnss | "\(.enabled) \(.value)"' \
-        "$WORK/board-imx8-custom-nss.json" 2>/dev/null)"
 cp "$TEMPLATE" "$WORK/board-imx93-nss.json"
 if WIFI_SOC_ID_PATH="$SOC_IMX93" \
    "$BOARD_CONFIG" "$WORK/board-imx93-nss.json" >/dev/null 2>&1; then
@@ -645,11 +604,12 @@ printf '%s\n' "$*" >> "$MV_CAPTURE"
 exit 1
 EOF
 chmod +x "$MV_FAULT_BIN/mv"
-cp "$TEMPLATE" "$MV_FAULT_CONF"
+# 감지값(i.MX93)과 다른 저장값을 두어 정규화가 반드시 다시 쓰게 한다(#551 전에는 i.MX8MM 감지로 만들었다).
+jq '.global.BOARD_TYPE="stale-board"' "$TEMPLATE" > "$MV_FAULT_CONF"
 cp "$MV_FAULT_CONF" "$MV_FAULT_ORIGINAL"
 expect_rc "board normalization fails closed when atomic rename fails" 1 \
     env PATH="$MV_FAULT_BIN:$PATH" MV_CAPTURE="$MV_CAPTURE" \
-        WIFI_SOC_ID_PATH="$SOC_IMX8" "$BOARD_CONFIG" "$MV_FAULT_CONF"
+        WIFI_SOC_ID_PATH="$SOC_IMX93" "$BOARD_CONFIG" "$MV_FAULT_CONF"
 if [ -s "$MV_CAPTURE" ]; then
     pass "rename-fault fixture reaches test-local failing mv"
 else
@@ -692,8 +652,8 @@ expect_rc "imx93 product scan profile rejects adapter overwrite from mlan1" 1 \
     wifi_fw_validate_product_scan_profile "$WORK/unsafe-mlan1-antcfg.json" imx93
 expect_rc "imx93 variant board name cannot bypass product scan profile" 1 \
     wifi_fw_validate_product_scan_profile "$WORK/unsafe-antcfg.json" imx93-revA
-expect_rc "imx8 skips imx93-only product scan profile" 0 \
-    wifi_fw_validate_product_scan_profile "$WORK/custom-antcfg.json" imx8mm
+expect_rc "non-imx93 board name skips imx93-only product scan profile" 0 \
+    wifi_fw_validate_product_scan_profile "$WORK/custom-antcfg.json" other-board
 
 grep -q 'migrate_product_antcfg /usr/local/etc/wifi_init_conf.json "$BOARD_TYPE" || exit 1' "$POSTINST" \
     && pass "postinst gates product antcfg migration by detected board" \
@@ -770,10 +730,6 @@ PI_FILE=$(pi_setup antcfg-done-imx93 '.')
 wifi_fw_migrate_product_antcfg_json "$TEMPLATE" imx93 > "$PI_FILE"
 pi_case "postinst antcfg migration, already migrated (imx93)" migrate_product_antcfg "$PI_FILE" 0 \
     "migrated product antcfg compatibility values" imx93
-PI_FILE=$(pi_setup antcfg-done-imx8mm '.')
-wifi_fw_migrate_product_antcfg_json "$TEMPLATE" imx8mm > "$PI_FILE"
-pi_case "postinst antcfg migration, already migrated (imx8mm)" migrate_product_antcfg "$PI_FILE" 0 \
-    "migrated product antcfg compatibility values" imx8mm
 PI_FILE=$(pi_setup antcfg-legacy '.mlan0.antcfg = {enabled: true, tx: "0x0101", rx: "0x0101"}')
 pi_case "postinst antcfg migration, legacy physical 1x1" migrate_product_antcfg "$PI_FILE" 1 \
     "migrated product antcfg compatibility values" imx93
@@ -983,7 +939,7 @@ pi_install() {
         fi
     done
 }
-for _board in imx93 imx8mm; do
+for _board in imx93; do
     _dir="$WORK/pi-order/$_board"
     mkdir -p "$_dir"
     pi_install "$_dir/wifi_init_conf.json" "$_board" > "$_dir/install1.txt"
@@ -1004,7 +960,7 @@ expect_eq "postinst install order, stale empty mlan1 verify: antcfg rewrites onc
 expect_eq "postinst install order, stale empty mlan1 verify: then settles" \
     "migrate_product_antcfg kept 0" "$(grep '^migrate_product_antcfg ' "$_dir/install2.txt")"
 # 템플릿이 마이그레이션이 지우는 경로를 가지면 위의 왕복이 생긴다. 어느 경로가 문제인지 바로 보이게 한다.
-for _board in imx93 imx8mm; do
+for _board in imx93; do
     expect_eq "antcfg migration removes no path of the shipped template ($_board)" '[]' \
         "$(wifi_fw_migrate_product_antcfg_json "$TEMPLATE" "$_board" \
             | jq -c --slurpfile t "$TEMPLATE" '($t[0] | [path(..)]) - [path(..)]')"

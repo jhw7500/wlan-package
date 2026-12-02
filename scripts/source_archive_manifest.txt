@@ -361,6 +361,7 @@ dist/wlan/usr/local/scripts/tests/test_ftpcmd_wconfig.py
 dist/wlan/usr/local/scripts/tests/test_ftpcmd_whelp.py
 dist/wlan/usr/local/scripts/tests/test_guide_net_rx_section.py
 dist/wlan/usr/local/scripts/tests/test_iface_enabled_default_parity.py
+dist/wlan/usr/local/scripts/tests/test_imx93_only_runtime.py
 dist/wlan/usr/local/scripts/tests/test_journald_snapshot_units.py
 dist/wlan/usr/local/scripts/tests/test_logger_log_format.py
 dist/wlan/usr/local/scripts/tests/test_logger_shell_timeouts.py

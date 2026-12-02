@@ -35,7 +35,6 @@ HANDSHAKE_STALL_SEC=30
 
 # Load from JSON config
 if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
-    BUS_TYPE=$(jq -r '.global.BUS_TYPE // "pcie"' "$WIFI_INIT_CONF_JSON")
     MOD_PARA=$(jq -r '.global.MOD_PARA // "cts/wifi_mod_para.conf"' "$WIFI_INIT_CONF_JSON" 2>/dev/null) || MOD_PARA="cts/wifi_mod_para.conf"
     [ -n "$MOD_PARA" ] || MOD_PARA="cts/wifi_mod_para.conf"
     LIMIT_CNT=$(jq -r ".${IFACE}.checker.LIMIT_CNT // 3" "$WIFI_INIT_CONF_JSON")
@@ -85,17 +84,9 @@ if [[ "$IFACE" != "mlan0" && "$IFACE" != "mlan1" && "$IFACE" != "eth0" ]]; then
     logger -p local0.emerg "[$tag:$LINENO] [$IFACE] interface is wrong!!"
     exit 0
 elif [ "$IFACE" == "mlan0" ]; then
-    if [ "$BUS_TYPE" == "sdio" ]; then
-        BUS_LINK="/sys/bus/sdio/devices/mmc2:0001:1"
-    else
-        BUS_LINK="/sys/bus/pci/devices/0000:01:00.0"
-    fi
+    BUS_LINK="/sys/bus/sdio/devices/mmc2:0001:1"  # i.MX93(SDIO) 전용(#551)
 elif [ "$IFACE" == "mlan1" ]; then
-    if [ "$BUS_TYPE" == "sdio" ]; then
-        BUS_LINK="/sys/bus/sdio/devices/mmc2:0001:2"
-    else
-        BUS_LINK="/sys/bus/pci/devices/0000:01:00.1"
-    fi
+    BUS_LINK="/sys/bus/sdio/devices/mmc2:0001:2"
 fi
 
 # reconfigure(런타임 conf 재로드)는 재연결(disconnect→reconnect)을 유발한다. 이 정당한

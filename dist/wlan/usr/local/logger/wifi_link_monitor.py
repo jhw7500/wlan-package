@@ -335,8 +335,9 @@ class InterruptTracker:
     """플랫폼별 WLAN/ETH 인터럽트 추적 (delta/s + avg/s)"""
 
     # BUS_TYPE → WLAN IRQ 패턴, BOARD_TYPE → ETH IRQ 패턴
-    WLAN_MAP = {"sdio": "mmc2", "pcie": "mrvl_pcie_msi"}
-    ETH_MAP = {"imx93": "eth0", "imx8mm": "30be0000.ethernet"}
+    # i.MX93(SDIO) 전용(#551). 모르는 값도 i.MX93 이름으로 본다.
+    WLAN_MAP = {"sdio": "mmc2"}
+    ETH_MAP = {"imx93": "eth0"}
 
     def __init__(self, bus_type, board_type, interval=1.0):
         self.wlan_name = self.WLAN_MAP.get(bus_type, "mmc2")

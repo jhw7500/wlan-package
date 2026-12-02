@@ -166,7 +166,7 @@ wifi_ssid_array_validate_json() {
 
 # conf 에 쓸 SSID 직렬화. 읽을 수 있으면 따옴표, 위험하면 hex 로 떨어진다.
 #
-# wpa_supplicant v2.10 실측(빌드호스트 / 타깃 실사용 / 동봉 imx8 3종 동일):
+# wpa_supplicant v2.10 실측(빌드호스트 / 타깃 실사용 / 동봉 바이너리 동일):
 # SSID 자체에 `"` 가 없으면 따옴표 표기가 **바이트 정확**하다 — 공백·앞뒤 공백·
 # `#`·백슬래시·`'`·UTF-8 전부 그대로 복원된다(코퍼스 라운드트립 테스트가 고정).
 # 반대로 SSID 안의 `"` 는 그 줄의 인용 패리티를 뒤집어, 뒤따르는 `#` 이 주석
@@ -897,8 +897,8 @@ wifi_he_cap_set() { # $1 iface $2 토큰 [$3 B2 목표]
 
 # bw 를 HE 능력 폭(B2)에 맞춘다(#510). 0 = 적용했거나 이미 같음, 3 = 해당 없음(mlan0 아님·
 # 유효 STANDARD 가 n·ac), 4 = 적용 대상인데 HE 레코드를 못 읽음(GET 실패·5 GHz HE 레코드 아님 —
-# 결합 전 GET 을 호스트 사본으로 채우는 드라이버 수정 wlan-driver-v2 d741f1b 가 없는 i.MX8MM
-# 505.p14 는 결합 전 GET 의 HE TLV 가 비어 이 값이 된다: 출하 바이너리 판독, 보드 미실측),
+# 결합 전 GET 을 호스트 사본으로 채우는 드라이버 수정 wlan-driver-v2 d741f1b 가 없는 드라이버는
+# 결합 전 GET 의 HE TLV 가 비어 이 값이 된다),
 # 1 = 실패. B2 가 다를 때만 GET 바이트로 SET 하고, 다시 GET 해 B2 와 HE-MCS 맵(mcs_tier he)이
 # 그대로인지 본다. 2026-11-28 실측: 연결 중 GET 은 마지막 SET 을 그대로 보여 주고, 결합·
 # mcstiercfg 도 B2 를 되돌리지 않는다.
@@ -923,7 +923,7 @@ wifi_init_he_bw_snapshot() { # $1 iface
 
 # 롤백·복원: 스냅샷 레코드 전체를 SET 하고 다시 GET 해 B2 와 HE-MCS 맵이 스냅샷과 같은지 본다.
 # 0 = 확인됨, 1 = SET 실패·불일치, 2 = 확인 불가(SET 뒤 GET 을 못 읽음 — 연결을 끊은 뒤 등).
-# 호출자는 2 를 복원 실패로 치지 않고 경고만 남긴다(i.MX8MM 의 연결 끊긴 GET 은 확인하지 못했다).
+# 호출자는 2 를 복원 실패로 치지 않고 경고만 남긴다.
 wifi_he_cap_restore() { # $1 iface $2 스냅샷 토큰
     local after
     wifi_he_cap_set "$1" "$2" || return 1
