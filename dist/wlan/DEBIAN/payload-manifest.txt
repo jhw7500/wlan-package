@@ -89,15 +89,11 @@ opt/wlan/bin/iw
 opt/wlan/bin/mlan2040coex
 opt/wlan/bin/mlanconfig
 opt/wlan/bin/mlanevent.exe
-opt/wlan/bin/mlanevent_imx8
 opt/wlan/bin/mlanevent_imx93
-opt/wlan/bin/mlanutl_imx8
 opt/wlan/bin/mlanutl_imx93
 opt/wlan/bin/uaputl.exe
 opt/wlan/bin/wifidirectutl
-opt/wlan/bin/wpa_cli.imx8
 opt/wlan/bin/wpa_cli.imx93
-opt/wlan/bin/wpa_supplicant.imx8
 opt/wlan/bin/wpa_supplicant.imx93
 opt/wlan/config/crontab
 opt/wlan/config/logrotate.d/logrotate.rsyslog
@@ -133,9 +129,7 @@ opt/wlan/driver/DRIVER_MANIFEST.md
 opt/wlan/driver/debug/mlan.ko
 opt/wlan/driver/debug/moal.ko
 opt/wlan/driver/insmod.sh
-opt/wlan/driver/mlan_imx8.ko
 opt/wlan/driver/mlan_imx93.ko
-opt/wlan/driver/moal_imx8.ko
 opt/wlan/driver/moal_imx93.ko
 opt/wlan/driver/rmmod.sh
 opt/wlan/mfg/bridge_init.conf
@@ -199,10 +193,6 @@ usr/lib/firmware/cts/config/txpwrlimit_cfg_9098_low.conf
 usr/lib/firmware/cts/config/txpwrlimit_cfg_9098_org.conf
 usr/lib/firmware/cts/config/txrate_cfg.conf
 usr/lib/firmware/cts/config/wifi_mod_para.conf
-usr/lib/firmware/cts/pcie9098_wlan.bin
-usr/lib/firmware/cts/pcie9098_wlan_v1.bin
-usr/lib/firmware/cts/pcieuart9098_combo.bin
-usr/lib/firmware/cts/pcieuart9098_combo_v1.bin
 usr/lib/firmware/cts/sd9098_wlan.bin
 usr/lib/firmware/cts/sd9098_wlan_v1.bin
 usr/lib/firmware/cts/sduart9098_combo.bin
@@ -246,7 +236,6 @@ usr/local/scripts/backup.sh
 usr/local/scripts/backup_file.sh
 usr/local/scripts/cap.sh
 usr/local/scripts/change_line.sh
-usr/local/scripts/chk_mmc.sh
 usr/local/scripts/comment_line.sh
 usr/local/scripts/devinfo_record.py
 usr/local/scripts/diag-9098-11ax.sh

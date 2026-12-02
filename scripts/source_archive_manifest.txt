@@ -99,15 +99,11 @@ dist/wlan/opt/wlan/bin/iw
 dist/wlan/opt/wlan/bin/mlan2040coex
 dist/wlan/opt/wlan/bin/mlanconfig
 dist/wlan/opt/wlan/bin/mlanevent.exe
-dist/wlan/opt/wlan/bin/mlanevent_imx8
 dist/wlan/opt/wlan/bin/mlanevent_imx93
-dist/wlan/opt/wlan/bin/mlanutl_imx8
 dist/wlan/opt/wlan/bin/mlanutl_imx93
 dist/wlan/opt/wlan/bin/uaputl.exe
 dist/wlan/opt/wlan/bin/wifidirectutl
-dist/wlan/opt/wlan/bin/wpa_cli.imx8
 dist/wlan/opt/wlan/bin/wpa_cli.imx93
-dist/wlan/opt/wlan/bin/wpa_supplicant.imx8
 dist/wlan/opt/wlan/bin/wpa_supplicant.imx93
 dist/wlan/opt/wlan/config/crontab
 dist/wlan/opt/wlan/config/logrotate.d/logrotate.rsyslog
@@ -143,9 +139,7 @@ dist/wlan/opt/wlan/driver/DRIVER_MANIFEST.md
 dist/wlan/opt/wlan/driver/debug/mlan.ko
 dist/wlan/opt/wlan/driver/debug/moal.ko
 dist/wlan/opt/wlan/driver/insmod.sh
-dist/wlan/opt/wlan/driver/mlan_imx8.ko
 dist/wlan/opt/wlan/driver/mlan_imx93.ko
-dist/wlan/opt/wlan/driver/moal_imx8.ko
 dist/wlan/opt/wlan/driver/moal_imx93.ko
 dist/wlan/opt/wlan/driver/rmmod.sh
 dist/wlan/opt/wlan/mfg/bridge_init.conf
@@ -223,10 +217,6 @@ dist/wlan/usr/lib/firmware/cts/config/txpwrlimit_cfg_9098_low.conf
 dist/wlan/usr/lib/firmware/cts/config/txpwrlimit_cfg_9098_org.conf
 dist/wlan/usr/lib/firmware/cts/config/txrate_cfg.conf
 dist/wlan/usr/lib/firmware/cts/config/wifi_mod_para.conf
-dist/wlan/usr/lib/firmware/cts/pcie9098_wlan.bin
-dist/wlan/usr/lib/firmware/cts/pcie9098_wlan_v1.bin
-dist/wlan/usr/lib/firmware/cts/pcieuart9098_combo.bin
-dist/wlan/usr/lib/firmware/cts/pcieuart9098_combo_v1.bin
 dist/wlan/usr/lib/firmware/cts/sd9098_wlan.bin
 dist/wlan/usr/lib/firmware/cts/sd9098_wlan_v1.bin
 dist/wlan/usr/lib/firmware/cts/sduart9098_combo.bin
@@ -325,7 +315,6 @@ dist/wlan/usr/local/scripts/backup.sh
 dist/wlan/usr/local/scripts/backup_file.sh
 dist/wlan/usr/local/scripts/cap.sh
 dist/wlan/usr/local/scripts/change_line.sh
-dist/wlan/usr/local/scripts/chk_mmc.sh
 dist/wlan/usr/local/scripts/comment_line.sh
 dist/wlan/usr/local/scripts/devinfo_record.py
 dist/wlan/usr/local/scripts/diag-9098-11ax.sh
@@ -618,7 +607,6 @@ wlan-bridge/wbridge/config.h
 wlan-bridge/wbridge/filter.c
 wlan-bridge/wbridge/filter.h
 wlan-bridge/wbridge/main.c
-wlan-bridge/wbridge/make-for-imx8
 wlan-bridge/wbridge/make-for-imx93
 wlan-bridge/wbridge/packet.c
 wlan-bridge/wbridge/packet.h

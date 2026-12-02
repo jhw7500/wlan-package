@@ -28,11 +28,9 @@ gate_step() {
 is_generated_wbridge_path() {
     case "$1" in
         "$WBRIDGE_RELEASE_DIR"/wbridge|"$WBRIDGE_RELEASE_DIR"/wbridge-tpacket|\
-        "$WBRIDGE_RELEASE_DIR"/wbridge_imx8|"$WBRIDGE_RELEASE_DIR"/wbridge_imx93|\
-        "$WBRIDGE_RELEASE_DIR"/wbridge-tpacket_imx8|"$WBRIDGE_RELEASE_DIR"/wbridge-tpacket_imx93|\
+        "$WBRIDGE_RELEASE_DIR"/wbridge_imx93|"$WBRIDGE_RELEASE_DIR"/wbridge-tpacket_imx93|\
         "$WBRIDGE_DEBUG_DIR"/wbridge|"$WBRIDGE_DEBUG_DIR"/wbridge-tpacket|\
-        "$WBRIDGE_DEBUG_DIR"/wbridge_imx8|"$WBRIDGE_DEBUG_DIR"/wbridge_imx93|\
-        "$WBRIDGE_DEBUG_DIR"/wbridge-tpacket_imx8|"$WBRIDGE_DEBUG_DIR"/wbridge-tpacket_imx93) return 0 ;;
+        "$WBRIDGE_DEBUG_DIR"/wbridge_imx93|"$WBRIDGE_DEBUG_DIR"/wbridge-tpacket_imx93) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -184,15 +182,11 @@ excluded_components = {".omc", ".pytest_cache", "__pycache__", "tmp", "test", "t
 generated_wbridge_names = {
     "usr/local/wlan-bridge/wbridge/wbridge",
     "usr/local/wlan-bridge/wbridge/wbridge-tpacket",
-    "usr/local/wlan-bridge/wbridge/wbridge_imx8",
     "usr/local/wlan-bridge/wbridge/wbridge_imx93",
-    "usr/local/wlan-bridge/wbridge/wbridge-tpacket_imx8",
     "usr/local/wlan-bridge/wbridge/wbridge-tpacket_imx93",
     "usr/local/wlan-bridge/debug/wbridge",
     "usr/local/wlan-bridge/debug/wbridge-tpacket",
-    "usr/local/wlan-bridge/debug/wbridge_imx8",
     "usr/local/wlan-bridge/debug/wbridge_imx93",
-    "usr/local/wlan-bridge/debug/wbridge-tpacket_imx8",
     "usr/local/wlan-bridge/debug/wbridge-tpacket_imx93",
 }
 generated_runtime_names = generated_wbridge_names | {
@@ -455,15 +449,11 @@ generated_names = {
     "opt/ftpcmd/lib/ftpcmd_start_log",
     "usr/local/wlan-bridge/wbridge/wbridge",
     "usr/local/wlan-bridge/wbridge/wbridge-tpacket",
-    "usr/local/wlan-bridge/wbridge/wbridge_imx8",
     "usr/local/wlan-bridge/wbridge/wbridge_imx93",
-    "usr/local/wlan-bridge/wbridge/wbridge-tpacket_imx8",
     "usr/local/wlan-bridge/wbridge/wbridge-tpacket_imx93",
     "usr/local/wlan-bridge/debug/wbridge",
     "usr/local/wlan-bridge/debug/wbridge-tpacket",
-    "usr/local/wlan-bridge/debug/wbridge_imx8",
     "usr/local/wlan-bridge/debug/wbridge_imx93",
-    "usr/local/wlan-bridge/debug/wbridge-tpacket_imx8",
     "usr/local/wlan-bridge/debug/wbridge-tpacket_imx93",
     "usr/local/opc/bin/opcd",
     "usr/local/opc/bin/vhlctl",
@@ -555,10 +545,8 @@ PY
             }
     else
         release_variant=cross
-        [ "$release_count" -eq 4 ] \
-            && grep -Fxq "$WBRIDGE_RELEASE_DIR/wbridge_imx8" "$generated" \
+        [ "$release_count" -eq 2 ] \
             && grep -Fxq "$WBRIDGE_RELEASE_DIR/wbridge_imx93" "$generated" \
-            && grep -Fxq "$WBRIDGE_RELEASE_DIR/wbridge-tpacket_imx8" "$generated" \
             && grep -Fxq "$WBRIDGE_RELEASE_DIR/wbridge-tpacket_imx93" "$generated" || {
                 echo "release gate: incomplete/mixed cross wbridge release set" >&2
                 return 1

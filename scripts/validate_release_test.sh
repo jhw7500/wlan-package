@@ -224,9 +224,7 @@ make_tree() {
         usr/local/opc/bin/opcd \
         usr/local/opc/bin/vhlctl \
         usr/local/vhl_daemon/vhld \
-        usr/local/wlan-bridge/wbridge/wbridge_imx8 \
         usr/local/wlan-bridge/wbridge/wbridge_imx93 \
-        usr/local/wlan-bridge/wbridge/wbridge-tpacket_imx8 \
         usr/local/wlan-bridge/wbridge/wbridge-tpacket_imx93; do
         if [ "${WLAN_PACKAGE_NO_BRIDGE:-0}" = 1 ] && [[ "$rel" = usr/local/wlan-bridge/* ]]; then
             continue
