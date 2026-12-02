@@ -193,7 +193,7 @@ fresh; snap; run 0 nss --force
 check "B5 nss --force without a value refused" refused
 fresh; snap; run 2 nss 2
 check "B6 eth0 is not a radio interface (nss)" refused
-fresh i.MX8MM; snap; run 2 antcfg 0x303
+fresh; snap; run 2 antcfg 0x303
 check "B6 eth0 is not a radio interface (antcfg)" refused
 
 # ===== C. on/off 는 enabled 만 바꾼다 =====
@@ -211,12 +211,13 @@ fresh; edit '.mlan0.antcfgnss.enabled = false | .mlan0.antcfgnss.value = ""'
 snap; run 0 nss on
 check "C3 nss on refuses an empty stored value" refused
 
-fresh i.MX8MM; edit '.mlan0.antcfg.tx = "0x303"'
-snap; run 0 antcfg on
-check "C4 antcfg on rc=0 (imx8)" rc_is 0
+# i.MX93 은 antcfg 를 켜면 제품 스캔 게이트에 걸리므로 --force 로 enabled 동작만 본다(#551 전에는 i.MX8MM 으로 봤다).
+fresh; edit '.mlan0.antcfg.tx = "0x303"'
+snap; run 0 antcfg on --force
+check "C4 antcfg on --force rc=0" rc_is 0
 check "C4 antcfg on changes only enabled" same_except '.mlan0.antcfg.enabled'
 check "C4 antcfg on sets enabled=true" sec_is mlan0 antcfg '{"enabled":true,"tx":"0x303","rx":""}'
-fresh i.MX8MM; edit '.mlan0.antcfg.tx = "0x303" | .mlan0.antcfg.enabled = true'
+fresh; edit '.mlan0.antcfg.tx = "0x303" | .mlan0.antcfg.enabled = true'
 snap; run 0 antcfg off
 check "C5 antcfg off rc=0" rc_is 0
 check "C5 antcfg off changes only enabled" same_except '.mlan0.antcfg.enabled'
@@ -294,19 +295,20 @@ check "E11 mlan0 nss written" \
     sec_is mlan0 antcfgnss '{"enabled":true,"value":"0x2222","verify":{"user_htstream":"0x2222"}}'
 check "E11 no --force warning for a non-gate key" lacks_text "Warning: --force"
 
-# ===== F. imx8 은 antcfgnss ABI 가 없다, 판정 불가 보드는 켜는 SET 을 거부 =====
+# ===== F. i.MX93 이 아닌 SoC(i.MX8MM 포함, #551)는 판정 불가 — 켜는 SET 은 거부, 끄는 SET 은 허용 =====
 fresh i.MX8MM; snap; run 0 nss 2
-check "F1 imx8 refuses nss 2" refused
+check "F1 i.MX8MM refuses nss 2" refused
+check "F1 says the board cannot be detected" \
+    has_line "Error: cannot detect the board (wifi_board_config.sh --detect); mlan0.antcfgnss not changed"
 fresh i.MX8MM; snap; run 0 nss on
-check "F2 imx8 refuses nss on" refused
+check "F2 i.MX8MM refuses nss on" refused
 fresh i.MX8MM; snap; run 0 nss off
-check "F3 imx8 allows nss off" rc_is 0
+check "F3 i.MX8MM allows nss off" rc_is 0
 check "F3 nss off sets enabled=false" \
     sec_is mlan0 antcfgnss '{"enabled":false,"value":"0x1111","verify":{"user_htstream":"0x1111"}}'
 check "F3 nss off changes only enabled" same_except '.mlan0.antcfgnss.enabled'
-fresh i.MX8MM; snap; run 0 antcfg 0x303
-check "F4 imx8 antcfg needs no --force (no imx93 gate)" sec_is mlan0 antcfg '{"enabled":true,"tx":"0x303","rx":""}'
-check "F4 no --force warning on imx8" lacks_text "Warning: --force"
+fresh i.MX8MM; snap; run 0 antcfg 0x303 --force
+check "F4 i.MX8MM refuses antcfg even with --force" refused
 fresh i.MX6; snap; run 0 antcfg 0x303 --force
 check "F5 unknown SoC refuses antcfg" refused
 fresh i.MX6; snap; run 0 nss 2
@@ -316,31 +318,32 @@ check "F7 unreadable SoC id refuses nss" refused
 
 # ===== G. antcfg 값 검사, verify 처리, 적용 순서 안내 =====
 for bad in "0" "010" "0x10000" "0x" "abc" "3 0" "3 010" "0x303 0x0"; do
-    fresh i.MX8MM; snap
+    fresh; snap
     # shellcheck disable=SC2086 # "tx rx" 쌍을 인자 두 개로 나눈다
-    run 0 antcfg $bad
+    run 0 antcfg $bad --force
     check "G1 antcfg '$bad' refused" refused
 done
-fresh i.MX8MM; snap; run 0 antcfg 1 2 3
+fresh; snap; run 0 antcfg 1 2 3 --force
 check "G2 antcfg with three values refused" refused
 
-fresh i.MX8MM
+# G 절은 값 검사·verify·순서 안내만 본다 — i.MX93 의 스캔 게이트는 --force 로 넘긴다(#551 전에는 i.MX8MM 으로 봤다).
+fresh
 edit '.mlan0.antcfg = {"enabled":false,"tx":"3","rx":"3","verify":{"physical_tx":"3","physical_rx":"3","user_htstream":"0x2222"}}'
-snap; run 0 antcfg 3 3
+snap; run 0 antcfg 3 3 --force
 check "G3 same tx/rx keeps verify" \
     sec_is mlan0 antcfg '{"enabled":true,"tx":"3","rx":"3","verify":{"physical_tx":"3","physical_rx":"3","user_htstream":"0x2222"}}'
 check "G3 no removal note when verify is kept" lacks_text "antcfg.verify removed"
-snap; run 0 antcfg 1 1
+snap; run 0 antcfg 1 1 --force
 check "G4 changed tx/rx drops verify (log-only)" sec_is mlan0 antcfg '{"enabled":true,"tx":"1","rx":"1"}'
 check "G4 says verify was removed" \
     has_line "Note: mlan0.antcfg.verify removed because tx/rx changed (log-only: SET + GET are logged, not compared)"
 
-fresh i.MX8MM; snap; run 0 antcfg 0x303
+fresh; snap; run 0 antcfg 0x303 --force
 check "G5 order note when antcfgnss is also enabled" \
     has_line "Note: mlan0.antcfgnss is also enabled; wifi_init applies antcfg first and then antcfgnss, so user_htstream ends at the antcfgnss value 0x1111"
 check "G5 antcfg SET does not call mlanutl" no_mlanutl
 check "G5 written through safe_install_sync (install stage, 0644)" installed_via_stage
-fresh i.MX8MM; edit '.mlan0.antcfgnss.enabled = false'; run 0 antcfg 0x303
+fresh; edit '.mlan0.antcfgnss.enabled = false'; run 0 antcfg 0x303 --force
 check "G6 antcfg 0x303 rc=0" rc_is 0
 check "G6 no order note when antcfgnss is disabled" lacks_text "Note: mlan0.antcfgnss"
 
@@ -468,8 +471,8 @@ fresh; edit '.mlan0.antcfgnss.enabled = false | .mlan0.antcfgnss.value = "0x2121
 snap; run 0 nss on
 check "L10 nss on keeps accepting a stored value inside 1..2" rc_is 0
 fresh i.MX8MM; snap; run 0 nss 0x3333
-check "L11 imx8 refuses nss 0x3333" refused
-check "L11 imx8 reports the missing ABI, not the nibble range" lacks_text "needs every nibble"
+check "L11 i.MX8MM refuses nss 0x3333" refused
+check "L11 i.MX8MM reports the undetected board, not the nibble range" lacks_text "needs every nibble"
 
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" = 0 ]

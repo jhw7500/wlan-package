@@ -6,7 +6,7 @@ from sUTILS import Logger, _EXTRA_
 IFACE = "mlan0"
 WIFI_INIT_CONF_JSON = "/usr/local/etc/wifi_init_conf.json"
 
-def insert_config(conf_path, conf, val, target_block="PCIE9098_0"):
+def insert_config(conf_path, conf, val, target_block="SD9098_0"):
     try:
         with open(conf_path, "r") as f:
             lines = f.readlines()
@@ -66,18 +66,15 @@ if __name__ == "__main__":
         conf = sys.argv[2]
         val = sys.argv[3]
 
-    # JSON에서 MOD_PARA, BUS_TYPE 읽기
+    # JSON에서 MOD_PARA 읽기. 블록은 i.MX93(SDIO) 전용이라 SD9098 이다(#551).
     conf_file = "/lib/firmware/cts/wifi_mod_para.conf"
-    block_prefix = "PCIE9098"
+    block_prefix = "SD9098"
     try:
         with open(WIFI_INIT_CONF_JSON, "r") as f:
             jcfg = json.load(f)
         g = jcfg.get("global", {})
         mod_para = g.get("MOD_PARA", "cts/wifi_mod_para.conf")
         conf_file = f"/lib/firmware/{mod_para}"
-        bus_type = g.get("BUS_TYPE", "pcie")
-        if bus_type == "sdio":
-            block_prefix = "SD9098"
     except Exception:
         pass
 

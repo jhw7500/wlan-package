@@ -12,6 +12,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **동작 변경**: 흐름이 열려 있을 때 정의되지 않은 플래그 값을 보내던 호스트는 OK 대신 NG 0x0018 을 받고, 그때까지 보낸 리스트가 버려진다. 개시 항목부터 다시 보내야 한다.
 - **테스트**: wlan-opc `opcd/tests/test_handler.c` 가 흐름이 없을 때와 열려 있을 때(0x0004, 0xFFFF), 한 요청 안에서 개시 뒤 이외의 값이 올 때의 NG 0x0018, 흐름 폐기, 저장 리스트와 파일 불변을 확인한다.
 - 패키지에 실리는 문구 3곳(패키지 설명의 0.7.1 이력 줄, `wifi_event.sh` 주석, `wifi_init_conf.json` 설명 문장)에서 발주처 약칭을 뺐다. 동작과 설정 값은 그대로다(#558, SemVer patch).
+- 런타임을 i.MX93(SDIO) 전용으로 정리한다(#551 ①). i.MX8MM SoC 는 다른 미지원 SoC 와 같이 감지에서 거부되고(설치·부팅이 미지원 SoC 로 끝난다), 그 SoC 에서는 `wifi <iface> antcfg|nss` 의 켜는 요청도 "보드 감지 불가"로 거부된다. 설정을 못 읽어도 i.MX8 경로로 빠지지 않는다 — `switchd`·`wifi_logger_mmc`·브리지 IRQ(`--bus-type sdio`)·`wifi_checker`·mod_para 블록·펌웨어 이름·`wifi_config.py` 가 i.MX93 값만 쓴다(이전에는 설정이 깨지면 switchd 가 i.MX8MM PMIC 경로, logger_mmc 가 mmc2 를 읽었다). `wifi-capture`·`wifi-logger` 는 moal `505.*` 를 자동으로 비트맵 형식으로 보지 않는다(`NETMON_BAND_MODE=bitmap` 으로는 그대로 쓸 수 있다). i.MX93 은 설정이 정상이면 동작이 같다.
 
 ## 0.8.12 (2026-12-01)
 

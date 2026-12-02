@@ -74,7 +74,7 @@ template_json() {
 reset_cycle() {
     run_preserve save "$SNAPSHOT"
     template_json > "$ACTIVE"
-    jq '.global.BOARD_TYPE = "imx8mm" | .global.MOD_PARA = "cts/wifi_mod_para.conf"' \
+    jq '.global.BOARD_TYPE = "board-config-result" | .global.MOD_PARA = "cts/wifi_mod_para.conf"' \
         "$ACTIVE" > "$ACTIVE.tmp" && mv "$ACTIVE.tmp" "$ACTIVE"
     run_preserve apply "$SNAPSHOT"
 }
@@ -125,7 +125,7 @@ expect_eq "mac.eth0 has no target key" "<absent>" "$(mac_of eth0 target)"
 # 보존 대상이 아닌 키는 초기화된다 — 이게 공장 초기화의 본래 동작이다.
 expect_eq "non-preserved key is reset" "" "$(value_of global STANDARD)"
 expect_eq "non-preserved key is reset (mlan0.enabled)" "true" "$(value_of mlan0 enabled)"
-expect_eq "board config result kept" "imx8mm" "$(value_of global BOARD_TYPE)"
+expect_eq "board config result kept" "board-config-result" "$(value_of global BOARD_TYPE)"
 
 # --- MOD_PARA는 빈값/none을 "사용 안 함"으로 받아주지 않는다 ---
 # 드라이버가 항상 필요로 하는 값이라 빈값을 보존하면 moal_args="mod_para=" 로 insmod된다.

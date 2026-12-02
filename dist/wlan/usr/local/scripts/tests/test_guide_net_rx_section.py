@@ -42,8 +42,9 @@ def test_block_mapping_lists_both_bus_prefixes_the_init_script_selects() -> None
     section = _net_rx_section()
     init = INIT.read_text()
 
-    assert "_bus=$(jq -r '.global.BUS_TYPE // \"pcie\"'" in init
-    assert 'if [ "$_bus" = "sdio" ]; then blk_prefix="SD9098"; else blk_prefix="PCIE9098"; fi' in init
+    # i.MX93(SDIO) 전용(#551): 블록은 SD9098 하나다.
+    assert 'blk_prefix="SD9098"' in init
+    assert "PCIE9098" not in init
     assert "`.global.BUS_TYPE`" in section
     assert "| `.mlan0.net_rx` | `PCIE9098_0` | `SD9098_0` |" in section
     assert "| `.mlan1.net_rx` | `PCIE9098_1` | `SD9098_1` |" in section

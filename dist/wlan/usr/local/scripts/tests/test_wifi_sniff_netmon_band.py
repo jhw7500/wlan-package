@@ -3,9 +3,9 @@
 `mlanutl <iface> netmon 1 <filter> <band> <channel> <bw>` 의 밴드 인자는 드라이버마다
 뜻이 다르다(드라이버 원문 기준).
 
-* 505.p14(i.MX8 payload, wlan-driver-v2 `main`): 옛 비트맵(B=1, G=2, A=4, GN=8, AN=16,
-  GAC=32, AAC=64). `SupportedInfraBand` 검사가 원소 수로 돌고 바이트 수와 비교해 어떤
-  값도 거부하지 않는다. 그래서 넣어 보고 실패하면 바꾸는 식으로는 계열을 가를 수 없다.
+* 옛 비트맵(B=1, G=2, A=4, GN=8, AN=16, GAC=32, AAC=64)은 505.p14 계열 드라이버의 형식이었다.
+  그 드라이버를 쓰던 보드를 패키지에서 뺐으므로(#551) 버전 표로는 고르지 않고
+  `NETMON_BAND_MODE=bitmap` 으로만 쓴다. 505.* 는 모르는 버전처럼 멈춘다.
 * 543.p18(i.MX93 payload, `ported`): `BAND_2GHZ=0`·`BAND_5GHZ=1`·`BAND_6GHZ=2` 만 받고
   나머지는 `NET_MON: Invalid band`(-EINVAL)로 거부한다. 채널도 그 밴드에 속해야 한다.
 * 552.p22(i.MX93 보드 실측 2026-11-07, 소스 없음): 1(36채널)·0(6채널)로 캡처되고 옛 값 20 은
@@ -36,7 +36,7 @@ README = SNIFF_DIR / "README.md"
 
 ENUM_VERSION = "543.p18"
 ENUM_VERSIONS = (ENUM_VERSION, "552.p22")
-BITMAP_VERSION = "505.p14"
+RETIRED_BITMAP_VERSION = "505.p14"
 UNKNOWN_VERSION = "999.p0"
 
 LEGACY_BITS = {"B": 1, "G": 2, "A": 4, "GN": 8, "AN": 16, "GAC": 32, "AAC": 64}
@@ -238,8 +238,9 @@ def test_enum_driver_converts_legacy_band_values(rig, script, args, expected):
         (("-c", "6"), "5180", ["7", "11", "6", "0"]),
     ],
 )
-def test_bitmap_driver_keeps_the_legacy_bitmap(rig, script, args, freq, expected):
-    proc, calls = rig.run(script, *args, version=BITMAP_VERSION, family="bitmap", freq=freq)
+def test_bitmap_mode_keeps_the_legacy_bitmap(rig, script, args, freq, expected):
+    proc, calls = rig.run(script, *args, version=UNKNOWN_VERSION, family="bitmap", freq=freq,
+                          env={"NETMON_BAND_MODE": "bitmap"})
     assert proc.returncode == 0, proc.stderr
     assert netmon_starts(calls) == [expected]
 
@@ -256,10 +257,11 @@ def test_enum_driver_rejects_a_band_it_cannot_express(rig, script, band):
 
 
 @pytest.mark.parametrize("script", SCRIPTS)
-def test_unknown_driver_version_stops_before_touching_the_link(rig, script):
-    proc, calls = rig.run(script, version=UNKNOWN_VERSION)
+@pytest.mark.parametrize("version", [UNKNOWN_VERSION, RETIRED_BITMAP_VERSION])
+def test_unknown_driver_version_stops_before_touching_the_link(rig, script, version):
+    proc, calls = rig.run(script, version=version)
     assert proc.returncode != 0
-    assert UNKNOWN_VERSION in proc.stderr
+    assert version in proc.stderr
     assert "NETMON_BAND_MODE" in proc.stderr
     assert netmon_starts(calls) == []
     assert touched_link(calls) == []
@@ -367,7 +369,7 @@ def _expected(args, family, auto_channel=36):
     return ("0" if legacy & BITS_24 else "1"), str(channel)
 
 
-@pytest.mark.parametrize("family, version", [("enum", ENUM_VERSION), ("bitmap", BITMAP_VERSION)])
+@pytest.mark.parametrize("family, version", [("enum", ENUM_VERSION), ("bitmap", UNKNOWN_VERSION)])
 @pytest.mark.parametrize("source", ["capture-help", "logger-help", "readme"])
 def test_documented_examples_start_netmon(rig, source, family, version):
     script = "logger" if source == "logger-help" else "capture"
@@ -377,7 +379,8 @@ def test_documented_examples_start_netmon(rig, source, family, version):
     for args in examples:
         if "-H" in args:  # 원격 실행은 같은 스크립트를 타겟에서 다시 돈다
             continue
-        proc, calls = rig.run(script, *args, version=version, family=family)
+        env = {"NETMON_BAND_MODE": "bitmap"} if family == "bitmap" else None
+        proc, calls = rig.run(script, *args, version=version, family=family, env=env)
         starts = netmon_starts(calls)
         band, channel = _expected(args, family)
         if proc.returncode != 0 or len(starts) != 1 or starts[0][1:3] != [band, channel]:

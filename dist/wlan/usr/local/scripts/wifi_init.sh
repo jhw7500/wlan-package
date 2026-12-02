@@ -172,7 +172,6 @@ fi
 # 커널 모듈 (보드별 드라이버 선택)
 case "$BOARD_TYPE" in
     imx93)  MLAN_KO=mlan_imx93.ko; MOAL_KO=moal_imx93.ko ;;
-    imx8mm) MLAN_KO=mlan_imx8.ko;  MOAL_KO=moal_imx8.ko ;;
     *) logger -p local0.emerg "[$tag:$LINENO] unsupported canonical BOARD_TYPE=$BOARD_TYPE"; exit 1 ;;
 esac
 MLAN_MOD="mlan"; MOAL_MOD="moal"
@@ -222,22 +221,15 @@ _BUS="$BUS_TYPE"
     _MOD_FILE="/lib/firmware/$(jq -r '.global.MOD_PARA // "cts/wifi_mod_para.conf"' "$WIFI_INIT_CONF_JSON")"
     _MFG="$MFG_MODE"
 
-    if [ "$_BUS" == "sdio" ]; then
-        if [ "$_BT" == "true" ]; then
-            [ "${_MFG:-0}" == "1" ] && _FW="cts/sduart9098_combo.bin" || _FW="cts/sduart9098_combo_v1.bin"
-        else
-            [ "${_MFG:-0}" == "1" ] && _FW="cts/sd9098_wlan.bin" || _FW="cts/sd9098_wlan_v1.bin"
-        fi
+    # i.MX93(SDIO) 전용(#551): 펌웨어는 SD9098 계열만 있다.
+    if [ "$_BT" == "true" ]; then
+        [ "${_MFG:-0}" == "1" ] && _FW="cts/sduart9098_combo.bin" || _FW="cts/sduart9098_combo_v1.bin"
     else
-        if [ "$_BT" == "true" ]; then
-            [ "${_MFG:-0}" == "1" ] && _FW="cts/pcieuart9098_combo.bin" || _FW="cts/pcieuart9098_combo_v1.bin"
-        else
-            [ "${_MFG:-0}" == "1" ] && _FW="cts/pcie9098_wlan.bin" || _FW="cts/pcie9098_wlan_v1.bin"
-        fi
+        [ "${_MFG:-0}" == "1" ] && _FW="cts/sd9098_wlan.bin" || _FW="cts/sd9098_wlan_v1.bin"
     fi
 
     # 현재 fw_name과 다르면 갱신
-    if [ "$_BUS" == "sdio" ]; then _BLK="SD9098"; else _BLK="PCIE9098"; fi
+    _BLK="SD9098"
     _CUR_FW=$(grep -A20 "^${_BLK}_0 " "$_MOD_FILE" 2>/dev/null | grep -m1 'fw_name=' | sed 's/.*fw_name=//' | tr -d ' ')
     if [ "${_CUR_FW:-}" != "$_FW" ]; then
         python3 /usr/local/logger/wifi_config.py 2 fw_name "$_FW"
@@ -303,7 +295,7 @@ elif [ "$WBRIDGE_ENGINE" = "moal" ] && [ "$BRIDGE_NONE" = "true" ]; then
     logger -p local0.info "[$tag:$LINENO] bridge disabled: skip moal bridge params (moal_args: $moal_args)"
 elif [ "$WBRIDGE_ENGINE" = "moal" ]; then
     moal_args="$moal_args bridge_mode=1 bridge_debug=$bridge_debug bridge_wlan_idx=$bridge_wlan_idx bridge_keepalive_ms=$bridge_keepalive_ms"
-    # bridge_keepalive_idle_ms: 신규 param — 미선언 드라이버(예: 현재 moal_imx8.ko)에 전달하면
+    # bridge_keepalive_idle_ms: 신규 param — 미선언 드라이버에 전달하면
     # insmod가 unknown-parameter로 실패하므로, 로드 대상 .ko가 선언한 경우에만 전달한다.
     # 게이트는 .modinfo 의 param 전용 토큰(parmtype=...:)으로 정탐한다 — busybox grep -a 는 NUL 이 많은
     # .ko 바이너리에서 NUL 이후 문자열을 놓쳐(BusyBox 1.30.1 실측: 실제 .ko 에 NOMATCH) 게이트가 항상
@@ -460,17 +452,8 @@ fi
 #logger -p local0.info "[$tag:$LINENO] Starting backup..."
 _DEFAULT_DIR="/opt/wlan/config"
 
-# BUS_TYPE에 따라 mod_para의 검증 패턴 동적 결정
-if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
-    _BUS_BAK=$(jq -r '.global.BUS_TYPE // "pcie"' "$WIFI_INIT_CONF_JSON" 2>/dev/null)
-else
-    _BUS_BAK="pcie"
-fi
-if [ "${_BUS_BAK}" = "sdio" ]; then
-    _MOD_PARA_PATTERN="SD9098_0"
-else
-    _MOD_PARA_PATTERN="PCIE9098_0"
-fi
+# mod_para 의 검증 패턴 — i.MX93(SDIO) 전용(#551)이라 SD9098 블록이다.
+_MOD_PARA_PATTERN="SD9098_0"
 
 /usr/local/scripts/backup_file.sh /lib/firmware/$MOD_PARA "$_MOD_PARA_PATTERN" "$_DEFAULT_DIR/wlan/wifi_mod_para.conf" \
     || logger -p local0.err "[$tag:$LINENO] backup failed: $MOD_PARA"
@@ -572,7 +555,7 @@ done
 unset _sv_iface _sv_rc _sv_value
 
 # Apply wifi_init_conf.json values to wifi_mod_para.conf
-# Mappings (PCIE9098_0/SD9098_0 ← mlan0, PCIE9098_1/SD9098_1 ← mlan1):
+# Mappings (SD9098_0 ← mlan0, SD9098_1 ← mlan1 — i.MX93(SDIO) 전용, #551):
 #   - net_rx        ← mlanN.net_rx (int)
 #   - mgmt_hex_dump ← mlanN.mgmt_hex_dump_enable (bool → 1/0)
 #   - bridge_mode   ← (블록에서 제거) engine="moal"이면 moal insmod 인자 bridge_mode=1로 전달
@@ -582,9 +565,8 @@ apply_mod_para_from_json() {
     local conf="/lib/firmware/$MOD_PARA"
     [ -f "$conf" ] || return 0
 
-    local _bus blk_prefix
-    _bus=$(jq -r '.global.BUS_TYPE // "pcie"' "$WIFI_INIT_CONF_JSON" 2>/dev/null)
-    if [ "$_bus" = "sdio" ]; then blk_prefix="SD9098"; else blk_prefix="PCIE9098"; fi
+    local blk_prefix
+    blk_prefix="SD9098"
 
     # dev_cap_mask 산출용 global fallback (인터페이스별 STANDARD가 비었을 때 사용)
     local g_standard g_devcap g_caldata
@@ -1020,9 +1002,8 @@ apply_radio_mode_bw() {
     # 첫 assoc이 해당 폭으로 협상된다. OMI 경로는 폐기(NXP FW가 STA BW 미반영).
     # mlan0 ax 는 11axcfg HE 5 GHz 폭 비트(B2)도 맞춘다(#510) — 결합 전 GET 은 d741f1b 이후 드라이버에서 호스트 사본이고,
     # 뒤의 mcstiercfg(GET→수정→SET)도 이 비트를 보존한다(결합 전 GET 은 호스트 사본 백필 — 드라이버
-    # d741f1b 코드 판독, 부팅 경로 미실측; 연결 중 보존은 2026-11-28 실측). d741f1b 가 없는 i.MX8MM
-    # 505.p14 는 결합 전 GET 의 HE TLV 가 비어 4(못 읽음)가 되고, 그때는 warn 만 남기며 AP→보드 폭은
-    # 결합 요청의 운영 모드 통지에 맡긴다(출하 바이너리 판독, 보드 미실측).
+    # d741f1b 코드 판독, 부팅 경로 미실측; 연결 중 보존은 2026-11-28 실측). 결합 전 GET 의 HE TLV 가
+    # 비면 4(못 읽음)가 되고, 그때는 warn 만 남기며 AP→보드 폭은 결합 요청의 운영 모드 통지에 맡긴다.
 
     if [ -n "$mode" ]; then
         # 마스크 테이블은 wifi_init_config_lib.sh 단일 정의 사용
@@ -1125,8 +1106,8 @@ apply_iface_radio_defaults() {
     wifi_fw_apply_antcfg "$WIFI_INIT_CONF_JSON" "$iface" || return 1
 
     # 광고 NSS intent(user_htstream)는 antcfgnss 로 건다(driver#41 — RF_ANTENNA 미발행,
-    # 물리 불변). antcfg SET 은 i.MX93 드라이버 f0e2118 부터 intent 를 바꾸지 않지만(wlan-driver-v2#133,
-    # i.MX8 505.p14 는 다시 계산한다) 순서는 그대로 antcfg 다음이다.
+    # 물리 불변). antcfg SET 은 i.MX93 드라이버 f0e2118 부터 intent 를 바꾸지 않지만(wlan-driver-v2#133)
+    # 순서는 그대로 antcfg 다음이다.
     wifi_fw_apply_antcfgnss "$WIFI_INIT_CONF_JSON" "$iface" || return 1
 
     # rate는 association 전에만 설정 가능하며 partial/default 혼합을 금지한다.

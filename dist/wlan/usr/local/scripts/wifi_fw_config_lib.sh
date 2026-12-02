@@ -185,21 +185,8 @@ wifi_fw_migrate_product_antcfg_json() {
             else .
             end
           else
-            # 505.p14/imx8 utility에는 antcfgnss(user_htstream) ABI가 없다.
-            # 후보 패키지가 주입한 exact 제품 profile만 안전하게 중화하고, 기존 custom
-            # SET(log-only)은 보존한다. deep merge로 verify만 주입된 경우도 제거한다.
-            (if is_product_request($a) and is_product_verify($a.verify)
-             then .mlan0.antcfg = (($a + {enabled:false, tx:"", rx:""}) | del(.verify))
-             elif is_product_verify($a.verify)
-             then .mlan0.antcfg |= del(.verify)
-             else .
-             end)
-            # 템플릿 merge 로 들어온 제품 antcfgnss 도 중화한다(적용 시도 자체를 차단).
-            | if ($n.enabled == true
-                  and (($n.value // "") | one_of(["0x1111", "0x2121"])))
-              then .mlan0.antcfgnss |= (. + {enabled: false})
-              else .
-              end
+            # 제품은 i.MX93 전용이다(#551). 다른 보드 값이면 설정을 건드리지 않는다.
+            .
           end
         # 퇴역 키 정리: fallback_antcfg 는 레거시 antcfg 위임 경로와 함께 제거됐다.
         # 소비 코드가 없어 남아 있어도 무해하지만, 죽은 키를 설정에 남기지 않는다.
@@ -233,7 +220,7 @@ wifi_fw_migrate_product_antcfg_json() {
 # 요구하면 정당한 튜닝이 매 부팅 err 로그를 만들어, 진짜 위반이 그 안에 묻힌다.
 # 이 게이트는 "다른 어떤 경로도 검사하지 않는 것" 만 남긴다.
 #
-# imx8/505 계열은 이 ABI로 qualification되지 않았으므로 적용 대상이 아니다.
+# imx93 이 아닌 보드 이름은 이 ABI 로 qualification 되지 않았으므로 적용 대상이 아니다(제품은 i.MX93 전용, #551).
 wifi_fw_validate_product_scan_profile() {
     local json="$1" board_type="${2:-imx93}"
     case "$board_type" in imx93*) ;; *) return 0 ;; esac

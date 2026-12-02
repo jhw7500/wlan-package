@@ -77,10 +77,6 @@ detect_board() {
             BOARD_TYPE=imx93; BUS_TYPE=sdio
             IIO_DEV_FALLBACK=/sys/bus/iio/devices/iio:device1
             ;;
-        I.MX8MM)
-            BOARD_TYPE=imx8mm; BUS_TYPE=pcie
-            IIO_DEV_FALLBACK=/sys/bus/iio/devices/iio:device0
-            ;;
         *)
             logger -p local0.emerg "[$tag:$LINENO] unsupported SoC identity: $SOC_ID" || true
             return 1
@@ -130,7 +126,6 @@ verify_loaded() {
     local board="$1" mlan_ko="$2" moal_ko="$3" expected_mlan expected_moal actual_mlan actual_moal
     case "$board" in
         imx93) expected_mlan=mlan_imx93.ko; expected_moal=moal_imx93.ko ;;
-        imx8mm) expected_mlan=mlan_imx8.ko; expected_moal=moal_imx8.ko ;;
         *)
             logger -p local0.emerg "[$tag:$LINENO] unsupported module board identity: $board" || true
             return 1
@@ -192,35 +187,10 @@ fi
 # jq의 stderr는 버리지 않고 캡처해 실패 원인(JSON 구문 오류 등)을 로그로 남긴다.
 # `2>&1 > file`은 stderr를 명령치환으로, stdout을 파일로 보낸다 (순서 중요).
 jq_err=$(jq --arg b "$BOARD_TYPE" --arg bus "$BUS_TYPE" --arg iio "$IIO_DEV" '
-            def is_product_verify($v):
-                (($v | type) == "object"
-                 and $v.physical_tx == "0x0303"
-                 and $v.physical_rx == "0x0303"
-                 and $v.user_htstream == "0x2121");
             .global.BOARD_TYPE = $b
             | .global.BUS_TYPE = $bus
             | .global.MOD_PARA = "cts/wifi_mod_para.conf"
             | .mcp.iio_device = $iio
-            | if ($b != "imx93"
-                  and .mlan0.antcfg.enabled == true
-                  and .mlan0.antcfg.tx == "0x0303"
-                  and .mlan0.antcfg.rx == "0x0101"
-                  and is_product_verify(.mlan0.antcfg.verify))
-              then .mlan0.antcfg = ((.mlan0.antcfg + {enabled:false, tx:"", rx:""}) | del(.verify))
-              elif ($b != "imx93" and is_product_verify(.mlan0.antcfg.verify))
-              then .mlan0.antcfg |= del(.verify)
-              else . end
-            # 505.p14/imx8 utility에는 antcfgnss(user_htstream) ABI가 없다.
-            # factory reset은 postinst migrate를 거치지
-            # 않고 template+board stage만 타므로, migrate의 비-imx93 분기와 동일하게
-            # 제품 antcfgnss(현행 0x1111, 종전 0x2121)를 여기서도 중화한다
-            # (custom 값은 보존, log-only).
-            | if ($b != "imx93"
-                  and .mlan0.antcfgnss.enabled == true
-                  and ((.mlan0.antcfgnss.value // "") == "0x1111"
-                       or (.mlan0.antcfgnss.value // "") == "0x2121"))
-              then .mlan0.antcfgnss |= (. + {enabled: false})
-              else . end
             ' \
             "$WIFI_CONF" 2>&1 > "$tmp")
 jq_rc=$?

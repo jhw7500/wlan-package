@@ -1,11 +1,6 @@
 #!/bin/bash
-# Detect eMMC block device number
-# iMX8MM: mmcblk2, iMX93: mmcblk0
-if [ -d /sys/block/mmcblk2 ]; then
-    EMMC_NUM=2
-else
-    EMMC_NUM=0
-fi
+# eMMC block device number — i.MX93 전용(#551): mmcblk0
+EMMC_NUM=0
 
 DISK=/dev/mmcblk${EMMC_NUM}
 P2=${DISK}p2
