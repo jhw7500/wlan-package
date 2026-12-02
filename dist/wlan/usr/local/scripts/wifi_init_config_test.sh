@@ -469,6 +469,17 @@ expect_equal "vhtbw 80"   "$(wifi_init_bw_to_vhtbw 80)"   "1"
 expect_equal "vhtbw auto" "$(wifi_init_bw_to_vhtbw auto)" "1"
 expect_equal "vhtbw invalid → empty" "$(wifi_init_bw_to_vhtbw 160 || true)" ""
 
+# httxcfg(HT Tx cfg) — 20 은 Bit 1(20/40 송신) 해제, 그 밖의 값은 부팅 기본값(#510).
+expect_equal "httx 20"   "$(wifi_init_bw_to_httx 20)"   "0x00000061"
+expect_equal "httx 40"   "$(wifi_init_bw_to_httx 40)"   "0x00000063"
+expect_equal "httx 80"   "$(wifi_init_bw_to_httx 80)"   "0x00000063"
+expect_equal "httx auto" "$(wifi_init_bw_to_httx auto)" "0x00000063"
+expect_equal "httx invalid → empty" "$(wifi_init_bw_to_httx 160 || true)" ""
+# 40·80·auto 값은 부팅 기본값(apply_iface_radio_defaults 의 httxcfg)과 같아야 한다 — 둘이 어긋나면
+# bw 를 되돌려도 부팅 때와 다른 송신 설정이 남는다.
+expect_equal "httx default matches the boot default" \
+    "$(grep -c "mlanutl \"\$iface\" httxcfg $(wifi_init_bw_to_httx 40) " "$WIFI_INIT_SH")" 1
+
 # --- wpa_supplicant common frequency resolver ---
 
 echo ""
@@ -1192,6 +1203,20 @@ cat > "$_he_tmpd/bin/mlanutl" <<'EOF'
 #!/bin/bash
 st="$HE_FAKE_DIR"
 echo "mlanutl $*" >> "$st/calls"
+# httxcfg: 상태 파일 "BG A". GET 은 실기 형식(2026-12-02 보드 1), SET 은 대역 인자(1=BG, 2=A, 없으면 둘 다).
+if [ "${2:-}" = httxcfg ]; then
+    read -r bg a < "$st/httx"
+    if [ $# -eq 2 ]; then
+        [ -f "$st/httx_get_fail" ] && exit 1
+        printf 'HT Tx cfg: \n    BG band:  %s\n     A band:  %s\n' "$bg" "$a"
+        exit 0
+    fi
+    [ -f "$st/httx_set_fail" ] && exit 1
+    [ -f "$st/httx_set_ignore" ] && exit 0
+    case "${4:-}" in 1) bg=$3 ;; 2) a=$3 ;; *) bg=$3; a=$3 ;; esac
+    echo "$bg $a" > "$st/httx"
+    exit 0
+fi
 [ "${2:-}" = 11axcfg ] || exit 0
 if [ $# -eq 2 ]; then
     [ -f "$st/get_fail" ] && exit 1
@@ -1219,9 +1244,12 @@ export WIFI_INIT_CONF_JSON="$_he_tmpd/conf.json"
 
 he_reset() { # [$1 = JSON]
     printf '%s\n' "$_he_orig" > "$_he_tmpd/he"
-    rm -f "$_he_tmpd/calls" "$_he_tmpd/get_fail" "$_he_tmpd/set_fail" "$_he_tmpd/set_ignore" "$_he_tmpd/set_corrupt_mcs"
+    echo "0x00000063 0x00000063" > "$_he_tmpd/httx"
+    rm -f "$_he_tmpd/calls" "$_he_tmpd/get_fail" "$_he_tmpd/set_fail" "$_he_tmpd/set_ignore" "$_he_tmpd/set_corrupt_mcs" \
+          "$_he_tmpd/httx_get_fail" "$_he_tmpd/httx_set_fail" "$_he_tmpd/httx_set_ignore"
     printf '%s\n' "${1:-$_he_json_ax}" > "$WIFI_INIT_CONF_JSON"
 }
+httx_state() { cat "$_he_tmpd/httx"; }
 he_state() { cat "$_he_tmpd/he"; }
 he_b0() { awk '{print $13}' "$_he_tmpd/he"; }
 he_count() { # $1 pattern → 호출 기록에서 일치하는 줄 수
@@ -1411,6 +1439,74 @@ _rc=0; wifi_he_cap_restore mlan0 "$_he_orig" || _rc=$?
 expect_equal "he restore whose GET fails is unverified (rc)" "$_rc" 2
 expect_equal "he restore whose GET fails still issued the SET" "$(he_state)" "$_he_orig"
 
+# --- httxcfg(보드 송신 20/40) helpers (#510) ---
+# 실기 형식 GET 을 두 대역 값으로 읽는다.
+he_reset
+expect_equal "httx get parses both bands" "$(wifi_httx_get mlan0)" "0x00000063 0x00000063"
+touch "$_he_tmpd/httx_get_fail"
+_rc=0; wifi_httx_get mlan0 >/dev/null || _rc=$?
+expect_equal "httx get fails when GET fails (rc)" "$_rc" 1
+
+# mlan0 의 11ax: bw 20 → 0x61(두 대역), SET 1회. 이미 같으면 SET 하지 않는다.
+he_reset
+_rc=0; wifi_init_apply_httx_bw mlan0 20 || _rc=$?
+expect_equal "httx ax bw20 applies (rc)" "$_rc" 0
+expect_equal "httx ax bw20 clears bit1 on both bands" "$(httx_state)" "0x00000061 0x00000061"
+expect_equal "httx ax bw20 issues one SET" "$(he_count 'mlan0 httxcfg 0x')" 1
+: > "$_he_tmpd/calls"
+_rc=0; wifi_init_apply_httx_bw mlan0 20 || _rc=$?
+expect_equal "httx ax bw20 again is a no-op (rc)" "$_rc" 0
+expect_equal "httx ax bw20 again issues no SET" "$(he_count 'mlan0 httxcfg 0x')" 0
+for _bw in 40 80 auto; do
+    he_reset; echo "0x00000061 0x00000061" > "$_he_tmpd/httx"
+    _rc=0; wifi_init_apply_httx_bw mlan0 "$_bw" || _rc=$?
+    expect_equal "httx ax bw$_bw restores the boot default (rc)" "$_rc" 0
+    expect_equal "httx ax bw$_bw restores the boot default" "$(httx_state)" "0x00000063 0x00000063"
+done
+
+# mlan0 의 n·ac 는 bw 와 무관하게 부팅 기본값을 둔다 — 송신 처리는 지금과 같고, 앞선 ax bw 20 이 남긴
+# 0x61 은 기본값으로 돌린다.
+he_reset '{"mlan0":{"STANDARD":"ac"},"global":{}}'
+_rc=0; wifi_init_apply_httx_bw mlan0 20 || _rc=$?
+expect_equal "httx ac bw20 keeps the boot default (rc)" "$_rc" 0
+expect_equal "httx ac bw20 keeps the boot default (no SET)" "$(he_count 'mlan0 httxcfg 0x')" 0
+he_reset '{"mlan0":{"STANDARD":"n"},"global":{}}'; echo "0x00000061 0x00000061" > "$_he_tmpd/httx"
+_rc=0; wifi_init_apply_httx_bw mlan0 40 || _rc=$?
+expect_equal "httx n after an ax bw20 returns to the boot default (rc)" "$_rc" 0
+expect_equal "httx n after an ax bw20 returns to the boot default" "$(httx_state)" "0x00000063 0x00000063"
+
+# mlan1 은 다루지 않는다(3, 호출 없음).
+he_reset '{"mlan0":{"STANDARD":"ax"},"mlan1":{"STANDARD":"ax"},"global":{}}'
+_rc=0; wifi_init_apply_httx_bw mlan1 20 || _rc=$?
+expect_equal "httx not applicable on mlan1 (rc)" "$_rc" 3
+expect_equal "httx not applicable on mlan1 (no httxcfg call)" "$(he_count httxcfg)" 0
+
+# GET·SET 실패, SET 이 반영되지 않음(다시 읽은 값이 다름)은 1.
+for _httx_fault in httx_get_fail httx_set_fail httx_set_ignore; do
+    he_reset; touch "$_he_tmpd/$_httx_fault"
+    _rc=0; wifi_init_apply_httx_bw mlan0 20 || _rc=$?
+    expect_equal "httx ax bw20 with $_httx_fault fails (rc)" "$_rc" 1
+done
+
+# 스냅샷: mlan0 이면 지금 두 대역 값, mlan1·GET 실패면 빈 출력.
+he_reset; echo "0x00000063 0x00000061" > "$_he_tmpd/httx"
+expect_equal "httx snapshot on mlan0" "$(wifi_httx_snapshot mlan0)" "0x00000063 0x00000061"
+expect_equal "httx snapshot on mlan1 is empty" "$(wifi_httx_snapshot mlan1)" ""
+touch "$_he_tmpd/httx_get_fail"
+expect_equal "httx snapshot with an unreadable GET is empty" "$(wifi_httx_snapshot mlan0)" ""
+
+# 복원: 대역별로 SET 하고 다시 읽어 스냅샷과 같은지 본다.
+he_reset; echo "0x00000061 0x00000061" > "$_he_tmpd/httx"
+_rc=0; wifi_httx_restore mlan0 "0x00000063 0x00000061" || _rc=$?
+expect_equal "httx restore per band (rc)" "$_rc" 0
+expect_equal "httx restore per band" "$(httx_state)" "0x00000063 0x00000061"
+expect_equal "httx restore sets each band" "$(he_count 'mlan0 httxcfg 0x00000063 1')$(he_count 'mlan0 httxcfg 0x00000061 2')" 11
+for _httx_fault in httx_set_fail httx_set_ignore httx_get_fail; do
+    he_reset; echo "0x00000061 0x00000061" > "$_he_tmpd/httx"; touch "$_he_tmpd/$_httx_fault"
+    _rc=0; wifi_httx_restore mlan0 "0x00000063 0x00000063" || _rc=$?
+    expect_equal "httx restore with $_httx_fault fails (rc)" "$_rc" 1
+done
+
 # 부팅 경로: wifi_init.sh 의 apply_radio_mode_bw 본문을 그대로 꺼내 실행한다.
 _he_fn=$(awk '/^apply_radio_mode_bw\(\) \{$/ {f = 1} f {print} f && /^\}$/ {exit}' "$WIFI_INIT_SH")
 if [ -z "$_he_fn" ]; then
@@ -1453,6 +1549,30 @@ else
     expect_equal "boot: DEV_CAP_MASK 11ax off keeps the boot step ok" "$_rc" 0
     expect_equal "boot: DEV_CAP_MASK 11ax off skips 11axcfg" "$(he_count 11axcfg)" 0
     expect_equal "boot: DEV_CAP_MASK 11ax off leaves no 11axcfg warning" "$(grep -c '11axcfg' "$_he_tmpd/log")" 0
+    # httxcfg(보드 송신 20/40, #510): ax bw 20 은 0x61, 80 은 부팅 기본값, n·ac·연결 중·bw 없음은 건드리지 않는다.
+    he_reset '{"mlan0":{"STANDARD":"ax","radio":{"bw":"20"}},"global":{}}'
+    apply_radio_mode_bw mlan0
+    expect_equal "boot: ax radio.bw 20 clears httxcfg bit1" "$(httx_state)" "0x00000061 0x00000061"
+    he_reset '{"mlan0":{"STANDARD":"ax","radio":{"bw":"80"}},"global":{}}'
+    echo "0x00000061 0x00000061" > "$_he_tmpd/httx"
+    apply_radio_mode_bw mlan0
+    expect_equal "boot: ax radio.bw 80 keeps the httxcfg boot default" "$(httx_state)" "0x00000063 0x00000063"
+    he_reset '{"mlan0":{"STANDARD":"ac","radio":{"bw":"20"}},"global":{}}'
+    apply_radio_mode_bw mlan0
+    expect_equal "boot: ac radio.bw 20 leaves httxcfg at the boot default" "$(httx_state)" "0x00000063 0x00000063"
+    he_reset '{"mlan0":{"STANDARD":"ax","radio":{}},"global":{}}'
+    apply_radio_mode_bw mlan0
+    expect_equal "boot: no radio.bw leaves httxcfg alone" "$(he_count httxcfg)" 0
+    he_reset '{"mlan0":{"STANDARD":"ax","radio":{"bw":"20"}},"global":{}}'
+    touch "$_he_tmpd/connected"
+    apply_radio_mode_bw mlan0
+    rm -f "$_he_tmpd/connected"
+    expect_equal "boot: connected skips httxcfg" "$(he_count httxcfg)" 0
+    he_reset '{"mlan0":{"STANDARD":"ax","radio":{"bw":"20"}},"global":{}}'
+    touch "$_he_tmpd/httx_set_fail"; : > "$_he_tmpd/log"
+    _rc=0; apply_radio_mode_bw mlan0 || _rc=$?
+    expect_equal "boot: httxcfg failure does not fail the boot step" "$_rc" 0
+    expect_equal "boot: httxcfg failure leaves one error" "$(grep -c 'local0\.err .*httxcfg' "$_he_tmpd/log")" 1
     unset -f wlan_is_connected logger sleep apply_radio_mode_bw
 fi
 

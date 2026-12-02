@@ -203,6 +203,20 @@ def test_handoff_radio_bw_documents_he_width_and_its_limit():
     assert "운영 모드 통지" in sec and "11axcfg" in sec and "2026-11-23" in sec
 
 
+def test_schema_mlan0_radio_bw_states_board_tx_limit():
+    """#510: ax 의 bw 20 은 보드 송신 20/40 허용(httxcfg Bit 1)도 끈다."""
+    desc = _radio_prop("mlan0", "bw")["description"]
+    assert "httxcfg" in desc, desc
+
+
+def test_handoff_radio_bw_documents_board_tx_limit():
+    """#510: radio.bw 행과 §3.10.5a 가 보드 송신 폭(httxcfg) 동작과 2026-12-02 실측을 적는다."""
+    row = " | ".join(_handoff_row("radio.bw"))
+    assert "httxcfg" in row, row
+    sec = _section("#### 3.10.5a ")
+    assert "httxcfg" in sec and "2026-12-02" in sec
+
+
 WIFI_SH = WLAN_ROOT / "usr/local/scripts/wifi.sh"
 
 

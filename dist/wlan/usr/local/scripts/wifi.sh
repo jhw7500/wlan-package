@@ -787,7 +787,7 @@ get_vht_assoc_cap() {
 # stdout=결과 메시지, return: 0 ok / 2 invalid bw / 5 htcapinfo / 6 vhtcfg / 12 11axcfg
 # (6은 VHT cap GET 실패와 vhtcfg SET 실패 둘 다 포함 — 호출자 로그로 구분)
 apply_bw_caps() { # $1 iface, $2 bw
-    local iface="$1" bw="$2" htcap vhtbw vhtcap msg he_rc
+    local iface="$1" bw="$2" htcap vhtbw vhtcap msg he_rc httx_rc
     htcap=$(wifi_init_bw_to_htcap "$bw")
     vhtbw=$(wifi_init_bw_to_vhtbw "$bw")
     { [ -z "$htcap" ] || [ -z "$vhtbw" ]; } && return 2
@@ -817,6 +817,17 @@ apply_bw_caps() { # $1 iface, $2 bw
         4) msg="$msg / HE 5G 40/80 bit unchanged (11axcfg unreadable)"
            logger -p local0.warning "[$tag:$LINENO] [$iface] 11axcfg HE capability unreadable - HE 5G 40/80 bit not changed (bw=$bw)" ;;
         *) echo "$msg"; echo "11axcfg: HE capability width not applied (bw=$bw)"; return 12 ;;
+    esac
+    # 보드 송신 폭(httxcfg Bit 1, #510) — 위 능력 값만으로는 HE 연결의 보드 송신이 40 MHz 로 남는다.
+    # 해당 없음(3)은 건너뛰고, 실패해도 bw 변경은 롤백하지 않고 메시지·경고만 남긴다(AP→보드 폭은
+    # 위 능력 값으로 이미 묶였다).
+    httx_rc=0
+    wifi_init_apply_httx_bw "$iface" "$bw" || httx_rc=$?
+    case "$httx_rc" in
+        0) msg="$msg / httxcfg $(wifi_init_httx_target "$iface" "$bw")" ;;
+        3) ;;
+        *) msg="$msg / httxcfg unchanged (TX 20/40 setting not applied)"
+           logger -p local0.warning "[$tag:$LINENO] [$iface] httxcfg TX 20/40 setting not applied (bw=$bw)" ;;
     esac
     echo "$msg"
     return 0
@@ -2340,6 +2351,10 @@ rollback_radio_live() { # $1 iface
             2) wifi_wpa_run_child logger -p local0.warning "[$tag:$LINENO] [$1] rollback: 11axcfg (HE capability) restore unverified - GET unreadable after SET" ;;
             *) wifi_wpa_run_child logger -p local0.warning "[$tag:$LINENO] [$1] rollback: 11axcfg (HE capability) restore failed" ;;
         esac
+    fi
+    if [ -n "${SNAP_HTTX:-}" ]; then
+        wifi_wpa_run_child_call wifi_httx_restore "$1" "$SNAP_HTTX" >/dev/null 2>&1 || \
+            wifi_wpa_run_child logger -p local0.warning "[$tag:$LINENO] [$1] rollback: httxcfg (TX 20/40) restore failed"
     fi
     # reassociate가 reconnect보다 부드럽고 cap 변경 반영이 확실 (실기 검증)
     wifi_wpa_run_child wpa_cli -i "$1" reassociate >/dev/null 2>&1 || wifi_wpa_run_child wpa_cli -i "$1" reconnect >/dev/null 2>&1
@@ -6180,6 +6195,8 @@ case "$2" in
     esac
     # HE 능력(11axcfg) 5 GHz 레코드 — 적용 대상(mlan0·STANDARD ax)일 때만. 롤백은 레코드 전체를 SET(#510)
     SNAP_HE=$(wifi_wpa_child_call wifi_init_he_bw_snapshot "$IFACE")
+    # httxcfg 두 대역 값 — mlan0 일 때만. 롤백은 대역별로 되돌린다(#510)
+    SNAP_HTTX=$(wifi_wpa_child_call wifi_httx_snapshot "$IFACE")
 
     # bandcfg(=mode 적용)는 disconnect가 필요하다. mode를 새로 stage했거나,
     # committed mode가 라이브 bandcfg와 달라 재적용이 필요할 때만 disconnect 경로.

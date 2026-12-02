@@ -982,7 +982,7 @@ apply_iface_thermal_mgmt() {
 # (wifi_init.service OnFailure=emergency reboot 방지) — 실패는 logger로만 남긴다.
 apply_radio_mode_bw() {
     local iface="$1"
-    local mode bw mask htcap vhtbw vhtcap ok i freq_bands he_rc
+    local mode bw mask htcap vhtbw vhtcap ok i freq_bands he_rc httx_rc
 
     [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1 || return 0
 
@@ -1079,6 +1079,13 @@ apply_radio_mode_bw() {
             3) ;;
             4) logger -p local0.warn "[$tag:$LINENO] [$iface] 11axcfg HE capability unreadable before association; HE 5G 40/80 bit not applied (bw=$bw)" ;;
             *) logger -p local0.err "[$tag:$LINENO] [$iface] 11axcfg HE width failed (bw=$bw; run 'wifi N radio-apply' to retry)" ;;
+        esac
+        # 보드 송신 폭(httxcfg Bit 1, #510) — 위 apply_iface_radio_defaults 의 부팅 기본값(0x63)을 ax bw 20 이면 0x61 로 덮는다.
+        httx_rc=0
+        wifi_init_apply_httx_bw "$iface" "$bw" || httx_rc=$?
+        case "$httx_rc" in
+            0|3) ;;
+            *) logger -p local0.err "[$tag:$LINENO] [$iface] httxcfg TX 20/40 setting failed (bw=$bw; run 'wifi N radio-apply' to retry)" ;;
         esac
         logger -p local0.info "[$tag:$LINENO] [$iface] radio bw=$bw (htcapinfo $htcap, vht bwcfg=$vhtbw)"
     fi
