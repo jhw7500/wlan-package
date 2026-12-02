@@ -13,6 +13,10 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **테스트**: wlan-opc `opcd/tests/test_handler.c` 가 흐름이 없을 때와 열려 있을 때(0x0004, 0xFFFF), 한 요청 안에서 개시 뒤 이외의 값이 올 때의 NG 0x0018, 흐름 폐기, 저장 리스트와 파일 불변을 확인한다.
 - 패키지에 실리는 문구 3곳(패키지 설명의 0.7.1 이력 줄, `wifi_event.sh` 주석, `wifi_init_conf.json` 설명 문장)에서 발주처 약칭을 뺐다. 동작과 설정 값은 그대로다(#558, SemVer patch).
 - 런타임을 i.MX93(SDIO) 전용으로 정리한다(#551 ①). i.MX8MM SoC 는 다른 미지원 SoC 와 같이 감지에서 거부되고(설치·부팅이 미지원 SoC 로 끝난다), 그 SoC 에서는 `wifi <iface> antcfg|nss` 의 켜는 요청도 "보드 감지 불가"로 거부된다. 설정을 못 읽어도 i.MX8 경로로 빠지지 않는다 — `switchd`·`wifi_logger_mmc`·브리지 IRQ(`--bus-type sdio`)·`wifi_checker`·mod_para 블록·펌웨어 이름·`wifi_config.py` 가 i.MX93 값만 쓴다(이전에는 설정이 깨지면 switchd 가 i.MX8MM PMIC 경로, logger_mmc 가 mmc2 를 읽었다). `wifi-capture`·`wifi-logger` 는 moal `505.*` 를 자동으로 비트맵 형식으로 보지 않는다(`NETMON_BAND_MODE=bitmap` 으로는 그대로 쓸 수 있다). i.MX93 은 설정이 정상이면 동작이 같다.
+- **moal STA 브리지의 무선 송신 큐 기본값을 512 에서 256 패킷으로 낮추고, 0.8.12 이하에서 업그레이드하면 설정값을 한 번 256 으로 바꾼다**(#555, SemVer patch)
+  - 링크 용량을 넘는 상향 포화에서 ping 중앙값이 26 Mbps 512 → 406 ms, 52 Mbps 265 → 216 ms 로 줄었다. HT20 부터 ax 80 MHz 2스트림까지 TCP 처리량은 512 와 같았다(2026-12-02 실측).
+  - `json_merge` 는 기존 값을 보존하므로, postinst 가 dpkg 가 넘기는 이전 버전이 0.8.13 보다 낮을 때만 `wbridge.optimize.wlan_txqueuelen` 을 템플릿 값으로 바꾼다. 브리지는 업데이트 뒤 재부팅(필수)에서 새 값을 적용한다. 신규 설치·그 뒤의 업그레이드·같은 버전 재설치는 운영자 값을 건드리지 않는다. 경계 0.8.13 은 이 변경을 싣는 릴리스 버전이다.
+- **동작 변경**: 0.8.12 이하에서 올리면 `wifi mlan0 br txq` 로 바꿔 둔 값(10000 포함)도 256 이 된다. 다른 값이 필요하면 업그레이드 뒤 `wifi mlan0 br txq <값>` 으로 다시 둔다.
 
 ## 0.8.12 (2026-12-01)
 

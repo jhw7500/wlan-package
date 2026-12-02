@@ -18,7 +18,7 @@
 # WBRIDGE_OPTIMIZE=1                # 0=커널 튜닝 OFF, 1=ON
 # WBRIDGE_MODE=normal               # latency | normal | eco | thermal
 # WBRIDGE_IRQ_AFFINITY=auto         # auto | pinned | none
-# WBRIDGE_WLAN_TXQUEUELEN=512       # 64..10000, WBRIDGE_OPTIMIZE=1·engine=moal STA 무선 송신 큐 길이(패킷)
+# WBRIDGE_WLAN_TXQUEUELEN=256       # 64..10000, WBRIDGE_OPTIMIZE=1·engine=moal STA 무선 송신 큐 길이(패킷)
 #
 # --- 링크 가드 (link_guard 그룹) ---
 # WBRIDGE_LINK_GUARD=1              # 0=OFF, 1=ON

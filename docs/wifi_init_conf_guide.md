@@ -415,10 +415,11 @@ lsmod 대기(최대 15초)를 먼저 한다. 따라서 별도의 grace 플래그
 | `mode` | string | `"normal"` | 동작 모드: `"latency"`, `"normal"`, `"eco"`, `"thermal"` |
 | `irq_affinity` | string | `"auto"` | IRQ affinity 정책: `"auto"` (코어수 자동판단), `"pinned"` (명시적 CPU 핀), `"none"` (커널 기본) |
 | `profile_version` | int | `1` | 프로파일 스키마 버전 (로깅/메타데이터용) |
-| `wlan_txqueuelen` | int | `512` | 무선 인터페이스 송신 큐 길이(패킷), 범위 `64..10000`. `optimize.enabled=true`·`engine=moal` 이고 bridge 인터페이스가 STA(managed)일 때만 UDP 최적화 뒤에 설정한다. `10000` 이면 종전 동작 |
+| `wlan_txqueuelen` | int | `256` | 무선 인터페이스 송신 큐 길이(패킷), 범위 `64..10000`. `optimize.enabled=true`·`engine=moal` 이고 bridge 인터페이스가 STA(managed)일 때만 UDP 최적화 뒤에 설정한다. `10000` 이면 0.8.10 이하 동작 |
 
-**`wlan_txqueuelen` 운영 메모** (#508)
-- 증상: 업링크가 링크 용량을 넘으면 큐(종전 10000 패킷, 약 15 MB)가 차서 수 초의 지연·수신 꼬리가 생긴다. 기본값 512 는 처리량 손실 없이 이를 약 1/10 로 줄인다.
+**`wlan_txqueuelen` 운영 메모** (#508, #555)
+- 증상: 업링크가 링크 용량을 넘으면 큐(0.8.10 이하 10000 패킷, 약 15 MB)가 차서 수 초의 지연·수신 꼬리가 생긴다. 0.8.11 의 512 는 처리량 손실 없이 이를 약 1/10 로 줄였고, 기본값 256 은 느린 링크에서 더 줄인다(26 Mbps 포화 ping 중앙값 512 → 406 ms, 52 Mbps 265 → 216 ms). 2026-12-02 실측에서 HT20 부터 ax 80 MHz 2스트림까지 TCP 처리량은 512 와 같았다.
+- 업그레이드: 0.8.12 이하에서 올리면 설정의 값을 기존 값과 상관없이 한 번 `256` 으로 바꾼다. 브리지는 업데이트 뒤 재부팅(필수)에서 새 값을 적용한다. 그 뒤의 업그레이드와 같은 버전 재설치에서는 운영자 값을 보존한다.
 - `10000` 으로 두면 종전 동작으로 돌아간다.
 - 조회: `wifi mlan0 br txq` (설정값과 현재 큐 길이). 변경: `wifi mlan0 br txq <N>` — JSON 에 저장하고, `optimize.enabled=true`·`engine=moal` 이며 `bridge_iface` 가 그 인터페이스인 STA 브리지가 실행 중이면 재시작 없이 즉시 적용한다. 조건이 맞지 않으면 저장만 하고 이유를 출력하며, 조건을 만족하는 bridge 시작 때 적용된다.
 - 큐 초과 폐기는 `tc -s qdisc show dev mlan0` 의 drops, `/sys/kernel/moal_bridge/stats` 의 `p2w err` 로 센다.

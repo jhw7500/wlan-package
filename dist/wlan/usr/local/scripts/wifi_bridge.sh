@@ -41,7 +41,7 @@ _load_wbridge_json_defaults() {
         "WBRIDGE_WLAN_ROAM_GRACE_SEC=\(.link_guard.wlan_roam_grace_sec // 15)",
         "WBRIDGE_WLAN_DOWN_RESTART=\(if .link_guard.wlan_down_restart then 1 else 0 end)",
         "WBRIDGE_PROFILE_VERSION=\(.optimize.profile_version // 1)",
-        "WBRIDGE_WLAN_TXQUEUELEN=\(.optimize.wlan_txqueuelen // 512)")
+        "WBRIDGE_WLAN_TXQUEUELEN=\(.optimize.wlan_txqueuelen // 256)")
     ' "$CONF_JSON" 2>/dev/null)
 }
 _load_wbridge_json_defaults
@@ -62,7 +62,7 @@ WBRIDGE_ENGINE=${WBRIDGE_ENGINE:-pcap}
 REQUESTED_MODE=${WBRIDGE_MODE:-normal}
 THERMAL_STATE=${WBRIDGE_THERMAL_STATE:-ok}
 PROFILE_VERSION=${WBRIDGE_PROFILE_VERSION:-1}
-WLAN_TXQUEUELEN=${WBRIDGE_WLAN_TXQUEUELEN:-512}
+WLAN_TXQUEUELEN=${WBRIDGE_WLAN_TXQUEUELEN:-256}
 MODE_FORCE=${WBRIDGE_MODE_FORCE:-0}
 LINK_GUARD=${WBRIDGE_LINK_GUARD:-1}
 LINK_DOWN_DEBOUNCE_SEC=${WBRIDGE_LINK_DOWN_DEBOUNCE_SEC:-2}
@@ -147,8 +147,8 @@ case "$WBRIDGE_ENGINE" in
 esac
 
 if ! [[ "$WLAN_TXQUEUELEN" =~ ^[1-9][0-9]*$ ]] || [ "${#WLAN_TXQUEUELEN}" -gt 5 ] || [ "$WLAN_TXQUEUELEN" -lt 64 ] || [ "$WLAN_TXQUEUELEN" -gt 10000 ]; then
-    logger -p local0.warn "[$tag:$LINENO] [$IFACE] Invalid WBRIDGE_WLAN_TXQUEUELEN='$WLAN_TXQUEUELEN', fallback to 512"
-    WLAN_TXQUEUELEN=512
+    logger -p local0.warn "[$tag:$LINENO] [$IFACE] Invalid WBRIDGE_WLAN_TXQUEUELEN='$WLAN_TXQUEUELEN', fallback to 256"
+    WLAN_TXQUEUELEN=256
 fi
 
 EFFECTIVE_MODE="$REQUESTED_MODE"
