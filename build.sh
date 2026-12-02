@@ -78,7 +78,6 @@ if [ "${WLAN_PACKAGE_NO_BRIDGE:-0}" != 1 ]; then
 echo "Building wbridge binaries..."
 
 WBRIDGE_DIR="${BASEDIR}/wlan-bridge/wbridge"
-MAKE_FOR_IMX8="${WBRIDGE_DIR}/make-for-imx8"
 MAKE_FOR_IMX93="${WBRIDGE_DIR}/make-for-imx93"
 
 cd "${WBRIDGE_DIR}" || { echo "Error: cannot enter ${WBRIDGE_DIR}" >&2; exit 1; }
@@ -103,8 +102,8 @@ build_wbridge_debug_native_optional() {
 }
 
 cross_build_board() {
-    local board="$1"            # imx8 | imx93
-    local script="$2"           # make-for-imx8 | make-for-imx93
+    local board="$1"            # imx93
+    local script="$2"           # make-for-imx93
     local suffix="_${board}"
 
     if [ ! -x "${script}" ]; then
@@ -113,8 +112,7 @@ cross_build_board() {
     fi
 
     echo "[wbridge] cross-build ${board} (BOARD_SUFFIX=${suffix})"
-    # NOTE: clean 호출하지 않음. Makefile이 OBJDIR_R/OBJDIR_D를 board별로 분리하므로
-    # imx8 산출물(release/wbridge_imx8 등)과 imx93 산출물을 같은 release/에 공존 가능.
+    # NOTE: clean 호출하지 않음(위에서 make clean 을 했다). Makefile이 OBJDIR_R/OBJDIR_D를 board별로 분리한다.
     BOARD_SUFFIX="${suffix}" "${script}" release \
         || { echo "Error: cross-build ${board} release failed"; exit 1; }
     BOARD_SUFFIX="${suffix}" "${script}" debug \
@@ -126,8 +124,8 @@ if [ "${HOST_ARCH}" = "aarch64" ] || [ "${HOST_ARCH}" = "arm64" ]; then
     build_wbridge_native || { echo "Error: Failed to build wbridge binaries"; exit 1; }
     build_wbridge_debug_native_optional
 else
-    echo "Cross build (host != aarch64); building imx8 + imx93"
-    cross_build_board "imx8"  "${MAKE_FOR_IMX8}"
+    # 제품은 i.MX93 전용이다(#551). wlan-bridge 의 다른 보드용 빌드 스크립트는 부르지 않는다.
+    echo "Cross build (host != aarch64); building imx93"
     cross_build_board "imx93" "${MAKE_FOR_IMX93}"
 fi
 
@@ -154,11 +152,11 @@ find "${BASEDIR}/dist/wlan/usr/local/wlan-bridge/debug" -maxdepth 1 \
 
 # Native vs cross 빌드에 따라 산출물 이름이 다르다.
 # - native(aarch64): wbridge, wbridge-tpacket (suffix 없음)
-# - cross: wbridge_imx8/_imx93, wbridge-tpacket_imx8/_imx93 (양쪽 다 빌드)
+# - cross: wbridge_imx93, wbridge-tpacket_imx93 (i.MX93 전용, #551)
 if [ "${HOST_ARCH}" = "aarch64" ] || [ "${HOST_ARCH}" = "arm64" ]; then
     WBRIDGE_BINS=("wbridge" "wbridge-tpacket")
 else
-    WBRIDGE_BINS=("wbridge_imx8" "wbridge-tpacket_imx8" "wbridge_imx93" "wbridge-tpacket_imx93")
+    WBRIDGE_BINS=("wbridge_imx93" "wbridge-tpacket_imx93")
 fi
 
 # Verify binaries exist before copying

@@ -17,11 +17,10 @@ import pytest
 TESTS_DIR = Path(__file__).resolve().parent
 SCRIPTS_DIR = TESTS_DIR.parent
 WLAN = TESTS_DIR.parents[3]  # dist/wlan
+REPO = TESTS_DIR.parents[5]
 
-# 검사 대상: 장치에서 도는 코드. 시험 파일과 #551 비목표·다른 PR 몫은 뺀다.
+# 검사 대상: 장치에서 도는 코드. 시험 파일과 #551 비목표는 뺀다.
 EXCLUDED = {
-    # PR ② 에서 cron 항목과 함께 지운다(mmc2 고정 — i.MX8 eMMC 경로).
-    "usr/local/scripts/chk_mmc.sh",
     # #551 비목표: 호출하는 곳 없는 PCIE9098 고정 MAC 도구, 따로 판단한다.
     "usr/local/logger/wifi_mac_save.py",
     "usr/local/logger/wifi_mac_set.py",
@@ -99,6 +98,62 @@ def test_runtime_has_no_imx8_or_pcie_trace():
     for path in files:
         found += violations(path.relative_to(WLAN).as_posix(), path.read_text(encoding="utf-8", errors="replace"))
     assert found == []
+
+
+# 빌드·릴리스 게이트·payload 도 i.MX93 산출물만 다룬다(#551 ②). i.MX8 wbridge·드라이버·wpa·mlanevent,
+# PCIe 전용 펌웨어, i.MX8MM eMMC 를 읽던 chk_mmc.sh 와 그 cron 항목이 다시 들어오면 실패한다.
+BUILD_FILES = [
+    "build.sh",
+    "scripts/validate_release.sh",
+    "scripts/validate_release_test.sh",
+    "scripts/package_tar_test.sh",
+    "scripts/source_archive_manifest.txt",
+    "dist/wlan/DEBIAN/payload-manifest.txt",
+    "dist/wlan/opt/wlan/config/crontab",
+    "dist/wlan/opt/wlan/driver/DRIVER_MANIFEST.md",
+]
+BUILD_FORBIDDEN = re.compile(r"imx8|pcie(?:uart)?9098|chk_mmc", re.I)
+
+
+def build_violations(rel: str, text: str) -> list[str]:
+    return [f"{rel}:{n}: {line.strip()}" for n, line in enumerate(text.splitlines(), 1) if BUILD_FORBIDDEN.search(line)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'MAKE_FOR_IMX8="${WBRIDGE_DIR}/make-for-imx8"',
+        '    WBRIDGE_BINS=("wbridge_imx8" "wbridge-tpacket_imx8" "wbridge_imx93" "wbridge-tpacket_imx93")',
+        "opt/wlan/driver/mlan_imx8.ko",
+        "usr/lib/firmware/cts/pcieuart9098_combo.bin",
+        "00 *     * * *    root        /usr/local/scripts/chk_mmc.sh",
+    ],
+)
+def test_build_scanner_catches_known_imx8_artifacts(line):
+    """양성 대조: 예전 빌드·목록·crontab 에 있던 줄을 검사기가 잡는다."""
+    assert build_violations("x", line), line
+
+
+def test_build_gates_and_payload_have_no_imx8_artifacts():
+    found = []
+    for rel in BUILD_FILES:
+        path = REPO / rel
+        if not path.is_file():
+            if (REPO / ".git").exists():
+                pytest.fail(f"missing build input: {rel}")
+            pytest.skip("not a git checkout (extracted source archive)")
+        found += build_violations(rel, path.read_text(encoding="utf-8", errors="replace"))
+    assert found == []
+
+
+def test_no_tracked_imx8_payload_files():
+    if not (REPO / ".git").exists():
+        pytest.skip("not a git checkout (extracted source archive)")
+    tracked = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "dist/wlan"], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    assert any(p.endswith("wpa_supplicant.imx93") for p in tracked), "git ls-files matcher is broken"
+    assert [p for p in tracked if BUILD_FORBIDDEN.search(p.rsplit("/", 1)[-1])] == []
 
 
 # wlan-bridge scripts/setup-irq-affinity.sh(69bf7e5) 는 --bus-type 이 없으면 WBRIDGE_BUS_TYPE, 그것도 없으면

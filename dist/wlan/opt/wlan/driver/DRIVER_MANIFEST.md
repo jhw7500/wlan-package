@@ -17,9 +17,7 @@
 |------|---------|---------|------------|----------|
 | debug/mlan.ko | `84edd25e2b778382bcd4235756bdabc00a2c591024d0ba3f1a87c57707da9e10` | 552.p22 | A3447C7867B96EF5AFEF0C9 | 6.6.3-lts-next-g1c0b4db17dce SMP preempt mod_unload modversions aarch64 |
 | debug/moal.ko | `c4331a78f287a75422e806a3f83ffd4db53b58ca52d28b9acdc3ac47bf384d32` | 552.p22 | 6E1F62844C9EBD2C56A2195 | 6.6.3-lts-next-g1c0b4db17dce SMP preempt mod_unload modversions aarch64 |
-| mlan_imx8.ko | `ce5f2d57e8361fc1fb790a08a0536d4d4cbafd348f9eb8d9180b7e8d3afba644` | 505.p14 | C313A4C1BA94176BBBF91E7 | 6.6.3-lts-next-g9bc88c3c4469-dirty SMP preempt mod_unload modversions aarch64 |
 | mlan_imx93.ko | `bb43af433be787b0037fa8728e1f66baad7d4d9dfe1019a3d474d43723dbb439` | 552.p22 | A3447C7867B96EF5AFEF0C9 | 6.6.3-lts-next-g1c0b4db17dce SMP preempt mod_unload modversions aarch64 |
-| moal_imx8.ko | `c967d18482ae674de5aa1fae40c11cfb267bfb410b720111e3ed2f1684d665ea` | 505.p14 | 4BA28708A7C5CBCB7C79BF3 | 6.6.3-lts-next-g9bc88c3c4469-dirty SMP preempt mod_unload modversions aarch64 |
 | moal_imx93.ko | `5b85ab33f39ae569b627ae742318df6551a69793244e715fd858d519603be0cb` | 552.p22 | 6E1F62844C9EBD2C56A2195 | 6.6.3-lts-next-g1c0b4db17dce SMP preempt mod_unload modversions aarch64 |
 
 ## Board-qualified component lock

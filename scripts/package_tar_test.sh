@@ -137,7 +137,6 @@ REQUIRED_PATHS = {
     "wlan-bridge/docs/VLAN-SUPPORT.md",
     "wlan-bridge/scripts/optimize-for-udp.sh",
     "wlan-bridge/wbridge/Makefile",
-    "wlan-bridge/wbridge/make-for-imx8",
     "wlan-bridge/wbridge/make-for-imx93",
     "wlan-opc/Makefile",
     "wlan-opc/opcd/Makefile",
@@ -171,7 +170,6 @@ REQUIRED_EXECUTABLES = {
     "scripts/validate_release.sh",
     "scripts/validate_release_test.sh",
     "wlan-bridge/scripts/optimize-for-udp.sh",
-    "wlan-bridge/wbridge/make-for-imx8",
     "wlan-bridge/wbridge/make-for-imx93",
 }
 
@@ -423,7 +421,6 @@ make_good_fixture() {
         "$root/scripts/validate_release.sh" \
         "$root/scripts/validate_release_test.sh" \
         "$root/wlan-bridge/scripts/optimize-for-udp.sh" \
-        "$root/wlan-bridge/wbridge/make-for-imx8" \
         "$root/wlan-bridge/wbridge/make-for-imx93"
 
     tar --format=posix --numeric-owner --owner=0 --group=0 \
