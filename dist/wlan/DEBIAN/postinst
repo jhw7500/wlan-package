@@ -872,6 +872,35 @@ normalize_legacy_mcs_tier() {
   logger -p local0.info "[$tag:$LINENO] [$KEY] normalized legacy numeric MCS values"
 }
 
+# 무선 송신 큐 기본값을 256 으로 내린 버전(#555)보다 오래된 버전에서 올라오면, 설치본의
+# wbridge.optimize.wlan_txqueuelen 을 기존 값과 상관없이 한 번 템플릿 값으로 바꾼다. json_merge 는
+# 기존 값을 보존하므로 이게 없으면 0.8.11·0.8.12 가 저장한 512(또는 운영자 값)가 그대로 남는다.
+# 그 뒤의 업그레이드와 같은 버전 재설치에서는 운영자 값을 보존한다. 신규 설치(이전 버전 없음)는
+# json_merge 가 템플릿 값을 넣는다. 경계 버전은 이 변경을 싣는 릴리스 버전이다 — 릴리스 PR 에서
+# 실제 릴리스 버전과 같은지 확인한다.
+migrate_wbridge_txqueuelen() {
+  local active="$1" template="$2" prev="$3" boundary="0.8.13" value migrated
+  [ -n "$prev" ] || return 0
+  [ -f "$active" ] || return 0
+  dpkg --compare-versions "$prev" lt "$boundary" 2>/dev/null || return 0
+  value=$(jq -e '.wbridge.optimize.wlan_txqueuelen | select(type == "number")' "$template" 2>/dev/null) || {
+    logger -p local0.warn "[$tag:$LINENO] [$KEY] template wlan_txqueuelen unreadable; skip queue migration"
+    return 0
+  }
+  migrated=$(jq --argjson v "$value" \
+    'if (.wbridge.optimize | type) == "object" then .wbridge.optimize.wlan_txqueuelen = $v else . end' \
+    "$active" 2>/dev/null) || {
+    logger -p local0.err "[$tag:$LINENO] [$KEY] wlan_txqueuelen migration failed"
+    return 1
+  }
+  json_content_unchanged "$migrated" "$active" && return 0
+  atomic_json_install "$migrated" "$active" || {
+    logger -p local0.err "[$tag:$LINENO] [$KEY] wlan_txqueuelen migration commit failed"
+    return 1
+  }
+  logger -p local0.info "[$tag:$LINENO] [$KEY] wbridge.optimize.wlan_txqueuelen -> $value (upgrade from $prev)"
+}
+
 # deep merge는 기존 사용자 키를 보존하므로, 코드에서 폐기한 노브는 명시적으로 지운다.
 # 제거하지 않으면 업그레이드 장비의 JSON/WebUI에 무효 설정이 영구히 남아 오해를 만든다.
 cleanup_retired_roaming_keys() {
@@ -995,6 +1024,7 @@ secure_wpa_conf() {
   json_merge /opt/wlan/config/wifi_init_conf.json /usr/local/etc/wifi_init_conf.json || exit 1
   migrate_product_antcfg /usr/local/etc/wifi_init_conf.json "$BOARD_TYPE" || exit 1
   normalize_legacy_mcs_tier /usr/local/etc/wifi_init_conf.json || exit 1
+  migrate_wbridge_txqueuelen /usr/local/etc/wifi_init_conf.json /opt/wlan/config/wifi_init_conf.json "${2:-}" || exit 1
   cleanup_retired_roaming_keys /usr/local/etc/wifi_init_conf.json
 
   # >>> stat-ap-log-cleanup

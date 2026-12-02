@@ -183,7 +183,7 @@
             "mode": "normal",
             "irq_affinity": "auto",
             "profile_version": 1,
-            "wlan_txqueuelen": 512
+            "wlan_txqueuelen": 256
         },
         "link_guard": {
             "_comment": [

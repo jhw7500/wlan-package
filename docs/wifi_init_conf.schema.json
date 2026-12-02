@@ -658,7 +658,7 @@
             },
             "wlan_txqueuelen": {
               "type": "integer",
-              "default": 512,
+              "default": 256,
               "minimum": 64,
               "maximum": 10000,
               "description": "무선 인터페이스 송신 큐 길이(패킷). optimize.enabled=true·engine=moal 이고 bridge 인터페이스가 STA(managed)일 때만 UDP 최적화 뒤에 적용. 10000=종전 동작",
