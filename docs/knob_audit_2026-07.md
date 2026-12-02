@@ -10,7 +10,7 @@ strings 포함) → 테스트 커버리지 grep → 시맨틱 판정(메모리·
 ## 헤드라인
 
 1. **안 읽히는 키 0건.** 소비처 0 후보 3개 전부 해소 — `connect_threshold` = 패치된
-   wpa_supplicant 바이너리 소비(imx93/imx8 각 4건 + wifi_init_conf 참조 1건),
+   wpa_supplicant 바이너리 소비(imx93 바이너리 4건 + wifi_init_conf 참조 1건),
    `mcs_tier.ht/he` = jq 직접 읽기(`wifi_init.sh:781,783`, `wifi.sh:2600,2602` — 2글자
    키라 토크나이저가 놓친 것). config 위생은 우려보다 좋다.
 2. **진짜 부피는 기본 off 실험 4종 = 22키 + 코드 경로.** PREDICTIVE_ROAM(4) ·

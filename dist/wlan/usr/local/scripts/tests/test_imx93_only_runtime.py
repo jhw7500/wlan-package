@@ -7,6 +7,7 @@ i.MX8 경로로 빠진다(예: 예전 switchd.sh 의 "imx93 이 아니면 imx8 P
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -154,6 +155,76 @@ def test_no_tracked_imx8_payload_files():
     ).stdout.splitlines()
     assert any(p.endswith("wpa_supplicant.imx93") for p in tracked), "git ls-files matcher is broken"
     assert [p for p in tracked if BUILD_FORBIDDEN.search(p.rsplit("/", 1)[-1])] == []
+
+
+# 문서·스키마·템플릿 주석도 i.MX93(SDIO) 사실만 적는다(#551 ③). 과거 기록(CHANGELOG 지난 절,
+# docs/archive, DEBIAN control 이력)·공급사 README·비목표 파일은 목록에 넣지 않는다.
+DOC_FILES = [
+    "docs/wifi_init_conf.schema.json",
+    "docs/wifi_init_conf_webui_handoff.md",
+    "docs/wifi_init_conf_guide.md",
+    "docs/he_diag_guide.md",
+    "docs/knob_audit_2026-07.md",
+    "dist/wlan/opt/wlan/config/wifi_init_conf.json",
+    "dist/wlan/usr/local/tools/wifi-sniff/README.md",
+    "README.md",
+    "AGENTS.md",
+    "dist/wlan/usr/local/scripts/tests/test_wpa_log_filter.py",
+    "dist/wlan/usr/local/scripts/tests/test_wifi_devinfo.py",
+    "dist/wlan/usr/local/scripts/wifi_init_config_test.sh",
+]
+DOC_FORBIDDEN = FORBIDDEN + [(re.compile(r"\bpcie\b|mx8", re.I), "PCIe·MX8 서술")]
+
+
+def doc_violations(rel: str, text: str) -> list[str]:
+    found = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        for pattern, label in DOC_FORBIDDEN:
+            if pattern.search(line):
+                found.append(f"{rel}:{lineno}: {label}: {line.strip()[:160]}")
+                break
+    return found
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '            "imx8mm",',
+        "| `BUS_TYPE` | detected enum (read-only) | N/A (detected) | 버스 종류. `sdio`\\|`pcie`.",
+        "NXP/Marvell 9098 STA 보드(IMX93 SDIO / IMX8MM PCIe)에서",
+        "| `.mlan0.net_rx` | `PCIE9098_0` | `SD9098_0` |",
+        "- **타겟 플랫폼:** iMX8MP + NXP 88Q9098",
+    ],
+)
+def test_doc_scanner_catches_known_imx8_text(line):
+    """양성 대조: 예전 문서에 있던 줄을 검사기가 잡는다."""
+    assert doc_violations("x", line), line
+
+
+def _repo_text(rel: str) -> str:
+    path = REPO / rel
+    if not path.is_file():
+        if (REPO / ".git").exists():
+            pytest.fail(f"missing doc: {rel}")
+        pytest.skip("not a git checkout (extracted source archive)")
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def test_docs_and_schema_have_no_imx8_or_pcie_text():
+    found = []
+    for rel in DOC_FILES:
+        found += doc_violations(rel, _repo_text(rel))
+    assert found == []
+
+
+def test_schema_board_fields_are_detected_read_only_and_by_board_is_gone():
+    schema = json.loads(_repo_text("docs/wifi_init_conf.schema.json"))
+    glob = schema["properties"]["global"]["properties"]
+    assert glob["BOARD_TYPE"]["enum"] == ["imx93"]
+    assert glob["BUS_TYPE"]["enum"] == ["sdio"]
+    assert glob["BOARD_TYPE"]["x-ui-editable"] == "no"
+    assert glob["BUS_TYPE"]["x-ui-editable"] == "no"
+    assert "x-ui-editable-by-board" not in json.dumps(schema)
 
 
 # wlan-bridge scripts/setup-irq-affinity.sh(69bf7e5) 는 --bus-type 이 없으면 WBRIDGE_BUS_TYPE, 그것도 없으면

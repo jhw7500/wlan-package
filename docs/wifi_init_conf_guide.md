@@ -40,7 +40,7 @@ wifi_init_conf.json
 │   └── logger          #   eth0 전용 로깅 override
 ├── mlan0               # mlan0 인터페이스 설정
 │   ├── logger          #   mlan0 전용 로깅 override (enabled 포함)
-│   ├── net_rx          #   MGMT 프레임 로깅 (→ PCIE9098_0 / SD9098_0)
+│   ├── net_rx          #   MGMT 프레임 로깅 (→ SD9098_0)
 │   ├── rate_adapt      #   FW rate adaptation
 │   ├── periodic_roam   #   DEPRECATED 호환 블록(강제 off)
 │   ├── bgscan          #   백그라운드 스캔
@@ -52,10 +52,10 @@ wifi_init_conf.json
 └── mlan1               # mlan1 인터페이스 설정 (mlan0과 동일 구조)
     ├── logger, net_rx, rate_adapt, periodic_roam(DEPRECATED), bgscan,
     ├── roaming, mcs_tier, on_connect, checker, arping ...  # mlan0과 동일 구조
-    └── (net_rx → PCIE9098_1 / SD9098_1)
+    └── (net_rx → SD9098_1)
 ```
 
-> **구조 변경 요약** (이전 연동/구 가이드 대비): `checker`·`arping`이 최상위 → **인터페이스별**(`mlan0.checker`, `mlan1.arping` 등)로 이동했다. `global`에서 `FW_NAME`/`MFG_MODE`가 제거되고 펌웨어는 `BOARD_TYPE`+`BUS_TYPE`+`BLUETOOTH.enable`로 자동 선택된다. `global.rate_adapt` 블록은 제거되어 실질적으로 per-iface(`mlanN.rate_adapt`)만 존재한다. `snmp` 섹션이 신규 추가되었다. 인터페이스별 스칼라 키(`connect_threshold`, `mgmt_hex_dump_enable`, `thermal_mgmt`, `enabled`, `Frequency` 등)는 트리 간결성을 위해 생략했다 — §11 참조.
+> **구조 변경 요약** (이전 연동/구 가이드 대비): `checker`·`arping`이 최상위 → **인터페이스별**(`mlan0.checker`, `mlan1.arping` 등)로 이동했다. `global`에서 `FW_NAME`/`MFG_MODE`가 제거되고 펌웨어는 i.MX93(SDIO) 펌웨어 중에서 `BLUETOOTH.enable`로 자동 선택된다(`BOARD_TYPE`·`BUS_TYPE`은 감지값 기록). `global.rate_adapt` 블록은 제거되어 실질적으로 per-iface(`mlanN.rate_adapt`)만 존재한다. `snmp` 섹션이 신규 추가되었다. 인터페이스별 스칼라 키(`connect_threshold`, `mgmt_hex_dump_enable`, `thermal_mgmt`, `enabled`, `Frequency` 등)는 트리 간결성을 위해 생략했다 — §11 참조.
 
 ---
 
@@ -65,8 +65,8 @@ wifi_init_conf.json
 
 | 키 | 타입 | 기본값 | 설명 |
 |----|------|--------|------|
-| `BOARD_TYPE` | detected enum (read-only) | N/A (detected) | 실제 SoC에서 `imx93` 또는 `imx8mm`로 정규화된다. 설치·Factory Reset·정상 부팅이 같은 감지 helper를 사용하며 수동 변경은 다음 부팅에 복구된다. 실제 SoC를 확인할 수 없으면 Wi-Fi는 module load 전에 실패한다. |
-| `BUS_TYPE` | detected enum (read-only) | N/A (detected) | 버스 종류. `sdio`\|`pcie`. **fw_name 자동선택**, `mod_para` 블록 prefix(`sdio`→`SD9098_N`, `pcie`→`PCIE9098_N`), 검증 패턴 결정에 사용. 하드웨어와 반드시 일치 |
+| `BOARD_TYPE` | detected enum (read-only) | N/A (detected) | 실제 SoC에서 `imx93`으로 정규화된다(i.MX93 이 아닌 SoC 는 미지원으로 끝난다). 설치·Factory Reset·정상 부팅이 같은 감지 helper를 사용하며 수동 변경은 다음 부팅에 복구된다. 실제 SoC를 확인할 수 없으면 Wi-Fi는 module load 전에 실패한다. |
+| `BUS_TYPE` | detected enum (read-only) | N/A (detected) | 버스 종류. `sdio`(감지값 기록). 펌웨어 이름과 `mod_para` 블록(`SD9098_N`)·검증 패턴은 i.MX93(SDIO) 값으로 고정돼 있어 이 값으로 고르지 않는다 |
 | `BLUETOOTH.enable` | bool | `false` | BT combo 펌웨어 사용 여부. **fw_name 자동선택에 반영**(`true`면 `*_combo*.bin`). fw_name이 바뀌면 `wifi_config.py`가 `mod_para.conf`에 자동 기입 |
 | `MOD_PARA` | string | `"cts/wifi_mod_para.conf"` | 모듈 파라미터 설정 파일 (`/lib/firmware/` 기준). moal insmod 인자 `mod_para=`로 전달. dev_cap_mask/cal_data_cfg/mac_addr/net_rx/fw_name 주입 대상 파일 |
 | `CAL_DATA_CFG` | string | `"cts/WlanCalData_ext_RD.conf"` | 캘리브레이션 데이터 파일 **fallback**. 인터페이스별 `mlanN.CAL_DATA_CFG`가 우선하며, 비어있을 때만 이 값 사용. `wifi_init.sh`가 `wifi_mod_para.conf` 블록의 `cal_data_cfg=`로 주입. 자세한 내용은 [CAL_DATA_CFG 매핑](#cal_data_cfg--txpwrlimit_path--인터페이스별-매핑) 참고 |
@@ -485,7 +485,7 @@ lsmod 대기(최대 15초)를 먼저 한다. 따라서 별도의 grace 플래그
 
 > **⚠️ `keepalive_idle_ms=20` 기본 동작 변경 주의** (`mlan1.enabled`와 동급의 behavioral change): 드라이버 자체 기본값은 `0`(free-running)이지만 이 패키지의 출하 config는 `20`(adaptive)이다. 따라서 해당 param을 지원하는 드라이버(예: `moal_imx93.ko`)에서는 부팅 시마다 명시적으로 `20`(adaptive idle cutoff)이 적용되어 **idle 발열↓ ↔ idle 후 첫 패킷 콜드 가능**이라는 동작 변화가 생긴다. 드라이버 기본(free-running)을 원하면 `0`으로 설정한다.
 
-> **capability-gate (부팅 안전)**: `keepalive_idle_ms`는 신규 param이라, `wifi_init.sh`가 로드 대상 `.ko`에 해당 param이 선언돼 있는지 `grep -aq`로 확인한 뒤 선언된 경우에만 insmod 인자로 전달한다. 미선언 드라이버(예: 현재 `moal_imx8.ko`)에는 자동으로 전달하지 않아 `insmod` 실패(=Wi-Fi init 붕괴)를 방지하며, 이 경우 드라이버 기본값(`0`)이 쓰인다. `peer`/`consume_link_local`도 빈값이면 동일하게 미전달(구버전 드라이버 호환). `local_hairpin`/`roam_announce`는 값이 있어도 parmtype 토큰 게이트를 통과한 경우에만 전달(미선언 .ko + JSON=1 조합은 `wifi br status`가 WARN으로 검출).
+> **capability-gate (부팅 안전)**: `keepalive_idle_ms`는 신규 param이라, `wifi_init.sh`가 로드 대상 `.ko`에 해당 param이 선언돼 있는지 `grep -aq`로 확인한 뒤 선언된 경우에만 insmod 인자로 전달한다. 미선언 드라이버에는 자동으로 전달하지 않아 `insmod` 실패(=Wi-Fi init 붕괴)를 방지하며, 이 경우 드라이버 기본값(`0`)이 쓰인다. `peer`/`consume_link_local`도 빈값이면 동일하게 미전달(구버전 드라이버 호환). `local_hairpin`/`roam_announce`는 값이 있어도 parmtype 토큰 게이트를 통과한 경우에만 전달(미선언 .ko + JSON=1 조합은 `wifi br status`가 WARN으로 검출).
 
 ---
 
@@ -807,8 +807,8 @@ wifi eth0  log start|stop|restart|status|enable|disable
 | `wpa_supplicant.enabled` | bool | `true` | supplicant 패키지 시작 및 netdev 재생성 복구 정책. `wifi_apply_enabled.sh`가 유닛 enable/disable을 JSON대로 동기화한다. enable 링크는 부팅되지 않는 `wifi-supplicant-manual.target`에 두므로 enabled 상태만으로 systemd가 부팅 시 시작하지 않는다. 매니저가 없으면 `wifi_init.sh`/`wifi_services.sh`가 시작하고, `wifi_manager` 또는 `wifi-manager`가 **enabled**이면 bridge 인터페이스의 패키지 start만 건너뛴다. enabled 상태는 유지되어 failed 유닛의 netdev 재생성 복구에 쓰이며, 매니저가 같은 유닛을 `restart`할 수도 있다. 이미 active인 유닛은 disable만으로 정지하지 않는다. `<iface>.enabled=false`이면 이 값과 무관하게 disable |
 | `wpa_supplicant.scan_res_valid_for_connect` | int | `180` | 연결 요청(`reassociate`, `select_network`, `enable_network` 등) 때 마지막 스캔이 이 시간(초) 안이고 그 결과에 대상 AP가 있으면 새 스캔 없이 연결한다. `wifi_init.sh`가 부팅 때 `wpa_supplicant-<iface>.conf`의 전역 `scan_res_valid_for_connect=` 줄로 넣거나 갱신하고, supplicant는 시작과 `reconfigure` 때 이 줄을 읽는다. 0~3600 정수이며 0이면 항상 스캔, 범위 밖이면 경고 후 180을 쓴다. 키가 없던 conf의 wpa_supplicant 기본값은 5초다. 링크 끊김 복구와 `wifi_roam`의 로밍은 새로 스캔하므로 이 값과 무관하다. 값을 바꾸면 다음 부팅에 적용된다(`wifi_init` 재실행으로 conf를 바꾼 경우 supplicant 재시작이나 `reconfigure` 때) |
 | `Frequency` | string | `"auto"` | 인터페이스별 bandcfg 기본값. `auto`, `2.4GHz`, `5GHz` |
-| `connect_threshold` | int | `-100` | 연결 후보 BSS의 신호레벨이 이 값(dBm) 미만이면 연결 후보에서 제외하는 최소 연결 임계값. `-100`=사실상 무필터. **커스텀 패치 wpa_supplicant 바이너리**(`/opt/wlan/bin/wpa_supplicant.imx8`/`.imx93`)가 `/usr/local/etc/wifi_init_conf.json`을 직접 읽어 적용(shell/python 스크립트 경유 아님). 로그: `BSS: … level N < connect threshold M` |
-| `net_rx` | int | `0` | MGMT 프레임 로깅 모드. `wifi_init.sh`가 `wifi_mod_para.conf`의 해당 블록(`PCIE9098_N` / `SD9098_N`)에 반영. 0=비활성 |
+| `connect_threshold` | int | `-100` | 연결 후보 BSS의 신호레벨이 이 값(dBm) 미만이면 연결 후보에서 제외하는 최소 연결 임계값. `-100`=사실상 무필터. **커스텀 패치 wpa_supplicant 바이너리**(`/opt/wlan/bin/wpa_supplicant.imx93`)가 `/usr/local/etc/wifi_init_conf.json`을 직접 읽어 적용(shell/python 스크립트 경유 아님). 로그: `BSS: … level N < connect threshold M` |
+| `net_rx` | int | `0` | MGMT 프레임 로깅 모드. `wifi_init.sh`가 `wifi_mod_para.conf`의 해당 블록(`SD9098_N`)에 반영. 0=비활성 |
 | `mgmt_hex_dump_enable` | bool | `false` | MGMT 프레임 hex dump 로깅 활성화 |
 | `STANDARD` | string | mlan0 `"ax"`, mlan1 `"ac"` | WiFi 표준 제한. `wifi_init.sh`가 `wifi_mod_para.conf`의 해당 블록에 `dev_cap_mask`로 반영. `n`/`ac`/`ax`(또는 `4`/`5`/`6`). **mlan1은 `ax` 불가**. 아래 [매핑](#standard--wifi_mod_paraconf-매핑) 참고 |
 | `CAL_DATA_CFG` | string | `""` | 인터페이스별 캘리브레이션 데이터 파일. 비어있으면 `global.CAL_DATA_CFG`로 fallback. `wifi_init.sh`가 `wifi_mod_para.conf` 블록의 `cal_data_cfg=`로 주입. 아래 [매핑](#cal_data_cfg--txpwrlimit_path--인터페이스별-매핑) 참고 |
@@ -876,12 +876,12 @@ fallback이 활성화된 경우 새 연결 예산은 기본 15초(1~15), 복원 
 
 #### net_rx → wifi_mod_para.conf 매핑
 
-`wifi_init.sh`가 `.global.BUS_TYPE`(기본 `pcie`)으로 블록을 고른다 — `sdio`면 `SD9098_N`, 그 밖에는 `PCIE9098_N`.
+`wifi_init.sh`는 i.MX93(SDIO) 블록 `SD9098_N`에 쓴다. `.global.BUS_TYPE`으로 블록을 고르지 않는다(#551).
 
-| JSON 경로 | PCIe 블록 | SDIO 블록 |
-|-----------|----------|----------|
-| `.mlan0.net_rx` | `PCIE9098_0` | `SD9098_0` |
-| `.mlan1.net_rx` | `PCIE9098_1` | `SD9098_1` |
+| JSON 경로 | conf 블록 |
+|-----------|----------|
+| `.mlan0.net_rx` | `SD9098_0` |
+| `.mlan1.net_rx` | `SD9098_1` |
 
 정상 모드에서는 값이 0이어도 블록에 `net_rx=0`을 기록하고, 0보다 크면 `net_rx=값`으로 추가/갱신한다. 블록에서 `net_rx=` 키를 지우는 것은 MFG 프로파일(`mfg_mode=1`)뿐이다.
 
@@ -898,10 +898,10 @@ fallback이 활성화된 경우 새 연결 예산은 기본 15초(1~15), 복원 
 | `ax` (=`6`) | — | **삭제**(=기본값) | **삭제** + 경고 |
 | `""` (빈값) | fallback | 아래 우선순위로 결정 | 아래 우선순위로 결정 |
 
-| JSON 경로 | conf 블록 (BUS_TYPE에 따라) |
+| JSON 경로 | conf 블록 |
 |-----------|----------|
-| `.mlan0.STANDARD` | `PCIE9098_0` / `SD9098_0` |
-| `.mlan1.STANDARD` | `PCIE9098_1` / `SD9098_1` |
+| `.mlan0.STANDARD` | `SD9098_0` |
+| `.mlan1.STANDARD` | `SD9098_1` |
 
 **우선순위**: `mlanN.STANDARD` → (빈값) `global.STANDARD` → (빈값) `global.DEV_CAP_MASK`(raw) → 그래도 없으면 줄 제거(제한 없음)
 
@@ -919,10 +919,10 @@ fallback이 활성화된 경우 새 연결 예산은 기본 15초(1~15), 복원 
 
 `wifi_init.sh`(`apply_mod_para_from_json`)가 인터페이스별 `CAL_DATA_CFG`(없으면 `global.CAL_DATA_CFG`)를 해당 블록의 `cal_data_cfg=`로 주입한다. 모듈 로드 시 전역 `cal_data_cfg=` 파라미터는 더 이상 전달하지 않고 블록별 주입으로 대체되었다(`dev_cap_mask`와 동일).
 
-| JSON 경로 | conf 블록 (BUS_TYPE에 따라) |
+| JSON 경로 | conf 블록 |
 |-----------|----------|
-| `.mlan0.CAL_DATA_CFG` | `PCIE9098_0` / `SD9098_0` |
-| `.mlan1.CAL_DATA_CFG` | `PCIE9098_1` / `SD9098_1` |
+| `.mlan0.CAL_DATA_CFG` | `SD9098_0` |
+| `.mlan1.CAL_DATA_CFG` | `SD9098_1` |
 
 - **우선순위**: `mlanN.CAL_DATA_CFG` → (빈값) `global.CAL_DATA_CFG` → (빈값/`none`) `cal_data_cfg=none` (외부 cal 파일 미사용)
 - 경로가 있으면 `cal_data_cfg=<경로>`, 빈값이거나 `none`이면 `cal_data_cfg=none`을 블록에 기록한다.
@@ -1224,9 +1224,7 @@ p149.115 scan wedge cofactor이므로, 물리 명령 경로 자체를 부팅에�
 형태다. i.MX93 패키지 드라이버 f0e2118 부터 이 섹션을 켜서 SET해도 광고 intent(`user_htstream`)는
 바뀌지 않는다 — RF_ANTENNA SET 응답이 intent 를 다시 쓰던 처리를 드라이버에서 지웠다
 (wlan-driver-v2#133). i.MX93 보드에서 이 드라이버의 패키지를 설치하고 연결 해제 상태로 `0x303 0x303` 을
-SET 해도 `user_htstream` 은 `0x1111`·`0x2121` 모두 그대로였다(2026-12-01). i.MX8 의 505.p14
-드라이버(`mlan_imx8.ko`, 이번에 바꾸지 않았다)는 SET 응답에서 여전히 안테나 마스크로 intent 를 다시
-계산한다(벤더 소스 기준, 보드에서는 재지 않았다). 적용 순서는 그대로
+SET 해도 `user_htstream` 은 `0x1111`·`0x2121` 모두 그대로였다(2026-12-01). 적용 순서는 그대로
 antcfg → antcfgnss 로 둔다(런타임 수동 SET도 동일). 0.8.11 까지의 i.MX93 드라이버(7ed1efd)는 달랐다.
 0.8.10 보드 실측에서 연결 해제 상태로 `0x303 0x303` 을
 SET 하자 `user_htstream` 이 `0x1111`·`0x2121` 모두 `0x2222` 가 됐다. 성공한 RF_ANTENNA SET 응답이
@@ -1237,8 +1235,8 @@ SET 하자 `user_htstream` 이 `0x1111`·`0x2121` 모두 `0x2222` 가 됐다. �
 제품 profile의 보드 판정은 persisted JSON이 아니라 실제 `soc_id`다. JSON의
 `BOARD_TYPE`/`BUS_TYPE`/`mcp.iio_device`가 감지값과 다르면 `crit` 로그 후 원자
 정규화한다. 선택 KO와 로드된 `mlan`/`moal`의 `version` 또는 `srcversion`이
-다르거나 확인되지 않으면 association 전에 fail-closed 한다. i.MX8MM에서는 i.MX93
-strict profile을 적용하지 않으며 custom antcfg/MCS는 보존한다.
+다르거나 확인되지 않으면 association 전에 fail-closed 한다. i.MX93 이 아닌 SoC 는 감지에서
+미지원으로 끝난다.
 
 | 키 | 타입 | 기본값 | 설명 |
 |----|------|--------|------|
@@ -1291,8 +1289,8 @@ log-only 동작을 유지한다.
 
 이 마이그레이션은 **forward-only safety migration**이다. 새 패키지로 승격된 설정을 구
 패키지가 이해하는 값으로 자동 역변환하지 않는다. downgrade가 필요하면 해당 구 릴리스와
-함께 저장한 구 버전 설정/backup을 복원해야 한다. imx8 업그레이드와 factory reset은
-보드 감지 단계에서 위 strict imx93 profile만 중화하며, 별도 custom log-only antcfg는 보존한다.
+함께 저장한 구 버전 설정/backup을 복원해야 한다. 보드 값이 imx93 이 아니면 마이그레이션은
+설정을 건드리지 않는다.
 
 비트맵 해석 (9097/9098/IW624):
 
@@ -1338,8 +1336,8 @@ wifi 0 antcfg off           # enabled 만 false (on 은 enabled 만 true)
 - 같은 인터페이스의 `antcfgnss` 가 켜져 있으면 antcfg → antcfgnss 순서로 적용된다는 안내를 낸다.
 - imx93 에서 부팅 게이트 대상(`mlan0.antcfg`, `mlan1.antcfg`)을 켜는 설정은 `--force` 없이 거부한다.
   `--force` 로 기록하면 `wifi_init` 이 시작할 때마다 `local0.err` 를 남기고
-  `/run/wifi/fwcfg_unapplied_mlan0` 에 `product_scan_profile` 을 기록한다. `off` 는 항상 허용하고,
-  i.MX8MM 은 게이트 대상이 아니다.
+  `/run/wifi/fwcfg_unapplied_mlan0` 에 `product_scan_profile` 을 기록한다. `off` 는 항상 허용한다.
+  i.MX93 이 아닌 SoC 에서는 보드를 감지하지 못해 켜는 요청을 거부한다.
 - `--force` 는 값 앞·뒤·사이 어느 자리에 두어도 된다(`nss` 도 같다). 값은 `-` 로 시작하지 않으므로,
   그 밖에 `-` 로 시작하는 인자(`--froce`·`-f` 등)는 모르는 옵션으로 보고 JSON 을 바꾸지 않고 실패한다.
 - 인터페이스가 꺼져 있으면(`.<iface>.enabled` 가 true 가 아님, 템플릿 기본 mlan1) `wifi_init` 이
@@ -1396,7 +1394,7 @@ wifi 0 nss 0x2121     # 니블 직접 지정 (0x 접두 필수)
 wifi 0 nss off        # enabled 만 false (on 은 enabled 만 true)
 ```
 
-- imx93 전용이다. i.MX8MM(505.p14 `mlanutl`)에는 antcfgnss ABI 가 없어 값 설정과 `on` 을
+- imx93 전용이다. i.MX93 이 아닌 SoC 에서는 보드를 감지하지 못해 값 설정과 `on` 을
   거부한다(`off` 는 허용).
 - 결과 섹션이 `wifi_fw_validate_antcfgnss_config` 를 통과할 때만 기록한다. `0x` 없는 값·`0`·
   5자리 이상 16진은 JSON 을 바꾸지 않고 실패한다.

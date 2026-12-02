@@ -18,6 +18,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - `json_merge` 는 기존 값을 보존하므로, postinst 가 dpkg 가 넘기는 이전 버전이 0.8.13 보다 낮을 때만 `wbridge.optimize.wlan_txqueuelen` 을 템플릿 값으로 바꾼다. 브리지는 업데이트 뒤 재부팅(필수)에서 새 값을 적용한다. 신규 설치·그 뒤의 업그레이드·같은 버전 재설치는 운영자 값을 건드리지 않는다. 경계 0.8.13 은 이 변경을 싣는 릴리스 버전이다.
 - **동작 변경**: 0.8.12 이하에서 올리면 `wifi mlan0 br txq` 로 바꿔 둔 값(10000 포함)도 256 이 된다. 다른 값이 필요하면 업그레이드 뒤 `wifi mlan0 br txq <값>` 으로 다시 둔다.
 - 빌드·릴리스 게이트·패키지를 i.MX93 산출물로 줄인다(#551 ②). cross 빌드는 i.MX93 wbridge 만 만들고, 게이트는 i.MX8 wbridge 를 요구하지 않는다. 패키지에서 i.MX8 드라이버(`mlan_imx8.ko`·`moal_imx8.ko`)·`mlanutl_imx8`·`mlanevent_imx8`·`wpa_supplicant.imx8`·`wpa_cli.imx8`·i.MX8 wbridge, PCIe 전용 펌웨어 4개(`pcie9098_wlan*.bin`·`pcieuart9098_combo*.bin`), i.MX8MM eMMC(`mmc2`)를 읽던 `chk_mmc.sh` 와 그 매시 cron 항목을 뺀다. 업그레이드하면 dpkg 가 빠진 파일을 지우고(conffile 없음) postinst 가 crontab 을 새 것으로 바꾼다. 기존 체크아웃에 남은 gitignore 산출물(`mlanutl_imx8`, `mlan_imx8.ko`·`moal_imx8.ko`, `wbridge_imx8`·`wbridge-tpacket_imx8`)은 지워야 빌드가 통과한다(payload 검사가 막는다).
+- 설정 스키마·WebUI 인계 문서·가이드·템플릿 주석·README 를 i.MX93(SDIO) 전용으로 고친다(#551 ③). 스키마의 `global.BOARD_TYPE` enum 은 `imx93`, `global.BUS_TYPE` 은 `sdio` 하나이고, 두 필드는 감지값이라 `x-ui-editable` 을 `no`(읽기 전용)로 바꾼다 — 부팅마다 감지값으로 다시 쓰이므로 편집해도 되돌아갔다. 보드별 편집 표기 `x-ui-editable-by-board` 7개를 지운다. 해당 필드의 `x-ui-editable` 은 이미 `no` 라 WebUI 가 보는 값은 같다. net_rx·STANDARD·CAL_DATA_CFG 블록 표는 `SD9098_N` 하나로 적는다.
 
 ## 0.8.12 (2026-12-01)
 

@@ -7,7 +7,7 @@ Claude Code와 Codex가 공용으로 읽는 저장소 지침이다. 루트 `CLAU
 ## 저장소 개요
 
 - 산출물은 Debian 패키지 `wlan-proc`(`release/wlan.deb`)이다. 타겟은 ARM64 임베디드
-  (i.MX8MM / i.MX93 + NXP 88W9098), systemd 기반.
+  (i.MX93 + NXP 88W9098), systemd 기반.
 - 패키지 버전의 정본은 `dist/wlan/DEBIAN/control`의 `Version` 한 곳이다.
 - 레이아웃
   - `dist/wlan/` — 패키지에 실리는 파일 트리 그대로. `DEBIAN/`(maintainer 스크립트),

@@ -34,8 +34,8 @@
         },
         "_comment": [
             "드라이버 초기화 전역 설정. wifi_init.sh가 사용. 인터페이스별 값(mlanN)이 있으면 그것이 우선하고 여기 값은 fallback.",
-            "BOARD_TYPE: (string) imx8mm|imx93 — 보드/드라이버 선택 (mlan_imx8/moal_imx8 vs _imx93)",
-            "BUS_TYPE: (string) sdio|pcie — 버스 종류. mod_para 블록 prefix(SD9098/PCIE9098)와 fw_name 자동 선택에 사용",
+            "BOARD_TYPE: (string) imx93 — 실제 SoC 감지값. 설치·공장초기화·부팅 때 다시 기록되므로 편집하지 않는다. 드라이버는 mlan_imx93/moal_imx93",
+            "BUS_TYPE: (string) sdio — 감지값 기록. 펌웨어 이름과 mod_para 블록(SD9098)은 이 값으로 고르지 않는다",
             "BLUETOOTH.enable: (bool) BT combo 펌웨어 사용 여부 (fw_name 자동 선택에 반영)",
             "MOD_PARA: (string) 모듈 파라미터 설정 파일 경로 (/lib/firmware/ 기준)",
             "CAL_DATA_CFG: (string) 캘리브레이션 데이터 파일 fallback. mlanN.CAL_DATA_CFG가 우선. wifi_mod_para.conf 블록 cal_data_cfg=로 주입",
@@ -106,7 +106,7 @@
             "arp_ignore_always.enabled: (bool) ARP 정책 강제 토글 (기본 true, eth0-IP 토폴로지). true면 peer_route와 무관하게 arp_ignore=1/arp_announce=2 항상 적용하여 mlan0 커널 스택의 weak-host ARP 응답(클론 MAC)이 eth0 IP에 만드는 이중 ARP 응답 레이스를 커널 단에서 차단 (pcap/moal 엔진 공통). 순수 mlan0-IP에서 유선→BD 직접 통신이 필요하면 peer-route 프로파일을 사용",
             "engine: (string) pcap|tpacket|moal — bridge 엔진. pcap/tpacket=유저스페이스, moal=드라이버 레벨 (mod_para.conf bridge_mode=1)",
             "moal.keepalive_ms: (int) engine=moal 전용 — 드라이버 main_work keepalive hrtimer 주기(ms). 발열↔레이턴시 노브: 1=기본(실측 7ms 레이턴시의 전제), 커질수록 idle wakeup 감소(발열↓)·레이턴시↑, 0=off(트래픽 워밍에만 의존, idle 후 첫 패킷 콜드 스파이크). insmod 인자이므로 변경 반영에는 재부팅/드라이버 리로드 필요. pcap의 optimize.mode에 대응하는 moal측 발열 노브",
-            "moal.keepalive_idle_ms: (int) engine=moal 전용 — keepalive 타이머의 idle cutoff(ms). 0=free-running(타이머 상시 가동, 드라이버 기본), >0=adaptive(트래픽으로 타이머 arm 후 이 시간만큼 idle 지속 시 자동 정지 → idle 시 wakeup 0). 발열 노브: 작을수록 빨리 정지(발열↓)·idle 후 첫 패킷 콜드 가능, 클수록 늦게 정지(레이턴시 안정). 기본 20. insmod 인자 bridge_keepalive_idle_ms로 전달(해당 param 미선언 드라이버 예: 현 moal_imx8.ko 에는 자동 미전달). 변경 반영에는 재부팅/드라이버 리로드 필요",
+            "moal.keepalive_idle_ms: (int) engine=moal 전용 — keepalive 타이머의 idle cutoff(ms). 0=free-running(타이머 상시 가동, 드라이버 기본), >0=adaptive(트래픽으로 타이머 arm 후 이 시간만큼 idle 지속 시 자동 정지 → idle 시 wakeup 0). 발열 노브: 작을수록 빨리 정지(발열↓)·idle 후 첫 패킷 콜드 가능, 클수록 늦게 정지(레이턴시 안정). 기본 20. insmod 인자 bridge_keepalive_idle_ms로 전달(해당 param 미선언 드라이버에는 자동 미전달). 변경 반영에는 재부팅/드라이버 리로드 필요",
             "moal.debug: (int 0|1) bridge 디버그 로그(BR_DBG/[DBG-RXDROP]) — dmesg로 패킷 경로·가드 동작 진단. 평시 0 (runtime 변경도 가능: /sys/module/moal/parameters/bridge_debug)",
             "moal.peer: (string) 브릿지 유선 peer 인터페이스명. 빈 문자열이면 드라이버 기본(eth0) 사용 + insmod 인자 미전달. 주의: moal 엔진에만 적용 — peer_route/ARP sysctl 스크립트와 pcap 트랙은 eth0 하드코딩이라 eth0 외 값은 별도 작업 필요",
             "moal.consume_link_local: (int 0|1) [DBG-RXDROP] 차단된 link-local(STP/LLDP) 프레임을 드라이버 내 폐기(1)하여 mlan rx_nohandler 카운트 증가를 막는 A/B 진단 토글. 빈 문자열/미설정=드라이버 기본(0, 스택 전달 후 폐기)",
@@ -272,7 +272,7 @@
         "_comment": [
             "wifi_logger_mcp.sh current/voltage sensor configuration.",
             "iio_device: (string) ADC의 sysfs 디렉토리 '전체 경로'. 단축형(iio:device1)이 아니다 — wifi_logger_mcp.sh가 \"$DEV/in_voltage0_raw\"처럼 직접 이어붙이므로 단축형을 넣으면 조용히 실패한다. 예: \"/sys/bus/iio/devices/iio:device1\".",
-            "iio_device는 이 템플릿에 없다. wifi_board_config.sh가 감지해 활성 설정(/usr/local/etc/wifi_init_conf.json)에 주입하며 postinst와 factory_reset.sh가 각각 호출한다. 탐색은 인덱스가 아니라 capability 기준 — in_voltage0/1_raw와 in_voltage0/1_scale 4개를 모두 가진 디바이스를 찾는다(iMX93 내장 imx93-adc는 채널별 scale이 없어 걸러지고, 외장 ADC가 선택된다). 후보가 없거나 여럿이면 보드별 기본 인덱스(iMX8MM=device0, iMX93=device1)로 폴백한다. 키가 없으면 스크립트는 /sys/bus/iio/devices/iio:device0으로 fallback하므로 iMX93에서는 ADC를 못 읽는다.",
+            "iio_device는 이 템플릿에 없다. wifi_board_config.sh가 감지해 활성 설정(/usr/local/etc/wifi_init_conf.json)에 주입하며 postinst와 factory_reset.sh가 각각 호출한다. 탐색은 인덱스가 아니라 capability 기준 — in_voltage0/1_raw와 in_voltage0/1_scale 4개를 모두 가진 디바이스를 찾는다(iMX93 내장 imx93-adc는 채널별 scale이 없어 걸러지고, 외장 ADC가 선택된다). 후보가 없거나 여럿이면 기본 인덱스(iMX93=device1)로 폴백한다. 키가 없으면 스크립트는 /sys/bus/iio/devices/iio:device0으로 fallback하므로 iMX93에서는 ADC를 못 읽는다.",
             "max_probe_fail: (int) ADC 읽기 실패나 5V/24V 미매칭이 연속 이 횟수만큼 이어지면 감시를 포기하고 종료한다. 설정/HW 문제는 재시도로 풀리지 않으므로 무한 로그를 막는다."
         ],
         "gain_current": 0.5203,
@@ -326,7 +326,7 @@
     "mlan0": {
         "_comment": [
             "mlan0/mlan1 공통 인터페이스 설정. 중복 설명은 mlan0에만 정의",
-            "net_rx: (int) MGMT 프레임 로깅 비트맵. wifi_init.sh가 wifi_mod_para.conf의 PCIE9098_N 또는 SD9098_N 블록에 반영하며 0이면 라인 삭제. bit[1:0]=RX 모드(2=로밍 프레임만, 3=Beacon/Probe 포함 전체), bit[2](+4)=TX 로그. 값: 0=비활성, 2=로밍, 3=전체, 6=로밍+TX, 7=전체+TX. /proc/mwlan/adapterN/mgmt_log에서 gmgmt.log로 주기적으로 flush"
+            "net_rx: (int) MGMT 프레임 로깅 비트맵. wifi_init.sh가 wifi_mod_para.conf의 SD9098_N 블록에 반영하며 0이면 라인 삭제. bit[1:0]=RX 모드(2=로밍 프레임만, 3=Beacon/Probe 포함 전체), bit[2](+4)=TX 로그. 값: 0=비활성, 2=로밍, 3=전체, 6=로밍+TX, 7=전체+TX. /proc/mwlan/adapterN/mgmt_log에서 gmgmt.log로 주기적으로 flush"
         ],
         "STANDARD": "ax",
         "CAL_DATA_CFG": "",
@@ -351,7 +351,7 @@
         "antcfg": {
             "_comment": [
                 "FW Tx/Rx 안테나 경로(물리 전용). 제품 기본은 비활성(미적용) — RF_ANTENNA를 발행하지 않고 물리를 FW 기본(2x2)에 둔다 (driver#41)",
-                "광고 NSS intent는 아래 antcfgnss 섹션이 담당한다. i.MX93(드라이버 f0e2118부터)에서는 이 섹션을 켜서 SET해도 intent(user_htstream)가 바뀌지 않지만, i.MX8(505.p14 드라이버)은 SET 때 안테나 마스크로부터 intent를 다시 계산한다 — 적용 순서는 antcfg → antcfgnss로 둔다",
+                "광고 NSS intent는 아래 antcfgnss 섹션이 담당한다. i.MX93(드라이버 f0e2118부터)에서는 이 섹션을 켜서 SET해도 intent(user_htstream)가 바뀌지 않는다 — 적용 순서는 antcfg → antcfgnss로 둔다",
                 "enabled: (bool) 적용 ON/OFF. tx/rx: (string) 경로 비트맵(10진 또는 0x 16진; rx가 비면 tx가 Tx/Rx 공통)",
                 "9098 비트맵: LOW BYTE=2G, HIGH BYTE=5G. 각 바이트에서 bit0=path A, bit1=path B. 예: 0x303=2G/5G 모두 A+B(2x2)",
                 "주의: physical 1-path(예: 0x0101/0x0101)는 p149.115 scan wedge cofactor다 — 제품 부팅 불변식이 antcfg 비활성을 강제하는 이유",

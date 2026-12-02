@@ -1,6 +1,6 @@
 # wlan-package
 
-Debian package for deploying WLAN application infrastructure on ARM64 embedded systems (i.MX8MM/i.MX93 + NXP 88W9098).
+Debian package for deploying WLAN application infrastructure on ARM64 embedded systems (i.MX93 + NXP 88W9098).
 
 ## Overview
 
@@ -19,8 +19,8 @@ After a build, inspect it with `dpkg-deb -f release/wlan.deb Version`.
 - `make`
 - `tar`
 - Python 3 with `pytest` and `jsonschema` (release gates)
-- For x86_64 cross-builds, both NXP i.MX8 and i.MX93 SDK environment files;
-  set `SDK_LOC`/`SDK_NAME` when they are not installed under `/shared`
+- For x86_64 cross-builds, the NXP i.MX93 SDK environment file;
+  set `SDK_LOC`/`SDK_NAME` when it is not installed under `/shared`
 
 Install dependencies on Ubuntu/Debian:
 ```bash
@@ -28,11 +28,10 @@ sudo apt-get update
 sudo apt-get install -y gcc-aarch64-linux-gnu libpcap-dev dpkg-dev make tar python3-pytest python3-jsonschema
 ```
 
-The generic ARM64 toolchain builds `wlan-opc` and `vhld`. The two board-specific
-`wbridge` builds additionally source the matching NXP SDK environment. On the
-current build host those are:
+The generic ARM64 toolchain builds `wlan-opc` and `vhld`. The board-specific
+`wbridge` build additionally sources the i.MX93 NXP SDK environment. On the
+current build host that is:
 
-- `/shared/fsl-imx-xwayland/6.6-nanbield/environment-setup-armv8a-poky-linux` (i.MX8)
 - `/shared/fsl-imx-wayland/6.6-nanbield/environment-setup-armv8a-poky-linux` (i.MX93)
 
 ### Target System Requirements
