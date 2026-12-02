@@ -164,7 +164,7 @@ safe_tmp_for() {
 # 라이브 SET 은 하지 않는다 — antcfg SET 은 RF_ANTENNA HostCmd 를 발행하고, antcfgnss SET 은
 # 현재 association 을 바꾸지 못한다.
 
-# 실제 SoC 기준 보드 종류(imx93/imx8mm). wifi_init 과 같은 판정(wifi_board_config.sh --detect)을
+# 실제 SoC 기준 보드 종류(imx93). wifi_init 과 같은 판정(wifi_board_config.sh --detect)을
 # 쓴다. 설치본 /usr/local/bin/wifi 는 심볼릭 링크라 SCRIPT_DIR 에 없으면 설치 경로를 쓴다.
 fwcfg_board_type() {
     local helper=/usr/local/scripts/wifi_board_config.sh facts
@@ -3025,7 +3025,7 @@ show_info() {
 
         echo "[Driver Config]"
         if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
-            BUS_TYPE=$(jq -r '.global.BUS_TYPE // "pcie"' "$WIFI_INIT_CONF_JSON")
+            BUS_TYPE=$(jq -r '.global.BUS_TYPE // "sdio"' "$WIFI_INIT_CONF_JSON")
             MOD_PARA=$(jq -r '.global.MOD_PARA // "cts/wifi_mod_para.conf"' "$WIFI_INIT_CONF_JSON")
             CAL_DATA_CFG=$(jq -r '.global.CAL_DATA_CFG // "cts/WlanCalData_ext_RD.conf"' "$WIFI_INIT_CONF_JSON")
             TXPWRLIMIT_PATH=$(jq -r '.global.TXPWRLIMIT_PATH // "/lib/firmware/cts/txpwrlimit_cfg_9098.conf"' "$WIFI_INIT_CONF_JSON")
@@ -3042,17 +3042,15 @@ show_info() {
         # 라인앵커 grep). fw_name은 활성 버스 블록(_0)에서, mfg_loaded flag는 "현재 드라이버가
         # mfg 모드로 로드됨"(wifi_init.sh 멱등 가드 기준)을 뜻한다.
         echo "[MFG]"
-        local _mfg_mp _mfg_mode _mfg_blk _mfg_fw _mfg_loaded _mfg_bus
+        local _mfg_mp _mfg_mode _mfg_blk _mfg_fw _mfg_loaded
         _mfg_mp="cts/wifi_mod_para.conf"
-        _mfg_bus="pcie"
         if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
             _mfg_mp=$(jq -r '.global.MOD_PARA // "cts/wifi_mod_para.conf"' "$WIFI_INIT_CONF_JSON" 2>/dev/null) || _mfg_mp="cts/wifi_mod_para.conf"
             [ -n "$_mfg_mp" ] || _mfg_mp="cts/wifi_mod_para.conf"
-            _mfg_bus=$(jq -r '.global.BUS_TYPE // "pcie"' "$WIFI_INIT_CONF_JSON" 2>/dev/null) || _mfg_bus="pcie"
         fi
         _mfg_mode=$(grep -m1 '^[[:space:]]*mfg_mode=' "/lib/firmware/$_mfg_mp" 2>/dev/null | sed 's/.*mfg_mode=//' | tr -d ' ')
         _mfg_mode=${_mfg_mode:-0}
-        if [ "$_mfg_bus" == "sdio" ]; then _mfg_blk="SD9098"; else _mfg_blk="PCIE9098"; fi
+        _mfg_blk="SD9098"  # i.MX93(SDIO) 전용(#551)
         _mfg_fw=$(grep -A20 "^${_mfg_blk}_0 " "/lib/firmware/$_mfg_mp" 2>/dev/null | grep -m1 'fw_name=' | sed 's/.*fw_name=//' | tr -d ' ')
         _mfg_loaded="no"
         [ -f /run/wifi/mfg_loaded ] && _mfg_loaded="yes"
@@ -3681,26 +3679,16 @@ case "$1" in
     exit 0
     ;;
   mfg)
-    BUS_TYPE=$(jq -r '.global.BUS_TYPE // "pcie"' "$WIFI_INIT_CONF_JSON" 2>/dev/null || echo "pcie")
+    BUS_TYPE=sdio  # i.MX93(SDIO) 전용(#551): 펌웨어는 SD9098 계열만 있다
     BT=$(jq -r '.global.BLUETOOTH.enable // false' "$WIFI_INIT_CONF_JSON" 2>/dev/null || echo "false")
     if [ "$2" == "0" ] || [ "$2" == "off" ]; then
-        if [ "$BUS_TYPE" == "sdio" ]; then
-            if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo_v1.bin"
-            else FW_NAME="cts/sd9098_wlan_v1.bin"; fi
-        else
-            if [ "$BT" == "true" ]; then FW_NAME="cts/pcieuart9098_combo_v1.bin"
-            else FW_NAME="cts/pcie9098_wlan_v1.bin"; fi
-        fi
+        if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo_v1.bin"
+        else FW_NAME="cts/sd9098_wlan_v1.bin"; fi
         python3 /usr/local/logger/wifi_config.py 2 mfg_mode 0
         python3 /usr/local/logger/wifi_config.py 2 fw_name "$FW_NAME"
     elif [ "$2" == "1" ] || [ "$2" == "on" ]; then
-        if [ "$BUS_TYPE" == "sdio" ]; then
-            if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo.bin"
-            else FW_NAME="cts/sd9098_wlan.bin"; fi
-        else
-            if [ "$BT" == "true" ]; then FW_NAME="cts/pcieuart9098_combo.bin"
-            else FW_NAME="cts/pcie9098_wlan.bin"; fi
-        fi
+        if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo.bin"
+        else FW_NAME="cts/sd9098_wlan.bin"; fi
         python3 /usr/local/logger/wifi_config.py 2 mfg_mode 1
         python3 /usr/local/logger/wifi_config.py 2 fw_name "$FW_NAME"
     else
@@ -4591,27 +4579,17 @@ case "$2" in
     echo "CAL_DATA_CFG updated to '$CAL_VAL' for $IFACE in $WIFI_INIT_CONF_JSON"
     ;;
   mfg)
-    BUS_TYPE=$(jq -r '.global.BUS_TYPE // "pcie"' "$WIFI_INIT_CONF_JSON" 2>/dev/null || echo "pcie")
+    BUS_TYPE=sdio  # i.MX93(SDIO) 전용(#551): 펌웨어는 SD9098 계열만 있다
     BT=$(jq -r '.global.BLUETOOTH.enable // false' "$WIFI_INIT_CONF_JSON" 2>/dev/null || echo "false")
     if [ "$3" == "off" ] || [ "$3" == "0" ]; then
-        if [ "$BUS_TYPE" == "sdio" ]; then
-            if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo_v1.bin"
-            else FW_NAME="cts/sd9098_wlan_v1.bin"; fi
-        else
-            if [ "$BT" == "true" ]; then FW_NAME="cts/pcieuart9098_combo_v1.bin"
-            else FW_NAME="cts/pcie9098_wlan_v1.bin"; fi
-        fi
+        if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo_v1.bin"
+        else FW_NAME="cts/sd9098_wlan_v1.bin"; fi
         echo "mfg_mode set to off for $IFACE (BUS_TYPE=$BUS_TYPE, BLUETOOTH=$BT)"
         python3 /usr/local/logger/wifi_config.py $1 mfg_mode 0
         python3 /usr/local/logger/wifi_config.py $1 fw_name "$FW_NAME"
     elif [ "$3" == "on" ] || [ "$3" == "1" ]; then
-        if [ "$BUS_TYPE" == "sdio" ]; then
-            if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo.bin"
-            else FW_NAME="cts/sd9098_wlan.bin"; fi
-        else
-            if [ "$BT" == "true" ]; then FW_NAME="cts/pcieuart9098_combo.bin"
-            else FW_NAME="cts/pcie9098_wlan.bin"; fi
-        fi
+        if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo.bin"
+        else FW_NAME="cts/sd9098_wlan.bin"; fi
         echo "mfg_mode set to on for $IFACE (BUS_TYPE=$BUS_TYPE, BLUETOOTH=$BT)"
         python3 /usr/local/logger/wifi_config.py $1 mfg_mode 1
         python3 /usr/local/logger/wifi_config.py $1 fw_name "$FW_NAME"

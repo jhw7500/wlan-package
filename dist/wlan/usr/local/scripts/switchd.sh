@@ -4,20 +4,10 @@ tag=$(basename "$0")
 #logger -p local0.info "[$tag:$LINENO] start"
 
 WIFI_INIT_CONF_JSON="/usr/local/etc/wifi_init_conf.json"
-BOARD_TYPE="imx8mm"
-if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
-    BOARD_TYPE=$(jq -r '.global.BOARD_TYPE // "imx8mm"' "$WIFI_INIT_CONF_JSON")
-fi
-
-if [ "$BOARD_TYPE" == "imx93" ]; then
-    CHIP=1; OFF=13
-    PMIC_REGMAP="/sys/kernel/debug/regmap/*-0025/registers"
-    PMIC_REG="04:"; PMIC_RUN="04"
-else
-    CHIP=1; OFF=9
-    PMIC_REGMAP="/sys/kernel/debug/regmap/0-004b/registers"
-    PMIC_REG="2d:"; PMIC_RUN="80"
-fi
+# i.MX93 전용(#551): 설정을 못 읽어도 i.MX93 의 GPIO·PMIC 를 쓴다.
+CHIP=1; OFF=13
+PMIC_REGMAP="/sys/kernel/debug/regmap/*-0025/registers"
+PMIC_REG="04:"; PMIC_RUN="04"
 
 ACTIVE_LOW=1
 SHORT_MIN=0
