@@ -5,6 +5,18 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+## 0.8.13 (2026-12-02)
+
+> SemVer **patch** — 0.8.12 이후 수정 묶음(#510·#551·#554·#555·#558). 패키지를 i.MX93(SDIO) 전용으로 정리하고, moal 브리지의 무선 송신 큐 기본값을 256 으로 낮춰 0.8.12 이하에서 올릴 때 한 번 맞추며, ax 에서 `radio.bw 20` 이 보드 송신도 20 MHz 로 묶고, OPC IP 리스트의 정의 밖 플래그를 거절한다.
+
+**업그레이드 때 달라지는 것**
+- 0.8.12 이하에서 올리면 `wbridge.optimize.wlan_txqueuelen` 과 mlan0 송신 큐가 한 번 256 이 된다. `wifi mlan0 br txq` 로 바꿔 둔 값(10000 포함)도 바뀌고, 0.8.13 이후의 재설치·업그레이드에서는 그대로 둔다(#555).
+- i.MX8 전용 파일(드라이버·`mlanutl_imx8`·`mlanevent_imx8`·wpa `.imx8`·i.MX8 wbridge), PCIe 전용 펌웨어 4개, `chk_mmc.sh` 와 그 cron 줄이 지워진다. i.MX8MM 에서는 설치·부팅이 미지원 SoC 로 끝난다(#551).
+- 설정 스키마에서 `global.BOARD_TYPE`·`global.BUS_TYPE` 의 `x-ui-editable` 이 `no`(읽기 전용, 감지값)가 되고 보드별 편집 표기 `x-ui-editable-by-board` 가 없어진다. 두 필드는 부팅마다 감지값으로 다시 쓰여 편집해도 되돌아갔다(#551).
+- ax 연결에서 `radio.bw 20` 이면 보드 송신도 20 MHz 로 묶인다(`httxcfg` 0x61). 이전에는 `bw 40` 바로 뒤의 `bw 20` 에서 보드 송신이 40 MHz 로 남았다(#510).
+- OPC SetIpConfigList 흐름이 열려 있을 때 정의되지 않은 List Boundary Flag 를 보내는 호스트는 OK 대신 NG 0x0018 을 받고, 그때까지 보낸 리스트가 버려진다. 개시 항목부터 다시 보내야 한다(#554).
+- 소스에서 빌드하는 경우: 기존 체크아웃에 남은 gitignore i.MX8 산출물(`mlanutl_imx8`, `*_imx8.ko`, `wbridge*_imx8`)을 지워야 빌드가 통과한다(#551).
+
 - ax 연결에서 `radio.bw` `20` 이 보드 송신도 20 MHz 로 묶는다. HE 능력·htcapinfo 만 내리던 때는 `bw 40` 바로 뒤의 `bw 20` 에서 보드 송신이 40 MHz 로 남았다(80 MHz HE AP 실측). mlan0 의 11ax 에서 radio-apply·부팅·OPC 가 `httxcfg` Bit 1(20/40 MHz 송신 허용)을 `20` 이면 끄고(0x61) 그 밖의 값이면 부팅 기본값(0x63)으로 둔다. n·ac 송신과 mlan1 은 바꾸지 않는다. 이 단계의 실패는 경고만 남기고, radio-apply 롤백·OPC 복원은 적용 전 값을 대역별로 되돌린다(#510).
 - **OPCd(wlan-opc ba070c6 → 30fb7d8, PR #222 / #221·PR #223 / #220): SetIpConfigList 가 정의되지 않은 List Boundary Flag 값을 NG 0x0018 로 거절한다**(#554, SemVer patch)
   - List Boundary Flag 가 0x0000 ~ 0x0003 이외의 값인 항목은 흐름이 열려 있든 아니든 NG 0x0018 로 응답하고, 그때까지 받은 흐름을 버린다. 종전에는 흐름이 열려 있으면 계속(0x0000) 항목처럼 받아 OK 로 응답했다. 흐름이 없을 때의 응답(NG 0x0018)과 정의된 네 값의 동작, 저장된 리스트는 그대로다.
