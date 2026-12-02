@@ -60,7 +60,10 @@ workflows:
     description: "OpenCode integration (manual: /oc or /opencode)"
 
   opencode-auto-review:
-    enabled: true
+    # 꺼 둠(#557): 리뷰를 요청할 때마다 공급자 오류(provider_failed)로 실패해
+    # 실패한 체크만 남는다. jhw7500/automation#239(지정 모델 폐기·공급자 계정 차단)가
+    # 해결되면 true 로 되돌린다.
+    enabled: false
     description: "OpenCode automatic PR review (zai-coding-plan/glm-4.7)"
 
 # === Shared Settings ===
