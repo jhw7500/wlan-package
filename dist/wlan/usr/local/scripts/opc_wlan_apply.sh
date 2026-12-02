@@ -193,7 +193,7 @@ BAK=""; EDIT_TMP=""; TMP=""; ROLLBACK_REQUIRED=0
 TRANSACTION_COMMITTED=0
 RADIO_BAK=""; RADIO_TMP=""; RADIO_ROLLBACK_REQUIRED=0
 LIVE_ROLLBACK_REQUIRED=0; MODE_CHANGED=0
-SNAP_BAND=""; SNAP_HT_BG=""; SNAP_HT_A=""; SNAP_VHT_BW=""; SNAP_VHT_CAP=""; SNAP_HE=""
+SNAP_BAND=""; SNAP_HT_BG=""; SNAP_HT_A=""; SNAP_VHT_BW=""; SNAP_VHT_CAP=""; SNAP_HE=""; SNAP_HTTX=""
 opc_sync_required() {
     wifi_wpa_run_child sync "$1" 2>/dev/null || wifi_wpa_run_child sync 2>/dev/null
 }
@@ -219,6 +219,8 @@ opc_radio_snapshot_and_stage() {
     # HE 능력(11axcfg) 5 GHz 레코드 — bw 를 바꿀 때만, 복원은 레코드 전체를 SET(#510)
     if [ -n "$BW" ]; then
         SNAP_HE=$(wifi_wpa_child_call wifi_init_he_bw_snapshot "$IFACE")
+        # httxcfg 두 대역 값(mlan0 만) — 복원은 대역별로 되돌린다(#510)
+        SNAP_HTTX=$(wifi_wpa_child_call wifi_httx_snapshot "$IFACE")
     fi
     RADIO_BAK=$(wifi_wpa_child_exec mktemp "${RADIO_JSON}.opc-bak.XXXXXX") || return 1
     wifi_wpa_run_child cp -p "$RADIO_JSON" "$RADIO_BAK" || return 1
@@ -269,9 +271,17 @@ opc_radio_apply_live() {
         wifi_wpa_run_child_call wifi_init_apply_he_bw "$IFACE" "$BW" >/dev/null 2>&1 || OPC_HE_RC=$?
         case "$OPC_HE_RC" in
             0|3) ;;
-            # 이 case 가 함수의 마지막 명령이라 경고를 못 써도(stderr 닫힘) 적용 결과가 바뀌지 않게 한다.
+            # 경고를 못 써도(stderr 닫힘) 적용 결과가 바뀌지 않게 한다.
             4) echo "opc_wlan_apply: warning: 11axcfg HE capability unreadable for $IFACE - HE 5G 40/80 bit not changed (bw=$BW)" >&2 || : ;;
             *) return 1 ;;
+        esac
+        # 보드 송신 폭(httxcfg Bit 1, #510) — 실패해도 적용을 되돌리지 않고 stderr 경고만 남긴다(radio-apply 와 같다).
+        OPC_HTTX_RC=0
+        wifi_wpa_run_child_call wifi_init_apply_httx_bw "$IFACE" "$BW" >/dev/null 2>&1 || OPC_HTTX_RC=$?
+        case "$OPC_HTTX_RC" in
+            0|3) ;;
+            # 이 case 가 함수의 마지막 명령이라 경고를 못 써도(stderr 닫힘) 적용 결과가 바뀌지 않게 한다.
+            *) echo "opc_wlan_apply: warning: httxcfg TX 20/40 setting not applied for $IFACE (bw=$BW)" >&2 || : ;;
         esac
     fi
 }
@@ -297,6 +307,11 @@ opc_radio_restore_live() {
                 2) echo "opc_wlan_apply: warning: 11axcfg (HE capability) restore unverified for $IFACE - GET unreadable after SET" >&2 ;;
                 *) OPC_RADIO_RESTORE_OK=0 ;;
             esac
+        fi
+        # httxcfg(#510) — 적용 실패를 경고로 두는 것과 같게, 복원 실패도 경고만 남긴다.
+        if [ -n "$SNAP_HTTX" ]; then
+            wifi_wpa_run_child_call wifi_httx_restore "$IFACE" "$SNAP_HTTX" >/dev/null 2>&1 || \
+                echo "opc_wlan_apply: warning: httxcfg (TX 20/40) restore failed for $IFACE" >&2 || :
         fi
     fi
     [ "$OPC_RADIO_RESTORE_OK" = 1 ]

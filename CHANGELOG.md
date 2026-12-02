@@ -3,6 +3,10 @@
 wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약과 전체 버전 목록은
 `dist/wlan/DEBIAN/control`의 Description 필드를 참조하세요.
 
+## Unreleased
+
+- ax 연결에서 `radio.bw` `20` 이 보드 송신도 20 MHz 로 묶는다. HE 능력·htcapinfo 만 내리던 때는 `bw 40` 바로 뒤의 `bw 20` 에서 보드 송신이 40 MHz 로 남았다(80 MHz HE AP 실측). mlan0 의 11ax 에서 radio-apply·부팅·OPC 가 `httxcfg` Bit 1(20/40 MHz 송신 허용)을 `20` 이면 끄고(0x61) 그 밖의 값이면 부팅 기본값(0x63)으로 둔다. n·ac 송신과 mlan1 은 바꾸지 않는다. 이 단계의 실패는 경고만 남기고, radio-apply 롤백·OPC 복원은 적용 전 값을 대역별로 되돌린다(#510).
+
 ## 0.8.12 (2026-12-01)
 
 > SemVer **patch** — 0.8.11 이후 수정 묶음(#534·#536·#540·#542·#543·#544). i.MX93 드라이버를 wlan-driver-v2 f0e2118 로 올리고, 설정 JSON 이 비었거나 공백뿐이거나 문서가 둘일 때 쓰기 경로·radio-apply·설정 유효성 게이트가 그 설정을 받아들이지 않으며, OPC SetIpConfigList 가 IP 주소 리스트 전체를 바꾸고, 소스 아카이브에 빠져 있던 opcd 소스·시험 소스를 더한다. i.MX8 드라이버·FW 는 0.8.11 과 같다.

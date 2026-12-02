@@ -104,6 +104,18 @@ case "${2:-}" in
          END {while (n < 55) t[n++] = "00"; for (i = 0; i < 55; i++) printf "%s%s", t[i], (i < 54) ? " " : "\n"}' "$3" > "$STATE_DIR/he.new" \
       && mv "$STATE_DIR/he.new" "$STATE_DIR/he"
     exit 0 ;;
+  httxcfg)
+    # 상태 "BG A"(기본 0x63 두 대역). GET 은 실기 형식(2026-12-02 보드 1), SET 은 대역 인자
+    # (1=BG, 2=A, 없으면 둘 다) — #510
+    [ -f "$STATE_DIR/httx" ] || echo "0x00000063 0x00000063" > "$STATE_DIR/httx"
+    read -r bg a < "$STATE_DIR/httx"
+    if [ $# -eq 2 ]; then
+      printf 'HT Tx cfg: \n    BG band:  %s\n     A band:  %s\n' "$bg" "$a"; exit 0
+    fi
+    [ -f "$STATE_DIR/httx_set_fail" ] && exit 1
+    case "${4:-}" in 1) bg=$3 ;; 2) a=$3 ;; *) bg=$3; a=$3 ;; esac
+    echo "$bg $a" > "$STATE_DIR/httx"
+    exit 0 ;;
   *) exit 0 ;;
 esac
 EOF
@@ -968,6 +980,66 @@ fresh_json
 out=$(WIFI_RADIO_PENDING_DIR="$TD/missing" bash "$WIFI_SH" 0 mode ac 2>&1); rc=$?
 [ ! -e "$TD/missing" ] && printf '%s\n' "$out" | grep -qF 'stage write failed'
 check "T80 missing pending dir: stage write failed, 9" 9 "$rc" $?
+
+# ===== #510: bw 20 은 보드 송신도 20 MHz 로 묶는다(httxcfg Bit 1) =====
+httx_now() { cat "$STATE_DIR/httx" 2>/dev/null || echo "0x00000063 0x00000063"; }
+
+# T81: ax bw 20 → httxcfg 두 대역 0x61(20 MHz 송신만), 결과 메시지에 남긴다
+fresh_json
+json_edit '.mlan0.STANDARD = "ax"'
+bash "$WIFI_SH" 0 bw 20 >/dev/null 2>&1
+: > "$CALL_LOG"
+out=$(bash "$WIFI_SH" 0 radio-apply 5 2>&1); rc=$?
+[ "$(httx_now)" = "0x00000061 0x00000061" ] && printf '%s\n' "$out" | grep -q 'httxcfg 0x00000061'
+check "T81 ax bw20 → httxcfg bit1 cleared (TX 20 MHz only)" 0 "$rc" $?
+
+# T82: ax bw default → httxcfg 부팅 기본값(0x63)으로 돌아온다
+fresh_json
+json_edit '.mlan0.STANDARD = "ax" | .mlan0.radio.bw = "20"'
+echo "0x00000061 0x00000061" > "$STATE_DIR/httx"
+bash "$WIFI_SH" 0 bw default >/dev/null 2>&1
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+[ "$(httx_now)" = "0x00000063 0x00000063" ]
+check "T82 ax bw default → httxcfg boot default" 0 "$rc" $?
+
+# T83: STANDARD ac 의 bw 20 → httxcfg 를 바꾸지 않는다(n·ac 송신 처리는 그대로)
+fresh_json
+json_edit '.mlan0.STANDARD = "ac"'
+bash "$WIFI_SH" 0 bw 20 >/dev/null 2>&1
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+! grep -q 'mlanutl mlan0 httxcfg 0x' "$CALL_LOG" && [ "$(httx_now)" = "0x00000063 0x00000063" ]
+check "T83 STANDARD ac bw20 → httxcfg unchanged" 0 "$rc" $?
+
+# T84: mlan1 bw 20 → httxcfg 를 부르지 않는다
+fresh_json
+bash "$WIFI_SH" 1 bw 20 >/dev/null 2>&1
+: > "$CALL_LOG"
+bash "$WIFI_SH" 1 radio-apply 5 >/dev/null 2>&1; rc=$?
+! grep -q 'httxcfg' "$CALL_LOG"
+check "T84 mlan1 bw20 → no httxcfg" 0 "$rc" $?
+
+# T85: reassociate 실패 → 7 + httxcfg 를 적용 전 값으로 대역별 복원
+fresh_json
+json_edit '.mlan0.STANDARD = "ax"'
+bash "$WIFI_SH" 0 bw 20 >/dev/null 2>&1
+touch "$STATE_DIR/reassoc_fail"
+: > "$CALL_LOG"
+bash "$WIFI_SH" 0 radio-apply 5 >/dev/null 2>&1; rc=$?
+[ "$(httx_now)" = "0x00000063 0x00000063" ] && grep -q 'mlanutl mlan0 httxcfg 0x00000061$' "$CALL_LOG" && \
+  grep -q 'mlanutl mlan0 httxcfg 0x00000063 1$' "$CALL_LOG" && grep -q 'mlanutl mlan0 httxcfg 0x00000063 2$' "$CALL_LOG"
+check "T85 reassoc fail → 7 + httxcfg restored per band" 7 "$rc" $?
+
+# T86: httxcfg SET 실패는 bw 적용을 막지 않는다 — rc 0, HT/VHT/HE 는 적용, 출력·로그 경고
+fresh_json
+json_edit '.mlan0.STANDARD = "ax"'
+bash "$WIFI_SH" 0 bw 20 >/dev/null 2>&1
+touch "$STATE_DIR/httx_set_fail"
+: > "$CALL_LOG"
+out=$(bash "$WIFI_SH" 0 radio-apply 5 2>&1); rc=$?
+printf '%s\n' "$out" | grep -q 'httxcfg unchanged' && grep -q 'warning.*httxcfg' "$STATE_DIR/logger.log" && \
+  grep -q 'htcapinfo 0x05c00000' "$CALL_LOG" && [ "$(he_b0)" = 00 ]
+check "T86 httxcfg SET fail → 0, caps applied, warning" 0 "$rc" $?
 
 echo ""
 echo "RESULT: PASS=$PASS FAIL=$FAIL"

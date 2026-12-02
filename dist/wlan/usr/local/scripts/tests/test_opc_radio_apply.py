@@ -33,7 +33,10 @@ HE_B2OFF = " ".join(_HE_TOKENS[:12] + ["00"] + _HE_TOKENS[13:])
 INITIAL_DRIVER = {
     "band": "0x35f", "ht_bg": "0x05c20000", "ht_a": "0x05c20000",
     "vht_bw": "1", "vht_cap": "0x339b79f2", "he": HE_ORIG,
+    # httxcfg 두 대역 "BG A"(부팅 기본값 0x63). bw 20 은 Bit 1 을 내려 0x61 이 된다(#510).
+    "httx": "0x00000063 0x00000063",
 }
+HTTX_20 = "0x00000061 0x00000061"
 
 # These fakes model the hardware/process boundary. The real helper does all
 # validation, locks, config rendering, installation, and rollback.
@@ -148,6 +151,21 @@ elif command == "11axcfg":
             elif section and line and not line.startswith("#"):
                 tokens.extend(line.split())
         state["he"] = " ".join(tokens + ["00"] * (55 - len(tokens)))
+elif command == "httxcfg":
+    # GET 은 실기 형식(2026-12-02 보드 1), SET 은 대역 인자(1=BG, 2=A, 없으면 둘 다) — #510
+    bg, a = state["httx"].split()
+    if len(args) == 2:
+        print("HT Tx cfg: \n    BG band:  " + bg + "\n     A band:  " + a)
+    else:
+        if fail_once(failure == "httxcfg"):
+            sys.exit(1)
+        if len(args) == 3:
+            bg = a = args[2].lower()
+        elif args[3] == "1":
+            bg = args[2].lower()
+        else:
+            a = args[2].lower()
+        state["httx"] = bg + " " + a
 else:
     sys.exit(2)
 file.write_text(json.dumps(state))
@@ -257,7 +275,8 @@ class OpcRadioApplyTests(unittest.TestCase):
                 result = self.run_helper("mlan0", "freq", "5180", "mode", "ax", "bw", width)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.driver(), dict(INITIAL_DRIVER, ht_bg=ht, ht_a=ht, vht_bw=vht,
-                                                     he=HE_B2OFF if width == "20" else HE_ORIG))
+                                                     he=HE_B2OFF if width == "20" else HE_ORIG,
+                                                     httx=HTTX_20 if width == "20" else INITIAL_DRIVER["httx"]))
 
     def test_second_interface_applies_only_its_own_settings(self):
         result = self.run_helper("mlan1", "freq", "5200", "mode", "n", "bw", "40")
@@ -280,7 +299,8 @@ class OpcRadioApplyTests(unittest.TestCase):
         """#510: 11axcfg GET 이 안 되면 HE 단계만 건너뛰고 HT/VHT 제한은 적용한다."""
         result = self.run_helper("mlan0", "freq", "5180", "mode", "ax", "bw", "20", failure="11axcfg-get")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.driver(), dict(INITIAL_DRIVER, ht_bg="0x05c00000", ht_a="0x05c00000", vht_bw="0"))
+        self.assertEqual(self.driver(), dict(INITIAL_DRIVER, ht_bg="0x05c00000", ht_a="0x05c00000", vht_bw="0",
+                                             httx=HTTX_20))
         # A-R1-001: '해당 없음'과 달리 못 읽은 경우는 stderr 경고로 드러낸다(opcd 가 저널에 남긴다).
         self.assertIn("11axcfg HE capability unreadable", result.stderr)
 
@@ -290,7 +310,8 @@ class OpcRadioApplyTests(unittest.TestCase):
                                 env=dict(self.env, OPC_TEST_FAILURE="11axcfg-get"), stdout=subprocess.PIPE,
                                 text=True, timeout=6, preexec_fn=lambda: os.close(2))
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(self.driver(), dict(INITIAL_DRIVER, ht_bg="0x05c00000", ht_a="0x05c00000", vht_bw="0"))
+        self.assertEqual(self.driver(), dict(INITIAL_DRIVER, ht_bg="0x05c00000", ht_a="0x05c00000", vht_bw="0",
+                                             httx=HTTX_20))
 
     def test_he_restore_that_does_not_take_effect_is_a_rollback_failure(self):
         """#510 A-R1-001: 복원 SET 이 rc 0 이어도 다시 읽은 B2·HE-MCS 맵이 스냅샷과 다르면 복원 실패다."""
@@ -308,6 +329,34 @@ class OpcRadioApplyTests(unittest.TestCase):
         self.assertNotIn("driver rollback failed", result.stderr)
         self.assertEqual(self.driver(), INITIAL_DRIVER)
         self.assertIn("11axcfg (HE capability) restore unverified", result.stderr)
+
+    def test_httx_limit_is_skipped_when_standard_disables_ax(self):
+        """#510: STANDARD 가 ax 가 아니면 bw 20 이어도 httxcfg 를 바꾸지 않는다(n·ac 송신 처리는 그대로)."""
+        config = json.loads(self.config.read_text())
+        config["mlan0"]["STANDARD"] = "ac"
+        self.config.write_text(json.dumps(config, indent=2) + "\n")
+        result = self.run_helper("mlan0", "freq", "5180", "mode", "ac", "bw", "20")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.driver()["httx"], INITIAL_DRIVER["httx"])
+        self.assertEqual([call for call in self.calls() if call[:3] == ["mlanutl", "mlan0", "httxcfg"] and len(call) > 3], [])
+
+    def test_httx_failure_only_warns(self):
+        """#510: httxcfg SET 이 실패해도 HT·VHT·HE 폭 제한은 적용·저장하고 stderr 경고만 남긴다."""
+        result = self.run_helper("mlan0", "freq", "5180", "mode", "ax", "bw", "20", failure="httxcfg")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.driver(), dict(INITIAL_DRIVER, ht_bg="0x05c00000", ht_a="0x05c00000", vht_bw="0", he=HE_B2OFF))
+        self.assertEqual(json.loads(self.config.read_text())["mlan0"]["radio"], {"mode": "ax", "bw": "20"})
+        self.assertIn("httxcfg TX 20/40 setting not applied", result.stderr)
+
+    def test_httx_is_restored_per_band_after_a_later_failure(self):
+        """#510: bw 20 의 0x61 을 넣은 뒤 reconfigure 가 실패하면 스냅샷 값을 대역별로 되돌린다."""
+        result = self.run_helper("mlan0", "freq", "5180", "mode", "ax", "bw", "20", failure="reconfigure")
+        self.assertNotEqual(result.returncode, 0)
+        calls = self.calls()
+        self.assertIn(["mlanutl", "mlan0", "httxcfg", "0x00000061"], calls)
+        self.assertIn(["mlanutl", "mlan0", "httxcfg", "0x00000063", "1"], calls)
+        self.assertIn(["mlanutl", "mlan0", "httxcfg", "0x00000063", "2"], calls)
+        self.assertEqual(self.driver(), INITIAL_DRIVER)
 
     def test_driver_and_config_restore_after_apply_or_persist_failure(self):
         for failure in ("htcapinfo", "vhtcfg", "11axcfg", "reconfigure", "json-install"):
@@ -361,7 +410,7 @@ class OpcRadioApplyTests(unittest.TestCase):
         result = self.run_helper("mlan0", "freq", "2412", "mode", "n", "bw", "20", failure="vht-get-empty")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.driver(), dict(INITIAL_DRIVER, band="0x1f", ht_bg="0x05c00000", ht_a="0x05c00000",
-                                             he=HE_B2OFF))
+                                             he=HE_B2OFF, httx=HTTX_20))
 
     def test_shared_json_lock_rejects_another_radio_transaction_before_mutation(self):
         run_dir = Path(self.env["WIFI_RUN_DIR"])
@@ -471,7 +520,7 @@ class OpcRadioApplyTests(unittest.TestCase):
         result = self.run_helper("mlan0", "freq", "5180", "mode", "ac", "bw", "20", failure="term-after-commit")
         self.assertTrue((self.state / "failure-fired").exists(), result.stderr)
         self.assertEqual(self.driver(), dict(INITIAL_DRIVER, band="0x5f", ht_bg="0x05c00000", ht_a="0x05c00000", vht_bw="0",
-                                             he=HE_B2OFF))
+                                             he=HE_B2OFF, httx=HTTX_20))
         self.assertEqual(json.loads(self.config.read_text())["mlan0"]["radio"], {"mode": "ac", "bw": "20"})
         self.assertIn("freq_list=5180", self.profile().read_text())
 
@@ -533,7 +582,7 @@ class OpcRadioApplyTests(unittest.TestCase):
         self.assertEqual(self.profile().read_text(), PROFILE)
         self.assertEqual(self.driver(), INITIAL_DRIVER)
         self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith("wifi.json.opc.")], [])
-        reads = (["bandcfg"], ["htcapinfo"], ["vhtcfg", "2", "2"], ["11axcfg"])
+        reads = (["bandcfg"], ["htcapinfo"], ["vhtcfg", "2", "2"], ["11axcfg"], ["httxcfg"])
         mutations = [call for call in self.calls()
                      if (call[0] == "wpa_cli" and call[-1] not in ("ping", "abort_scan"))
                      or (call[0] == "mlanutl" and call[2:] not in reads)

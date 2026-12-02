@@ -756,6 +756,19 @@ wifi_init_bw_to_he_b2() {
     esac
 }
 
+# 대역폭 → httxcfg(HT Tx cfg) 값 — 보드 송신 폭(#510). README_MLAN: Bit 1(20/40)이 켜져 있으면 펌웨어가
+# 전송률 적응으로 20/40 MHz 중 골라 송신하고, 꺼져 있으면 20 MHz 로만 송신한다. 위 능력 값(htcapinfo bit17·
+# HE B2)만 내리면 HE 연결의 보드 송신은 40 MHz 로 남았다(2026-12-02 보드 1, 80 MHz HE AP: bw 40 바로 뒤
+# bw 20 에서 AP 수신 폭 40 MHz, 같은 상태에서 0x61 → 바로 20, 0x63 → 다시 40). 0x63 은 부팅 기본값
+# (wifi_init.sh apply_iface_radio_defaults)과 같다.
+wifi_init_bw_to_httx() {
+    case "$1" in
+        20)         echo 0x00000061 ;;  # Bit 1 clear → 20 MHz 송신만
+        40|80|auto) echo 0x00000063 ;;
+        *)          return 1 ;;
+    esac
+}
+
 # 유효 STANDARD: iface 값, 비어 있거나 없으면 global 값(jq `//` 는 빈 문자열을 넘기지 않아 직접 거른다). 소문자.
 _wifi_iface_effective_standard() { # $1 iface, $2 json
     jq -r --arg i "$1" '(.[$i].STANDARD // "" | tostring) as $s
@@ -917,6 +930,61 @@ wifi_he_cap_restore() { # $1 iface $2 스냅샷 토큰
     after=$(wifi_he_cap_get "$1") || return 2
     [ "$(wifi_he_cap_b2 "$after")" = "$(wifi_he_cap_b2 "$2")" ] || return 1
     [ "$(wifi_he_cap_mcs "$after")" = "$(wifi_he_cap_mcs "$2")" ] || return 1
+    return 0
+}
+
+# httxcfg GET("HT Tx cfg:" 뒤 "BG band:"·"A band:" 줄, 2026-12-02 보드 1 실기 형식) → "BG A"(소문자).
+# 두 대역 값을 다 읽지 못하면 실패한다.
+wifi_httx_get() { # $1 iface → stdout "BG A"
+    local out
+    out=$(mlanutl "$1" httxcfg 2>/dev/null) || return 1
+    printf '%s\n' "$out" | awk '
+        $1 == "BG" && $2 == "band:" { bg = tolower($3) }
+        $1 == "A" && $2 == "band:" { a = tolower($3) }
+        END { if (bg !~ /^0x[0-9a-f]+$/ || a !~ /^0x[0-9a-f]+$/) exit 1; print bg, a }'
+}
+
+# iface·bw 의 httxcfg 목표값(#510). mlan0 의 11ax(HE 폭 단계와 같은 판정)에서만 bw 를 따르고, 그 밖의 mlan0
+# (n·ac 등)은 부팅 기본값을 둔다 — n·ac 의 송신 처리는 지금과 같고, 앞선 ax bw 20 이 남긴 값만 되돌린다.
+# 1 = bw 무효, 3 = 해당 없음(mlan0 아님 — mlan1 은 부팅 기본값 그대로 둔다).
+wifi_init_httx_target() { # $1 iface $2 bw → stdout 값
+    local want
+    want=$(wifi_init_bw_to_httx "$2") || return 1
+    [ "$1" = mlan0 ] || return 3
+    wifi_init_he_bw_applicable "$1" || want=$(wifi_init_bw_to_httx 40)
+    echo "$want"
+}
+
+# bw 를 httxcfg 에 맞춘다(#510). 0 = 적용했거나 이미 같음, 3 = 해당 없음, 1 = 실패(GET·SET 실패, SET 뒤
+# 다시 읽은 두 대역 값이 목표와 다름). 대역 인자 없이 SET 해 두 대역에 같은 값을 넣는다(htcapinfo 와 같다).
+# 2026-12-02 보드 1: 값은 인터페이스마다 따로이고(mlan0 SET 이 mlan1 을 바꾸지 않음), 연결 중 SET 은
+# 재결합 없이 바로 송신 폭에 반영됐다. 드라이버는 이 값을 다시 넣지 않는다(wlan-driver-v2 f0e2118 에서
+# 11N_CFG_TX 를 보내는 곳은 사용자 ioctl 처리기뿐) — 펌웨어가 다시 올라오면 사라질 수 있고(추정), 다음
+# 부팅·radio-apply 가 다시 맞춘다.
+wifi_init_apply_httx_bw() { # $1 iface $2 bw
+    local want cur
+    want=$(wifi_init_httx_target "$1" "$2") || return $?
+    cur=$(wifi_httx_get "$1") || return 1
+    [ "$cur" = "$want $want" ] && return 0
+    mlanutl "$1" httxcfg "$want" >/dev/null 2>&1 || return 1
+    cur=$(wifi_httx_get "$1") || return 1
+    [ "$cur" = "$want $want" ] || return 1
+    return 0
+}
+
+# 롤백용 스냅샷: mlan0 이면 지금 두 대역 값("BG A"), 아니면(또는 못 읽으면) 빈 출력.
+wifi_httx_snapshot() { # $1 iface
+    [ "$1" = mlan0 ] || return 0
+    wifi_httx_get "$1" || return 0
+}
+
+# 롤백·복원: 스냅샷의 두 대역 값을 대역별로 SET 하고 다시 읽어 같은지 본다. 0 = 확인됨, 1 = 실패.
+wifi_httx_restore() { # $1 iface $2 "BG A"
+    local cur
+    mlanutl "$1" httxcfg "${2% *}" 1 >/dev/null 2>&1 || return 1
+    mlanutl "$1" httxcfg "${2#* }" 2 >/dev/null 2>&1 || return 1
+    cur=$(wifi_httx_get "$1") || return 1
+    [ "$cur" = "$2" ] || return 1
     return 0
 }
 
