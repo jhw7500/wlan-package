@@ -339,7 +339,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 |---|---|---|---|---|---|---|---|
 | `mmc.check_interval_sec` | eMMC 점검 주기(초) | int | `300` | 양의 정수 | yes | daemon-restart | eMMC 수명(PRE_EOL/LifeTime) 점검·로그 주기(로깅만) |
 
-**비고 (mmc)** — 소비: `wifi_logger_mmc.sh`. BOARD_TYPE에 따라 ext_csd 경로 자동 분기.
+**비고 (mmc)** — 소비: `wifi_logger_mmc.sh`. ext_csd 경로는 i.MX93 eMMC(`mmc0`)로 고정이다(`BOARD_TYPE`을 읽지 않는다).
 
 ### 3.6 mcp (전류/전압 센서)
 
@@ -724,7 +724,7 @@ ChangeIpAddress 가 고르는 IP 주소 리스트(통신 사양서 6.5)는 `wifi
 > mlan1은 출하 시 비활성이다. mlan1의 하위 데몬(logger/roaming/bgscan/checker/on_connect 등)은 `mlan1.enabled=false`인 동안 모두 강제 disable된다. UI에서 mlan1 설정을 노출할 때 "인터페이스 비활성" 상태를 명확히 표시할 것.
 
 > **③ caution 항목 편집 위험 (온도·게인·펌웨어경로 등)**
-> `temperature.*`/`wbridge.thermal.thresholds.*`(과열 시 강제 재부팅), `mcp.gain_current`/`gain_voltage`(HW 캘리브레이션 상수 — 오설정 시 전류 오판정), `global.CAL_DATA_CFG`/`TXPWRLIMIT_PATH`/`BOARD_TYPE`/`BUS_TYPE`(펌웨어·RF·드라이버 경로), `mlanN.checker.{MAX_REBOOT_COUNT, MIN_UPTIME_SEC, ...}`(재부팅 정책), `mlanN.on_connect.commands`(command injection)은 잘못 편집 시 부팅 불가·과열 미보호·재부팅 루프·보안 사고로 이어질 수 있다. UI에서 경고·범위 검증을 반드시 둘 것.
+> `temperature.*`/`wbridge.thermal.thresholds.*`(과열 시 강제 재부팅), `mcp.gain_current`/`gain_voltage`(HW 캘리브레이션 상수 — 오설정 시 전류 오판정), `global.CAL_DATA_CFG`/`TXPWRLIMIT_PATH`(펌웨어·RF 경로), `mlanN.checker.{MAX_REBOOT_COUNT, MIN_UPTIME_SEC, ...}`(재부팅 정책), `mlanN.on_connect.commands`(command injection)은 잘못 편집 시 부팅 불가·과열 미보호·재부팅 루프·보안 사고로 이어질 수 있다. UI에서 경고·범위 검증을 반드시 둘 것.
 
 > **④ 유령 키 (`logger.link_retry_count` / `logger.link_retry_delay_sec`)**
 > 이 두 키는 **JSON에 존재하지 않는다.** 스키마/폼에 넣지 말 것. `wifi_logger_link.py`의 모듈/CLI 기본값(각각 `4` / `0.05`)이며, 조정이 필요하면 CLI `--link-retry-count` / `--link-retry-delay`로만 가능하다.
