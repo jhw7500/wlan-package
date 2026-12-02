@@ -1536,7 +1536,7 @@ else
     touch "$_he_tmpd/set_fail"
     _rc=0; apply_radio_mode_bw mlan0 || _rc=$?
     expect_equal "boot: HE SET failure does not fail the boot step" "$_rc" 0
-    # 결합 전 GET 에 HE 레코드가 없으면(백필 없는 i.MX8MM 드라이버) 조용히 넘기지 않고 warn 을 남긴다.
+    # 결합 전 GET 에 HE 레코드가 없으면 조용히 넘기지 않고 warn 을 남긴다.
     he_reset '{"mlan0":{"STANDARD":"ax","radio":{"bw":"20"}},"global":{}}'
     touch "$_he_tmpd/get_fail"; : > "$_he_tmpd/log"
     _rc=0; apply_radio_mode_bw mlan0 || _rc=$?

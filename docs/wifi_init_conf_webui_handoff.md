@@ -54,12 +54,9 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 | `caution` | 고급/위험 — 하드웨어·안전·보안·재부팅 정책에 영향, 검증·경고 필요 |
 | `no` | 읽기전용/자동설정 — UI에서 편집 금지 |
 
-`x-ui-editable-by-board`가 있으면 현재 `global.BOARD_TYPE` 키의 값으로 해당 맵을 먼저
-적용한다. 키를 지원하지 않는 구 UI는 안전한 fallback인 `x-ui-editable`을 사용한다.
-현재 이 조건부 계약은 `mlan0.antcfg.{enabled,tx,rx}`와
-`mlan0.mcs_tier.{enabled,ht,vht,he}`에 적용되며 `imx93=no`, `imx8mm=caution`이다.
-`mlan0.antcfgnss.*`는 by-board 대상이 **아니다** — 보드 무관하게 `x-ui-editable: "no"`다.
-`mlan1`은 어느 그룹도 by-board를 쓰지 않는다(고정 `x-ui-editable`).
+보드별 조건부 표기 `x-ui-editable-by-board`는 쓰지 않는다(제품은 i.MX93 전용, #551). 각 필드의
+`x-ui-editable`만 본다: `mlan0.antcfg.*`·`mlan0.mcs_tier.*`·`mlanN.antcfgnss.*`는 `no`,
+`mlan1.antcfg.*`·`mlan1.mcs_tier.*`는 `caution`이다.
 
 **inert_in_mode (현재 모드에서 무효)**
 
@@ -88,7 +85,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 
 - **`checker`, `arping`가 최상위 → `mlan0`/`mlan1` 하위(인터페이스별)로 이동**. 이제 `mlan0.checker.*`, `mlan1.arping.*` 형태다.
 - **`global` 개편**:
-  - `FW_NAME`, `MFG_MODE` **제거**. 펌웨어는 `global.BOARD_TYPE` + `global.BUS_TYPE` + `global.BLUETOOTH.enable`로 **자동 선택**된다. `MFG_MODE`는 JSON이 아니라 `mod_para.conf`의 `mfg_mode=`에서 읽는다.
+  - `FW_NAME`, `MFG_MODE` **제거**. 펌웨어는 i.MX93(SDIO) 펌웨어 중에서 `global.BLUETOOTH.enable`로 **자동 선택**된다(`BOARD_TYPE`·`BUS_TYPE`은 감지값 기록). `MFG_MODE`는 JSON이 아니라 `mod_para.conf`의 `mfg_mode=`에서 읽는다.
   - `global.rate_adapt` 블록과 코드 fallback 모두 **제거**. per-iface(`mlanN.rate_adapt`) section만 유효하며 4개 필드는 한 묶음이다.
 
 ### 2.2 신규 섹션/키
@@ -178,8 +175,8 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 
 | 경로 | 라벨 | 타입 | 기본값 | 허용값/범위 | UI편집 | 적용시점 | 설명 |
 |---|---|---|---|---|---|---|---|
-| `global.BOARD_TYPE` | 보드 타입 | enum | `imx93` | `imx8mm`\|`imx93` | caution | reboot | 보드/드라이버(.ko) 선택. imx93*→imx93 드라이버, 그 외→imx8 기본 |
-| `global.BUS_TYPE` | 버스 타입 | enum | `sdio` | `sdio`\|`pcie` | caution | reboot | fw_name 자동선택·mod_para 블록 prefix(SD9098/PCIE9098) 결정 |
+| `global.BOARD_TYPE` | 보드 타입 | enum | `imx93` | `imx93` | no | reboot | 실제 SoC 감지값. 설치·공장초기화·매 부팅에 다시 기록되므로 편집하지 않는다. 드라이버는 imx93 .ko |
+| `global.BUS_TYPE` | 버스 타입 | enum | `sdio` | `sdio` | no | reboot | 감지값 기록. 펌웨어 이름과 mod_para 블록(SD9098)은 이 값으로 고르지 않는다 |
 | `global.BLUETOOTH.enable` | 블루투스 콤보 FW | bool | `false` | true\|false | caution | reboot | BT combo 펌웨어 사용 여부(fw_name 자동선택에 반영) |
 | `global.MOD_PARA` | 모듈 파라미터 파일 | string | `cts/wifi_mod_para.conf` | `/lib/firmware/` 기준 상대경로 | caution | reboot | moal insmod 인자 `mod_para=`로 전달. dev_cap/cal/mac/net_rx/fw_name 주입 대상 파일 |
 | `global.CAL_DATA_CFG` | 캘리브레이션 데이터 파일(fallback) | string | `cts/WlanCalData_ext_RD.conf` | 상대경로, 빈값/`none`→`cal_data_cfg=none` | caution | reboot | `mlanN.CAL_DATA_CFG`가 우선, 비었을 때 fallback |
@@ -205,7 +202,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 | `global.fw_watch.MIN_UPTIME_SEC` | 최소 uptime | int | `60` | 0~3600 | yes | daemon-restart | 정책에 전달(초) |
 
 **비고 (global)** — 소비: 대부분 `wifi_init.sh`(부팅). `ping_monitor.enabled`·`ntp.enabled`는 `wifi_apply_enabled.sh`.
-- `BUS_TYPE`/`BLUETOOTH.enable`/`BOARD_TYPE`는 하드웨어와 일치해야 함(fw_name·mod_para 블록·.ko 선택 결정). fw_name이 바뀌면 `wifi_config.py`가 `mod_para.conf`에 자동 기입.
+- `BLUETOOTH.enable`은 하드웨어와 일치해야 함(fw_name 선택 결정). `BOARD_TYPE`·`BUS_TYPE`은 감지값이라 편집하지 않는다. fw_name이 바뀌면 `wifi_config.py`가 `mod_para.conf`에 자동 기입.
 - `tx_work`: .ko의 `.modinfo`에 `tx_work` param이 선언된 경우에만 insmod 인자로 전달(미선언 .ko면 skip해 붕괴 방지). 런타임 sysfs는 init 때 latch라 무효.
 - `STANDARD`: n→`0xfffcdfff`, ac→`0xfffcffff`. native max 이상이면 dev_cap_mask 라인 삭제(제한 없음). mlan1의 ax는 미지원(경고).
 
@@ -264,7 +261,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 | `wbridge.moal.loop_guard` | 브리지 루프 가드 | string | `""` | `0`\|`1` 또는 `""`(=드라이버 기본 1) | caution | reboot | 브리지 두 대가 같은 유선 세그먼트·ESS에 있을 때의 유니캐스트 순환 차단(wlan-driver-v2#117). `0`=영속 해제(재부팅 뒤 유지, #448). parmtype 게이트 통과 시에만 insmod 인자 `bridge_loop_guard` 전달 |
 
 **비고 (moal)** — 소비: `wifi_init.sh`. `engine=moal`일 때만 insmod 인자로 전달.
-- `keepalive_idle_ms`는 대상 .ko가 `bridge_keepalive_idle_ms` param을 선언한 경우에만 전달(현 `moal_imx8.ko` 등 미선언 드라이버엔 자동 미전달).
+- `keepalive_idle_ms`는 대상 .ko가 `bridge_keepalive_idle_ms` param을 선언한 경우에만 전달(미선언 드라이버엔 자동 미전달).
 - `peer`/`consume_link_local`은 빈 문자열이면 insmod 인자 미전달(구버전 드라이버 호환 센티널).
 
 #### 3.3.3 wbridge.optimize (커널 튜닝)
@@ -342,7 +339,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 |---|---|---|---|---|---|---|---|
 | `mmc.check_interval_sec` | eMMC 점검 주기(초) | int | `300` | 양의 정수 | yes | daemon-restart | eMMC 수명(PRE_EOL/LifeTime) 점검·로그 주기(로깅만) |
 
-**비고 (mmc)** — 소비: `wifi_logger_mmc.sh`. BOARD_TYPE에 따라 ext_csd 경로 자동 분기.
+**비고 (mmc)** — 소비: `wifi_logger_mmc.sh`. ext_csd 경로는 i.MX93 eMMC(`mmc0`)로 고정이다(`BOARD_TYPE`을 읽지 않는다).
 
 ### 3.6 mcp (전류/전압 센서)
 
@@ -352,7 +349,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 | `mcp.gain_voltage` | 전압 채널 게인 | float | `15.6552` | 실수(HW 캘리브레이션) | caution | daemon-restart | iio CH1 전압(V) 환산 게인. 5V/24V 자동 판별에 사용 |
 | `mcp.check_interval_sec` | 전류/전압 점검 주기(초) | int | `5` | 양의 정수 | yes | daemon-restart | 센서 폴링/로그 주기 |
 | `mcp.max_probe_fail` | probe 연속 실패 한도 | int | `12` | >=1 | yes | daemon-restart | ADC probe 연속 실패 초과 시 데몬 종료(센서 비장착 보드 무한 재시도 방지) |
-| `mcp.iio_device` | iio 디바이스 경로 | string | (JSON 미존재; 자동설정) | sysfs 경로 | no | boot | iMX8MM=device0, iMX93=device1. wifi_init.sh가 자동 주입 — **편집 금지** |
+| `mcp.iio_device` | iio 디바이스 경로 | string | (JSON 미존재; 자동설정) | sysfs 경로 | no | boot | i.MX93=device1. wifi_init.sh가 자동 주입 — **편집 금지** |
 | `mcp.system_5v.warn_a` | 5V계 경고 전류(A) | float | `1` | A 실수 | yes | daemon-restart | 이상이면 warn 로그(분류만) |
 | `mcp.system_5v.error_a` | 5V계 에러 전류(A) | float | `1.5` | A 실수 | yes | daemon-restart | 이상이면 err 로그 |
 | `mcp.system_5v.crit_a` | 5V계 위험 전류(A) | float | `2` | A 실수 | yes | daemon-restart | 이상이면 crit 로그 |
@@ -416,12 +413,12 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 | `net_rx` | MGMT 프레임 로깅 비트맵 | int | `0` | `0`\|`2`\|`3`\|`6`\|`7` (bit[1:0]=RX모드, bit[2]=TX로그) | caution | reboot | mod_para 블록 `net_rx=`. 로그는 커널 링버퍼→10초마다 flush |
 | `mgmt_hex_dump_enable` | MGMT hex dump 로깅 | bool | `false` | true\|false | caution | reboot | 디버그용. mod_para 블록 `mgmt_hex_dump=1/0` |
 | `thermal_mgmt` | FW 열관리 | bool | `true` | true\|false | caution | boot | FW thermal management(SUBID 0x113). 명시적 false만 disable |
-| `antcfg.enabled` | 물리 안테나 경로 적용 | bool | `false` | true\|false | imx93=no / imx8=caution | boot | **제품 기본 비활성(비움)** — 부팅에서 RF_ANTENNA를 발행하지 않고 물리를 FW 기본(2x2)에 둔다(driver#41). physical 1-path가 p149.115 scan wedge cofactor라 비활성 자체가 안전 불변식. i.MX93(드라이버 f0e2118부터)에서는 켜도 intent(antcfgnss)가 바뀌지 않지만, i.MX8(505.p14)은 SET 때 안테나 마스크로부터 intent를 다시 계산한다(순서는 antcfg→antcfgnss로 둔다). **어댑터 단위 설정**. `global.ANT_TYPE`과는 별개 |
-| `antcfg.tx` | Tx 경로 비트맵 | string | `""` | 빈값, 또는 10진/`0x` 16진 1..0xFFFF (0 거부) | imx93=no / imx8=caution | boot | 커스텀으로 켤 때만 사용. `rx`가 비면 Tx/Rx 공통. 9098은 LOW BYTE=2G / HIGH BYTE=5G, 각 바이트 bit0=path A·bit1=path B |
-| `antcfg.rx` | Rx 경로 비트맵 | string | `""` | 빈값 또는 tx와 동일 범위 | imx93=no / imx8=caution | boot | 커스텀으로 켤 때만 사용 |
+| `antcfg.enabled` | 물리 안테나 경로 적용 | bool | `false` | true\|false | mlan0=no / mlan1=caution | boot | **제품 기본 비활성(비움)** — 부팅에서 RF_ANTENNA를 발행하지 않고 물리를 FW 기본(2x2)에 둔다(driver#41). physical 1-path가 p149.115 scan wedge cofactor라 비활성 자체가 안전 불변식. i.MX93(드라이버 f0e2118부터)에서는 켜도 intent(antcfgnss)가 바뀌지 않는다(순서는 antcfg→antcfgnss로 둔다). **어댑터 단위 설정**. `global.ANT_TYPE`과는 별개 |
+| `antcfg.tx` | Tx 경로 비트맵 | string | `""` | 빈값, 또는 10진/`0x` 16진 1..0xFFFF (0 거부) | mlan0=no / mlan1=caution | boot | 커스텀으로 켤 때만 사용. `rx`가 비면 Tx/Rx 공통. 9098은 LOW BYTE=2G / HIGH BYTE=5G, 각 바이트 bit0=path A·bit1=path B |
+| `antcfg.rx` | Rx 경로 비트맵 | string | `""` | 빈값 또는 tx와 동일 범위 | mlan0=no / mlan1=caution | boot | 커스텀으로 켤 때만 사용 |
 | `antcfg.verify.*` | antcfg 검증 계약(선택) | string×3 | (템플릿 없음) | 10진 또는 `0x` 16진, 1..0xFFFF | no | boot | 커스텀/fallback 경로에서만 의미. 존재하면 physical_tx/physical_rx/user_htstream 3필드 모두 필수, 불일치 시 재시도 후 미반영 기록(association 은 계속) |
-| `antcfgnss.enabled` | 광고 NSS intent 적용 | bool | `mlan0=true / mlan1=false` | true\|false | imx93=no / imx8=caution | boot | imx93 mlan0 은 제품 기본이 `true` 이고 `wifi 0 nss off` 로 끌 수 있다(끄면 부팅이 SET 을 건너뛰어 기본 host NSS intent 를 둔다, 부팅 게이트 대상 아님). mlan1은 어댑터 덮어쓰기 방지로 `false` 고정(부팅이 검사). RF_ANTENNA 미발행 — 물리 불변 |
-| `antcfgnss.value` | user_htstream 값 | string | `mlan0="0x1111" / mlan1=""` | `0x` 접두 필수, 1..0xFFFF | imx93=no / imx8=caution | boot | 니블 [15:12]5Gtx/[11:8]5Grx/[7:4]2Gtx/[3:0]2Grx. 제품값 0x1111=양 밴드 Tx1/Rx1 — 실효 TX NSS=min(mcstiercfg ht 티어, Rx니블, Tx니블) OTA 실측(driver#41). **mcstiercfg ht 는 HT 전용이 아니라 VHT·HE TX NSS 까지 지배**하므로(실측 driver-v2#41: ht7→VHT-NSS1 72.2M·HE-NSS1 360.3M / ht15→VHT-NSS2 144.4M·HE-NSS2 720.6M), mcs_tier 는 순수 MCS 상한만 두고(ht=15) NSS 제한은 이 니블이 전담한다. 반영은 다음 (re)association |
+| `antcfgnss.enabled` | 광고 NSS intent 적용 | bool | `mlan0=true / mlan1=false` | true\|false | no | boot | imx93 mlan0 은 제품 기본이 `true` 이고 `wifi 0 nss off` 로 끌 수 있다(끄면 부팅이 SET 을 건너뛰어 기본 host NSS intent 를 둔다, 부팅 게이트 대상 아님). mlan1은 어댑터 덮어쓰기 방지로 `false` 고정(부팅이 검사). RF_ANTENNA 미발행 — 물리 불변 |
+| `antcfgnss.value` | user_htstream 값 | string | `mlan0="0x1111" / mlan1=""` | `0x` 접두 필수, 1..0xFFFF | no | boot | 니블 [15:12]5Gtx/[11:8]5Grx/[7:4]2Gtx/[3:0]2Grx. 제품값 0x1111=양 밴드 Tx1/Rx1 — 실효 TX NSS=min(mcstiercfg ht 티어, Rx니블, Tx니블) OTA 실측(driver#41). **mcstiercfg ht 는 HT 전용이 아니라 VHT·HE TX NSS 까지 지배**하므로(실측 driver-v2#41: ht7→VHT-NSS1 72.2M·HE-NSS1 360.3M / ht15→VHT-NSS2 144.4M·HE-NSS2 720.6M), mcs_tier 는 순수 MCS 상한만 두고(ht=15) NSS 제한은 이 니블이 전담한다. 반영은 다음 (re)association |
 | `antcfgnss.verify.user_htstream` | antcfgnss read-back 기대값 | string | `mlan0="0x1111"` | `0x` 접두, 1..0xFFFF | no | boot | 불일치는 재시도 후 `local0.err` + `/run/wifi/fwcfg_unapplied_<iface>` 마커로만 남고 association 은 계속된다 |
 | `rate_adapt.enabled` | 레이트 적응 적용 | bool | `true` | true\|false | caution | boot | false면 `rate_adapt_cfg`를 SET하지 않는다 — 남는 값은 FW 기본값이 아니라 마지막 SET값이다(콜드부팅 후에만 FW 기본값). 키 부재 시 true(종전 동작). `wifi <iface> rate`로 값을 바꿔도 이 값이 false면 부팅 시 적용되지 않는다 |
 | `rate_adapt.mode` | 레이트 적응 모드 | int | `1` | `0`=legacy\|`1`=SR | caution | boot | section 존재 시 mode/low/high/interval 4개 필수(enabled는 선택) |
@@ -442,8 +439,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 계약이므로 WebUI에서 개별 편집하지 않는다.
 이 처리는 **forward-only safety migration**이며 downgrade 시 구 릴리스와 함께 저장한 구
 설정/backup을 복원해야 한다. imx93에서는 antcfg와 mlan0 MCS 7 조합 전체가 association 전
-불변식이므로 해당 필드들을 읽기 전용으로 표시한다. imx8에서는 strict imx93 profile을
-보드 설정 단계에서 비활성화하고 verify를 제거한다.
+불변식이므로 해당 필드들을 읽기 전용으로 표시한다.
 
 #### 3.10.1a mlanN.connect_fallback (수동 연결 실패 복구)
 
@@ -560,10 +556,10 @@ wireless profile/radio helper write 포함)은 busy(코드 6)로 거부하고 �
 
 | 경로(`mlanN.mcs_tier.`) | 라벨 | 타입 | 기본값 (mlan0 / mlan1) | 허용값/범위 | UI편집 | 적용시점 | 설명 |
 |---|---|---|---|---|---|---|---|
-| `enabled` | MCS tier 제한 활성화 | bool | `true` | true\|false | imx93 mlan0=no / 그 외 caution | boot + link verify/reconnect | association 전 SET 후 GET 검증. imx93 mlan0 제품 기본은 true — 부팅 게이트 대상은 아니라(antcfg 축만 검사) 현장 조정은 가능하나, ht 를 내리면 VHT·HE TX NSS 까지 함께 깎인다 |
-| `ht` | MCS HT tier 값 | string | `mlan0="15" / mlan1="7"` | `"7"`\|`"15"` | imx93 mlan0=no / 그 외 caution | boot | imx93 mlan0은 `"15"` 고정 — mcs_tier 는 순수 MCS 상한만 담당하고 NSS 제한은 antcfgnss 니블이 전담한다. `"7"` 로 내리면 HT 뿐 아니라 **VHT·HE TX NSS 까지 1 로 떨어진다**(실측). mlan1은 `"7"`. 양쪽 iface 필수 |
-| `vht` | MCS VHT tier 값 | string | `7` | `"7"`\|`"8"`\|`"9"` | imx93 mlan0=no / 그 외 caution | boot | imx93 mlan0은 `"7"` 고정 |
-| `he` | MCS HE tier 값 | string | `mlan0="both 7" / mlan1=""` | mlan0=`"both 7"`\|`"both 9"`\|`"both 11"`; mlan1=`""` | imx93 mlan0=no / 그 외 caution | boot | imx93 mlan0은 `"both 7"` 고정. mlan1(ac)은 HE 미지원. HE 는 **mlan0 에서 11ax 가 켜질 때만** 적용한다 — `mlan0.STANDARD`, 비면 `global.STANDARD`, 둘 다 비면 `global.DEV_CAP_MASK` 원시값(bit 16 = 0 이면 11ax 꺼짐, bit 10 = 0 이면 5 GHz 꺼짐 — 둘 중 하나면 HE 없음, 못 읽음·없음=칩 기본=11ax) 순으로 읽고(`n`·`ac` 는 11ax 아님), mlan1 은 `STANDARD` 와 무관하게 늘 HE 없음(#516) |
+| `enabled` | MCS tier 제한 활성화 | bool | `true` | true\|false | mlan0=no / mlan1=caution | boot + link verify/reconnect | association 전 SET 후 GET 검증. imx93 mlan0 제품 기본은 true — 부팅 게이트 대상은 아니라(antcfg 축만 검사) 현장 조정은 가능하나, ht 를 내리면 VHT·HE TX NSS 까지 함께 깎인다 |
+| `ht` | MCS HT tier 값 | string | `mlan0="15" / mlan1="7"` | `"7"`\|`"15"` | mlan0=no / mlan1=caution | boot | imx93 mlan0은 `"15"` 고정 — mcs_tier 는 순수 MCS 상한만 담당하고 NSS 제한은 antcfgnss 니블이 전담한다. `"7"` 로 내리면 HT 뿐 아니라 **VHT·HE TX NSS 까지 1 로 떨어진다**(실측). mlan1은 `"7"`. 양쪽 iface 필수 |
+| `vht` | MCS VHT tier 값 | string | `7` | `"7"`\|`"8"`\|`"9"` | mlan0=no / mlan1=caution | boot | imx93 mlan0은 `"7"` 고정 |
+| `he` | MCS HE tier 값 | string | `mlan0="both 7" / mlan1=""` | mlan0=`"both 7"`\|`"both 9"`\|`"both 11"`; mlan1=`""` | mlan0=no / mlan1=caution | boot | imx93 mlan0은 `"both 7"` 고정. mlan1(ac)은 HE 미지원. HE 는 **mlan0 에서 11ax 가 켜질 때만** 적용한다 — `mlan0.STANDARD`, 비면 `global.STANDARD`, 둘 다 비면 `global.DEV_CAP_MASK` 원시값(bit 16 = 0 이면 11ax 꺼짐, bit 10 = 0 이면 5 GHz 꺼짐 — 둘 중 하나면 HE 없음, 못 읽음·없음=칩 기본=11ax) 순으로 읽고(`n`·`ac` 는 11ax 아님), mlan1 은 `STANDARD` 와 무관하게 늘 HE 없음(#516) |
 
 **비고 (mcs_tier)** — 소비: `wifi_init.sh`, `wifi_event.sh`, `wifi_apply_enabled.sh`, `wifi.sh`.
 HE 적용 판정은 위 `he` 행의 규칙을 설정 검증·적용·연결 뒤 확인·`wifi_event@` 기동 조건이 한 함수로 공유한다. UI 는 `mlan0.STANDARD` 가 비어 있어도 `global.STANDARD`·`DEV_CAP_MASK` 로 11ax 가 켜지면 `he` 를 필수 입력으로 다룬다.
@@ -586,7 +582,7 @@ association proof를 사용한다. 다음 CONNECTED 검증 성공 시 pending/1�
 **한계 (UI 에 그대로 알릴 것)**
 - **CLI 와 OPC 의 저장 기준이 다르다.** CLI `radio-apply` 는 새 결합을 확인해야 저장한다. 그래서 연결되지 않은 장치나 AP 채널이 freq_list 밖인 장치에서는 종료 코드 8 로 끝나고 저장하지 않는다. OPC 적용(`opc_wlan_apply.sh`)은 결합을 기다리지 않고 저장하며, 결합은 비동기로 이어진다.
 - **MCS 7 밑으로는 제한할 수 없다.** mcstiercfg 단계는 ht `7`/`15`(사실상 NSS 1/2), vht `7`/`8`/`9`, he `7`/`9`/`11` 뿐이고 제품 기본(vht `7`, he `both 7`)이 이미 가장 낮다. imx93 mlan0 은 이 값이 제품 불변식이라 편집 대상도 아니다. 비트맵(`ratemaxcfg`·`ratebitmapcfg`)으로 더 낮추면 대역폭 제한과 겹쳐 송신이 무너질 수 있어 현장에 쓰지 않는다.
-- **ax 의 AP→보드 폭.** `radio.bw` 는 HT·VHT 능력(htcapinfo·vhtcfg)과 함께, mlan0 의 11ax 가 켜져 있으면(유효 STANDARD 가 `n`·`ac` 가 아니면 — iface 값이 비면 global 값. 두 STANDARD 가 모두 비면 부팅 때처럼 `DEV_CAP_MASK` 원시값을 드라이버처럼 공백·탭을 지우고 읽어, 11ax 를 끄는 값(bit 16 = 0, 예: `0xfffcffff`)이나 5 GHz 를 끄는 값(bit 10 = 0)이면 다루지 않는다) HE 능력의 5 GHz 40/80 MHz 비트(`11axcfg` PHY byte0 B2)를 `20` 에서 내리고 `40`·`80`·`auto`·`default` 에서 되돌린다(HE-MCS 맵은 그대로). 80 MHz HE AP 실측(bw 기본, 2026-11-28): B2 를 내리면 AP→보드가 HE 20 MHz, 되돌리면 HE 80 MHz 였다. 2.4 GHz 로 연결된 동안에도 `11axcfg` GET 이 5 GHz 레코드를 줘 같은 단계가 경고 없이 돈다(i.MX93, 2026-11-29 실측). `40` 은 HE 능력에 따로 표시할 비트가 없어(B2 = 40·80) AP→보드 폭을 결합 요청의 운영 모드 통지에 맡긴다 — 랩 AP 는 HE 40 MHz 로 좁혔지만 통지를 따르지 않는 AP 는 80 MHz 로 보낼 수 있다(추정, 관측 없음). HT·VHT 만 바꾸던 때 랩 시험 1회(2026-11-23)에서 `20` 뒤에도 AP→보드가 HE 80 MHz 로 남은 적이 있다(조건 차이 미확인). 결합 전 GET 에 HE 레코드가 비는 드라이버에서는 부팅 때 B2 를 내리지 못하고 warn 로그만 남는다 — i.MX8MM(505.p14)에는 결합 전 GET 을 호스트 사본으로 채우는 드라이버 수정이 없다(출하 바이너리 판독). 이때 AP→보드 폭은 운영 모드 통지에 맡기며, 연결 중 radio-apply 로 내린 B2 도 재부팅하면 돌아간다(추정, i.MX8MM 보드 미실측). i.MX93 은 결합 전 GET 을 호스트 사본으로 채워, 재부팅 뒤 부팅 경로가 결합 전에 B2 를 내리고 첫 결합의 AP→보드 폭이 HE 20 MHz 였다(2026-11-29 실측). radio-apply·OPC 도 HE 레코드를 못 읽으면 HT·VHT 제한만 적용하고 경고를 남긴다(radio-apply 는 출력과 로그, OPC 는 stderr — opcd 저널).
+- **ax 의 AP→보드 폭.** `radio.bw` 는 HT·VHT 능력(htcapinfo·vhtcfg)과 함께, mlan0 의 11ax 가 켜져 있으면(유효 STANDARD 가 `n`·`ac` 가 아니면 — iface 값이 비면 global 값. 두 STANDARD 가 모두 비면 부팅 때처럼 `DEV_CAP_MASK` 원시값을 드라이버처럼 공백·탭을 지우고 읽어, 11ax 를 끄는 값(bit 16 = 0, 예: `0xfffcffff`)이나 5 GHz 를 끄는 값(bit 10 = 0)이면 다루지 않는다) HE 능력의 5 GHz 40/80 MHz 비트(`11axcfg` PHY byte0 B2)를 `20` 에서 내리고 `40`·`80`·`auto`·`default` 에서 되돌린다(HE-MCS 맵은 그대로). 80 MHz HE AP 실측(bw 기본, 2026-11-28): B2 를 내리면 AP→보드가 HE 20 MHz, 되돌리면 HE 80 MHz 였다. 2.4 GHz 로 연결된 동안에도 `11axcfg` GET 이 5 GHz 레코드를 줘 같은 단계가 경고 없이 돈다(i.MX93, 2026-11-29 실측). `40` 은 HE 능력에 따로 표시할 비트가 없어(B2 = 40·80) AP→보드 폭을 결합 요청의 운영 모드 통지에 맡긴다 — 랩 AP 는 HE 40 MHz 로 좁혔지만 통지를 따르지 않는 AP 는 80 MHz 로 보낼 수 있다(추정, 관측 없음). HT·VHT 만 바꾸던 때 랩 시험 1회(2026-11-23)에서 `20` 뒤에도 AP→보드가 HE 80 MHz 로 남은 적이 있다(조건 차이 미확인). 결합 전 GET 에 HE 레코드가 비면 부팅 때 B2 를 내리지 못하고 warn 로그만 남으며, 이때 AP→보드 폭은 운영 모드 통지에 맡긴다. i.MX93 은 결합 전 GET 을 호스트 사본으로 채워, 재부팅 뒤 부팅 경로가 결합 전에 B2 를 내리고 첫 결합의 AP→보드 폭이 HE 20 MHz 였다(2026-11-29 실측). radio-apply·OPC 도 HE 레코드를 못 읽으면 HT·VHT 제한만 적용하고 경고를 남긴다(radio-apply 는 출력과 로그, OPC 는 stderr — opcd 저널).
 - **ax 의 보드 송신 폭.** 위 능력 값은 AP 가 보드에 보내는 폭만 정한다. 보드가 보내는 폭은 펌웨어 전송률 적응이 `httxcfg` Bit 1(20/40 MHz 송신 허용, 부팅 기본값 0x63 = 켜짐)에 따라 고른다. 80 MHz HE AP 실측(i.MX93, 2026-12-02): HE 능력·htcapinfo 를 20 으로 내려도 `bw 40` 바로 뒤의 `bw 20` 에서 보드 송신은 4번 모두 40 MHz 였다(AP 수신 폭, 상향 129.6~139.5 Mbps — 20 MHz 1SS MCS7 PHY 86 Mbps 초과). 같은 상태에서 `httxcfg 0x61`(Bit 1 끔)을 넣자 재결합 없이 20 MHz 로 내려갔고 0x63 으로 되돌리자 40 MHz 로 돌아왔다. 그래서 mlan0 의 11ax(위 HE 단계와 같은 판정)에서는 `20` 이 `httxcfg` 를 0x61 로, `40`·`80`·`auto`·`default` 가 부팅 기본값 0x63 으로 둔다. n·ac 의 송신 처리와 mlan1 은 바꾸지 않는다(mlan0 이 n·ac 면 앞선 ax `20` 이 남긴 값만 부팅 기본값으로 돌린다). radio-apply 롤백·OPC 복원은 적용 전 값을 대역별로 되돌린다. 이 단계가 실패해도 bw 적용은 되돌리지 않고 경고만 남긴다(radio-apply 출력·로그, OPC stderr, 부팅 err 로그). 드라이버는 이 값을 다시 넣지 않으므로 펌웨어가 다시 올라오면 사라질 수 있고(추정), 다음 부팅이나 radio-apply 가 다시 맞춘다. README_MLAN 은 htcapinfo 에서 20/40 을 끄면 `httxcfg` 와 상관없이 40 MHz 로 보내지 않는다고 적지만 위 HE 실측과는 맞지 않았다.
 - **대역폭을 좁히기 전에 on_connect 고정 전송률을 걷어 낸다.** ac·ax 에서 대역폭 상한과 고정 MCS(`txratecfg`·`ratebitmapcfg`)가 겹치면 송신이 무너진다(§3.10.6a 금지 조합). 기존 현장 설정의 `mlanN.on_connect.commands` 에 이런 명령이 남아 있을 수 있으므로, UI·Save API 는 ac·ax 인터페이스에서 `radio.bw` 를 `20`·`40` 으로 저장·적용하려 할 때(또는 좁혀진 상태에서 그런 명령을 추가하려 할 때) 거부하거나 경고하고, 먼저 그 항목을 지운 뒤 `wifi_event@<iface>` 를 재시작하게 한다(§3.10.6).
 
@@ -728,7 +724,7 @@ ChangeIpAddress 가 고르는 IP 주소 리스트(통신 사양서 6.5)는 `wifi
 > mlan1은 출하 시 비활성이다. mlan1의 하위 데몬(logger/roaming/bgscan/checker/on_connect 등)은 `mlan1.enabled=false`인 동안 모두 강제 disable된다. UI에서 mlan1 설정을 노출할 때 "인터페이스 비활성" 상태를 명확히 표시할 것.
 
 > **③ caution 항목 편집 위험 (온도·게인·펌웨어경로 등)**
-> `temperature.*`/`wbridge.thermal.thresholds.*`(과열 시 강제 재부팅), `mcp.gain_current`/`gain_voltage`(HW 캘리브레이션 상수 — 오설정 시 전류 오판정), `global.CAL_DATA_CFG`/`TXPWRLIMIT_PATH`/`BOARD_TYPE`/`BUS_TYPE`(펌웨어·RF·드라이버 경로), `mlanN.checker.{MAX_REBOOT_COUNT, MIN_UPTIME_SEC, ...}`(재부팅 정책), `mlanN.on_connect.commands`(command injection)은 잘못 편집 시 부팅 불가·과열 미보호·재부팅 루프·보안 사고로 이어질 수 있다. UI에서 경고·범위 검증을 반드시 둘 것.
+> `temperature.*`/`wbridge.thermal.thresholds.*`(과열 시 강제 재부팅), `mcp.gain_current`/`gain_voltage`(HW 캘리브레이션 상수 — 오설정 시 전류 오판정), `global.CAL_DATA_CFG`/`TXPWRLIMIT_PATH`(펌웨어·RF 경로), `mlanN.checker.{MAX_REBOOT_COUNT, MIN_UPTIME_SEC, ...}`(재부팅 정책), `mlanN.on_connect.commands`(command injection)은 잘못 편집 시 부팅 불가·과열 미보호·재부팅 루프·보안 사고로 이어질 수 있다. UI에서 경고·범위 검증을 반드시 둘 것.
 
 > **④ 유령 키 (`logger.link_retry_count` / `logger.link_retry_delay_sec`)**
 > 이 두 키는 **JSON에 존재하지 않는다.** 스키마/폼에 넣지 말 것. `wifi_logger_link.py`의 모듈/CLI 기본값(각각 `4` / `0.05`)이며, 조정이 필요하면 CLI `--link-retry-count` / `--link-retry-delay`로만 가능하다.

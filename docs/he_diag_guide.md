@@ -2,7 +2,7 @@
 
 ## 개요
 
-NXP/Marvell 9098 STA 보드(IMX93 SDIO / IMX8MM PCIe)에서 WiFi6(HE) 4기능
+NXP/Marvell 9098 STA 보드(i.MX93 SDIO)에서 WiFi6(HE) 4기능
 **DL-MU-MIMO, UL-MU-MIMO, DL-OFDMA, UL-OFDMA**의 광고/협상/2×2 동작을
 한 번에 진단하는 read-only 스크립트.
 

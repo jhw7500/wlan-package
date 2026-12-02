@@ -14,11 +14,10 @@
           "type": "string",
           "default": "imx93",
           "enum": [
-            "imx8mm",
             "imx93"
           ],
-          "description": "보드/드라이버 선택 — imx93*이면 mlan_imx93/moal_imx93, 아니면 mlan_imx8/moal_imx8 .ko 로드",
-          "x-ui-editable": "caution",
+          "description": "보드 종류 — 실제 SoC 감지값(imx93). wifi_board_config.sh 가 설치·공장초기화·매 부팅에 감지해 기록하므로 편집해도 되돌아간다. 드라이버는 mlan_imx93/moal_imx93 .ko 다. i.MX93 이 아닌 SoC 는 미지원으로 끝난다",
+          "x-ui-editable": "no",
           "x-apply-timing": "reboot",
           "x-consumer": "wifi_init.sh"
         },
@@ -26,11 +25,10 @@
           "type": "string",
           "default": "sdio",
           "enum": [
-            "sdio",
-            "pcie"
+            "sdio"
           ],
-          "description": "버스 종류 — fw_name 자동선택, mod_para 블록 prefix(SD9098/PCIE9098) 결정에 사용",
-          "x-ui-editable": "caution",
+          "description": "버스 종류 — 감지값(sdio)을 기록한다. 펌웨어 이름과 mod_para 블록(SD9098)은 i.MX93(SDIO) 값으로 고정돼 있어 이 값으로 고르지 않는다",
+          "x-ui-editable": "no",
           "x-apply-timing": "reboot",
           "x-consumer": "wifi_init.sh"
         },
@@ -1241,7 +1239,7 @@
           "description": "연결 후보 BSS의 신호레벨(RSSI dBm)이 이 값 미만이면 연결 후보에서 제외하는 최소 연결 임계값. -100=사실상 무필터(모든 AP 허용). 커스텀 패치된 wpa_supplicant 바이너리가 /usr/local/etc/wifi_init_conf.json을 직접 읽어 적용(스크립트 아님). 과도하게 높이면 약한 AP를 전부 배제해 미연결 위험",
           "x-ui-editable": "caution",
           "x-apply-timing": "daemon-restart",
-          "x-consumer": "wpa_supplicant(patched, /opt/wlan/bin/wpa_supplicant.imx8|.imx93)"
+          "x-consumer": "wpa_supplicant(patched, /opt/wlan/bin/wpa_supplicant.imx93)"
         },
         "connect_fallback": {
           "type": "object",
@@ -1333,17 +1331,13 @@
         "antcfg": {
           "type": "object",
           "additionalProperties": true,
-          "description": "FW Tx/Rx 안테나 경로(물리 전용). imx93 제품 기본은 비활성(미적용) — RF_ANTENNA를 발행하지 않고 물리를 FW 기본(2x2)에 둔다(driver#41). 광고 NSS는 antcfgnss가 담당하며, i.MX93(드라이버 f0e2118부터, wlan-driver-v2#133)에서는 이 섹션을 켜서 SET해도 intent가 바뀌지 않지만 i.MX8(505.p14 드라이버)은 SET 때 안테나 마스크로부터 다시 계산한다(순서는 antcfg → antcfgnss로 둔다). physical 1-path는 p149.115 scan wedge cofactor라 제품 부팅 불변식이 비활성을 강제한다.",
+          "description": "FW Tx/Rx 안테나 경로(물리 전용). imx93 제품 기본은 비활성(미적용) — RF_ANTENNA를 발행하지 않고 물리를 FW 기본(2x2)에 둔다(driver#41). 광고 NSS는 antcfgnss가 담당하며, i.MX93(드라이버 f0e2118부터, wlan-driver-v2#133)에서는 이 섹션을 켜서 SET해도 intent가 바뀌지 않는다(순서는 antcfg → antcfgnss로 둔다). physical 1-path는 p149.115 scan wedge cofactor라 제품 부팅 불변식이 비활성을 강제한다.",
           "properties": {
             "enabled": {
               "type": "boolean",
               "default": false,
               "description": "안테나 경로 적용 ON/OFF. false면 FW/보드 기본 경로를 그대로 둔다",
               "x-ui-editable": "no",
-              "x-ui-editable-by-board": {
-                "imx93": "no",
-                "imx8mm": "caution"
-              },
               "x-apply-timing": "boot",
               "x-consumer": "wifi_fw_config_lib.sh"
             },
@@ -1352,10 +1346,6 @@
               "default": "",
               "description": "Tx 경로 비트맵(10진 또는 0x 16진, 1..0xFFFF). rx가 비면 Tx/Rx 공통. 9098은 LOW BYTE=2G/HIGH BYTE=5G, 각 바이트 bit0=path A·bit1=path B. 예 0x303=양 밴드 A+B, 0x103=2G A+B+5G A. SAD 칩은 0xFFFF=다이버시티. 0은 거부(RF 사망)",
               "x-ui-editable": "no",
-              "x-ui-editable-by-board": {
-                "imx93": "no",
-                "imx8mm": "caution"
-              },
               "x-apply-timing": "boot",
               "x-consumer": "wifi_fw_config_lib.sh"
             },
@@ -1364,10 +1354,6 @@
               "default": "",
               "description": "Rx 경로 비트맵. 빈 문자열이면 인자를 생략해 tx가 Tx/Rx 양쪽에 적용된다. SAD 칩에서 tx=0xFFFF일 때는 평가 주기(기본 0x1770=6s)",
               "x-ui-editable": "no",
-              "x-ui-editable-by-board": {
-                "imx93": "no",
-                "imx8mm": "caution"
-              },
               "x-apply-timing": "boot",
               "x-consumer": "wifi_fw_config_lib.sh"
             },
@@ -1996,10 +1982,6 @@
               "default": true,
               "description": "MCS tier 제한 활성화. HT/VHT·비영 HE 불일치는 association을 차단하고, HE 0x0000은 연결 후 검증 및 필요 시 1회 재association",
               "x-ui-editable": "no",
-              "x-ui-editable-by-board": {
-                "imx93": "no",
-                "imx8mm": "caution"
-              },
               "x-apply-timing": "boot",
               "x-consumer": "wifi_init.sh, wifi_event.sh, wifi_apply_enabled.sh, wifi.sh"
             },
@@ -2012,10 +1994,6 @@
               ],
               "description": "HT(802.11n) MCS tier 제한",
               "x-ui-editable": "no",
-              "x-ui-editable-by-board": {
-                "imx93": "no",
-                "imx8mm": "caution"
-              },
               "x-apply-timing": "boot",
               "x-consumer": "wifi_init.sh, wifi_event.sh, wifi.sh"
             },
@@ -2029,10 +2007,6 @@
               ],
               "description": "VHT(802.11ac) MCS tier 제한",
               "x-ui-editable": "no",
-              "x-ui-editable-by-board": {
-                "imx93": "no",
-                "imx8mm": "caution"
-              },
               "x-apply-timing": "boot",
               "x-consumer": "wifi_init.sh, wifi_event.sh, wifi.sh"
             },
@@ -2046,10 +2020,6 @@
               ],
               "description": "mlan0 HE(802.11ax) Tx/Rx MCS tier 제한. association 전 0x0000이면 연결 후 검증하고 FW 기본 복귀 시 SET 뒤 serialized wifi connect 1회",
               "x-ui-editable": "no",
-              "x-ui-editable-by-board": {
-                "imx93": "no",
-                "imx8mm": "caution"
-              },
               "x-apply-timing": "boot",
               "x-consumer": "wifi_init.sh, wifi_event.sh, wifi.sh"
             }
@@ -2083,7 +2053,7 @@
                 "80",
                 "auto"
               ],
-              "description": "대역폭 상한(HT/VHT cap: htcapinfo·vhtcfg). 없으면 AP 따름. 80 과 auto 는 같은 cap 이다. 11ax 가 켜져 있으면(STANDARD 가 n·ac 가 아니면) 20 은 HE 능력의 5 GHz 40/80 MHz 비트(11axcfg PHY byte0 B2)와 보드 송신의 20/40 MHz 허용(httxcfg Bit 1)도 내리고 그 밖의 값은 되돌린다. 40 의 AP→보드 폭은 결합 요청의 운영 모드 통지에 맡긴다. 결합 전 HE 능력을 읽지 못하는 드라이버는 부팅 때 이 비트를 내리지 못하고 경고 로그만 남긴다(i.MX8MM 이 그럴 것으로 추정. i.MX93 은 재부팅 뒤 적용을 확인했다). 즉시 적용은 `wifi <iface> bw <값>` 뒤 `wifi <iface> radio-apply`(재결합). ac·ax 에서 20·40 으로 좁힐 때 on_connect.commands 에 txratecfg·ratebitmapcfg 가 있으면 송신이 무너지므로 먼저 걷어 낸다(인계 문서 §3.10.5a)",
+              "description": "대역폭 상한(HT/VHT cap: htcapinfo·vhtcfg). 없으면 AP 따름. 80 과 auto 는 같은 cap 이다. 11ax 가 켜져 있으면(STANDARD 가 n·ac 가 아니면) 20 은 HE 능력의 5 GHz 40/80 MHz 비트(11axcfg PHY byte0 B2)와 보드 송신의 20/40 MHz 허용(httxcfg Bit 1)도 내리고 그 밖의 값은 되돌린다. 40 의 AP→보드 폭은 결합 요청의 운영 모드 통지에 맡긴다. 결합 전 HE 능력을 읽지 못하면 부팅 때 이 비트를 내리지 못하고 경고 로그만 남긴다(i.MX93 은 재부팅 뒤 적용을 확인했다). 즉시 적용은 `wifi <iface> bw <값>` 뒤 `wifi <iface> radio-apply`(재결합). ac·ax 에서 20·40 으로 좁힐 때 on_connect.commands 에 txratecfg·ratebitmapcfg 가 있으면 송신이 무너지므로 먼저 걷어 낸다(인계 문서 §3.10.5a)",
               "x-ui-editable": "yes",
               "x-apply-timing": "boot",
               "x-consumer": "wifi_init.sh, wifi.sh, opc_wlan_apply.sh"
@@ -2342,7 +2312,7 @@
           "description": "연결 후보 BSS의 신호레벨(RSSI dBm)이 이 값 미만이면 연결 후보에서 제외하는 최소 연결 임계값. -100=사실상 무필터(모든 AP 허용). 커스텀 패치된 wpa_supplicant 바이너리가 /usr/local/etc/wifi_init_conf.json을 직접 읽어 적용(스크립트 아님). 과도하게 높이면 약한 AP를 전부 배제해 미연결 위험",
           "x-ui-editable": "caution",
           "x-apply-timing": "daemon-restart",
-          "x-consumer": "wpa_supplicant(patched, /opt/wlan/bin/wpa_supplicant.imx8|.imx93)"
+          "x-consumer": "wpa_supplicant(patched, /opt/wlan/bin/wpa_supplicant.imx93)"
         },
         "connect_fallback": {
           "type": "object",

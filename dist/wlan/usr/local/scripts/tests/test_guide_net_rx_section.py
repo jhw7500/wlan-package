@@ -1,5 +1,5 @@
 """#457: the net_rx section of docs/wifi_init_conf_guide.md matches the units and scripts
-it describes -- the flush timer and its output file, the bus-dependent mod_para block and
+it describes -- the flush timer and its output file, the SDIO mod_para block (#551) and
 the handling of a zero value.  Each sentence is checked against the source line it states.
 """
 
@@ -38,16 +38,16 @@ def test_flush_unit_and_output_file_match_the_shipped_timer_and_script() -> None
         assert stale not in section
 
 
-def test_block_mapping_lists_both_bus_prefixes_the_init_script_selects() -> None:
+def test_block_mapping_lists_the_sdio_block_the_init_script_writes() -> None:
     section = _net_rx_section()
     init = INIT.read_text()
 
     # i.MX93(SDIO) 전용(#551): 블록은 SD9098 하나다.
     assert 'blk_prefix="SD9098"' in init
     assert "PCIE9098" not in init
-    assert "`.global.BUS_TYPE`" in section
-    assert "| `.mlan0.net_rx` | `PCIE9098_0` | `SD9098_0` |" in section
-    assert "| `.mlan1.net_rx` | `PCIE9098_1` | `SD9098_1` |" in section
+    assert "| `.mlan0.net_rx` | `SD9098_0` |" in section
+    assert "| `.mlan1.net_rx` | `SD9098_1` |" in section
+    assert "PCIE9098" not in section
 
 
 def test_zero_value_is_written_and_only_the_mfg_profile_removes_the_key() -> None:

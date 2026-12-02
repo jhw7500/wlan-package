@@ -1,7 +1,7 @@
 """wpa.log 필터와 그 줄을 읽는 rlog 별칭을 실제 소비자로 확인한다(#459).
 
 운영 `rsyslog.conf`의 wpa_supplicant 블록 두 개와 `$template myformat` 줄을 그대로
-잘라 실제 rsyslogd에 먹이고, 출하 wpa_supplicant(imx8·imx93) 문자열로 만든 줄을
+잘라 실제 rsyslogd에 먹이고, 출하 wpa_supplicant(imx93) 문자열로 만든 줄을
 imuxsock 소켓으로 보낸다. 생긴 `wpa.log`는 `profile.d/00-cantops.sh`의 실제 rlog
 별칭(bash)으로 읽는다. rsyslogd는 선택 의존이 아니다: 없거나 시험 소켓을 열지 못하면
 건너뛰지 않고 실패한다(Source Gate는 설치 단계에서 rsyslog를 설치한다). `rlogf` 시험은

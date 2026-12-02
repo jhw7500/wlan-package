@@ -227,12 +227,12 @@ def test_usage_lists_radio_apply_exit_code_12():
 
 
 def test_schema_mlan0_radio_bw_states_boot_limit_without_backfill():
-    """#510 A-R1-001: 결합 전 HE 능력을 못 읽는 드라이버(i.MX8MM)의 부팅 한계를 스키마가 적는다."""
+    """#510 A-R1-001: 결합 전 HE 능력을 못 읽을 때의 부팅 한계(경고)와 i.MX93 결과를 스키마가 적는다(#551)."""
     desc = _radio_prop("mlan0", "bw")["description"]
-    assert "i.MX8MM" in desc and "경고" in desc, desc
+    assert "경고" in desc and "i.MX93" in desc and "i.MX8" not in desc, desc
 
 
-def test_handoff_radio_bw_documents_boot_limit_per_driver_family():
-    """#510 A-R1-001: §3.10.5a 가 두 드라이버 계열의 부팅 경로(i.MX8MM 미적용·경고, i.MX93 미실측)를 적는다."""
+def test_handoff_radio_bw_documents_boot_limit_and_imx93_result():
+    """#510 A-R1-001: §3.10.5a 가 결합 전 HE 능력을 못 읽을 때의 경고와 i.MX93 부팅 결과를 적는다(#551)."""
     sec = _section("#### 3.10.5a ")
-    assert "i.MX8MM" in sec and "i.MX93" in sec and "경고" in sec
+    assert "i.MX93" in sec and "경고" in sec and "i.MX8" not in sec
