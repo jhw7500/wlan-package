@@ -96,7 +96,7 @@ fi
 # 로밍 직후 스위치 FDB 재학습 강제 — 무선 iface IPv4가 준비되면 gratuitous ARP(-U) 발사(#234).
 # 배경: 로밍 후 유선망이 STA 새 위치를 재학습하기까지 ~2-5s 상향 갭이 관측됐고(무선 핸드오프·
 # 하향은 정상), 현재 STA/AP 어느 쪽도 로밍 시 재공지를 하지 않는다(tshark 재검증, 2026-09-01).
-# 스코프 = iface에 IPv4가 있을 때만 발사한다. DFK 사양의 peer-route 프로파일은 관리 IP를 mlan0에
+# 스코프 = iface에 IPv4가 있을 때만 발사한다. peer-route 프로파일은 관리 IP를 mlan0에
 # 두고 eth0에 같은 IP를 /32로 미러하므로 발사한다(docs/wifi_init_conf_guide.md 운용 사양 표).
 # mlan0에 IP가 없는 구성(순수 MAC클론 투명 브리지, 관리 IP를 eth0에만 둔 구성)은 자동 no-op이며,
 # 그 근본책은 드라이버측 클론MAC L2 announce(wlan-driver-v2#47, 머지됨)다. 비블로킹 백그라운드(&) —
