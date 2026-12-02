@@ -888,7 +888,7 @@ migrate_wbridge_txqueuelen() {
     return 0
   }
   migrated=$(jq --argjson v "$value" \
-    'if (.wbridge.optimize | type) == "object" then .wbridge.optimize.wlan_txqueuelen = $v else . end' \
+    'if (.wbridge | type) == "object" and (.wbridge.optimize | type) == "object" then .wbridge.optimize.wlan_txqueuelen = $v else . end' \
     "$active" 2>/dev/null) || {
     logger -p local0.err "[$tag:$LINENO] [$KEY] wlan_txqueuelen migration failed"
     return 1

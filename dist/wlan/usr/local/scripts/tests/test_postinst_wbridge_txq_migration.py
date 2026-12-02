@@ -129,6 +129,15 @@ def test_missing_optimize_block_is_left_alone(tmp_path):
     assert not rewritten
 
 
+@pytest.mark.parametrize("wbridge", ["x", 1, [1], None])
+def test_non_object_wbridge_is_left_alone(tmp_path, wbridge):
+    # .wbridge 가 객체가 아니면 jq 가 .wbridge.optimize 에서 오류를 내 postinst 가 exit 1 로 멈추면 안 된다.
+    rc, out, rewritten = _run(tmp_path, {"wbridge": wbridge, "mlan0": {}}, "0.8.12")
+    assert rc == 0
+    assert out["wbridge"] == wbridge
+    assert not rewritten
+
+
 def test_value_comes_from_template(tmp_path):
     tmpl = tmp_path / "template.json"
     tmpl.write_text(json.dumps(_conf(128)), encoding="utf-8")
