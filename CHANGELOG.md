@@ -5,6 +5,8 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+- 호출하는 곳이 없던 i.MX8(`PCIE9098` 블록) 고정 MAC 도구 `wifi_mac_save.py`·`wifi_mac_set.py` 를 패키지에서 뺀다(#566, SemVer patch). target MAC 은 지금처럼 `wifi_init.sh` 가 고르고 `update_mac.sh` 가 systemd `.link` 에 기록해 적용하며 동작은 바뀌지 않는다. 업그레이드하면 dpkg 가 두 파일을 지운다. 스키마·가이드·WebUI 인계 문서·knob 감사 표의 target MAC 소비자와 "mod_para 블록 `mac_addr=` 주입" 서술, `wifi.sh` 주석을 지금 경로에 맞추고, i.MX8 금지 시험이 `usr/local/logger/*.py` 전체를 예외 없이 검사한다.
+
 ## 0.8.13 (2026-12-02)
 
 > SemVer **patch** — 0.8.12 이후 수정 묶음(#510·#551·#554·#555·#558). 패키지를 i.MX93(SDIO) 전용으로 정리하고, moal 브리지의 무선 송신 큐 기본값을 256 으로 낮춰 0.8.12 이하에서 올릴 때 한 번 맞추며, ax 에서 `radio.bw 20` 이 보드 송신도 20 MHz 로 묶고, OPC IP 리스트의 정의 밖 플래그를 거절한다.

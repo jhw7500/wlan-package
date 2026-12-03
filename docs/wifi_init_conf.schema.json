@@ -299,10 +299,10 @@
             "target": {
               "type": "string",
               "default": "",
-              "description": "mlan0 target MAC — static 모드 소스 + mod_para 블록 mac_addr= 주입값. 빈값=생략",
+              "description": "mlan0 target MAC — static 모드 소스. 빈값=생략",
               "x-ui-editable": "caution",
               "x-apply-timing": "reboot",
-              "x-consumer": "wifi_init.sh, wifi_mac_set.py, wifi_mac_save.py"
+              "x-consumer": "wifi_init.sh"
             }
           }
         },
@@ -322,10 +322,10 @@
             "target": {
               "type": "string",
               "default": "",
-              "description": "mlan1 target MAC — static 모드 소스 + mod_para 블록 mac_addr= 주입값. 빈값=생략",
+              "description": "mlan1 target MAC — static 모드 소스. 빈값=생략",
               "x-ui-editable": "caution",
               "x-apply-timing": "reboot",
-              "x-consumer": "wifi_init.sh, wifi_mac_set.py, wifi_mac_save.py"
+              "x-consumer": "wifi_init.sh"
             }
           }
         },

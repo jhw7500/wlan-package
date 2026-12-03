@@ -4549,8 +4549,8 @@ case "$2" in
             exit 1
         fi
         # 이 경로는 무검증이었다: 빈 값은 spoof dynamic과 같은 상태를 만들고,
-        # 쓰레기 값은 wifi_mac_set.py(무검증)를 타고 wifi_mod_para__.conf의
-        # mac_addr= 로 흘러들어 드라이버 설정을 오염시킨다.
+        # 쓰레기 값은 설정 JSON 에 그대로 저장됐다(부팅 때 wifi_init.sh 가 형식 검사로
+        # 버리고 base 로 폴백한다).
         if ! is_valid_mac "${4:-}"; then
             echo "Error: invalid MAC address '${4:-}' (expected unicast XX:XX:XX:XX:XX:XX)" >&2
             echo "       동적 spoofing으로 되돌리려면: wifi $1 spoof dynamic" >&2

@@ -11,9 +11,9 @@ global.ANT_TYPE	wifi_init.sh
 global.tx_work	wifi_init.sh
 global.ping_monitor.enabled	wifi_apply_enabled.sh
 mac.mlan0.base	update_mac_test.sh,wifi.sh,wifi_init.sh
-mac.mlan0.target	wifi.sh,wifi_init.sh,wifi_mac_save.py,wifi_mac_set.py
+mac.mlan0.target	wifi.sh,wifi_init.sh
 mac.mlan1.base	update_mac_test.sh,wifi.sh,wifi_init.sh
-mac.mlan1.target	wifi.sh,wifi_init.sh,wifi_mac_save.py,wifi_mac_set.py
+mac.mlan1.target	wifi.sh,wifi_init.sh
 mac.eth0.base	eth_mac_get.sh,wifi.sh,wifi_init.sh
 wbridge.enabled	factory_reset.sh,postinst,wifi.sh,wifi_apply_enabled.sh,wifi_bridge.sh,wifi_eth_peer_route.sh,wifi_init.sh,wired_mac_ip_get.py
 wbridge.bridge_iface	wifi.sh,wifi_apply_enabled.sh,wifi_init.sh

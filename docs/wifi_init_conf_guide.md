@@ -97,7 +97,7 @@ wifi_init_conf.json
 
 ## 2. mac - MAC 주소 설정
 
-**사용 스크립트**: `wifi_init.sh`, `wifi_mac_set.py`, `wifi_mac_save.py`
+**사용 스크립트**: `wifi_init.sh`(적용), `wifi.sh`(`wifi <iface> mac` 저장)
 
 ```json
 "mac": {

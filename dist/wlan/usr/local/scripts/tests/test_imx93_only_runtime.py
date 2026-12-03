@@ -20,22 +20,15 @@ SCRIPTS_DIR = TESTS_DIR.parent
 WLAN = TESTS_DIR.parents[3]  # dist/wlan
 REPO = TESTS_DIR.parents[5]
 
-# 검사 대상: 장치에서 도는 코드. 시험 파일과 #551 비목표는 뺀다.
-EXCLUDED = {
-    # #551 비목표: 호출하는 곳 없는 PCIE9098 고정 MAC 도구, 따로 판단한다.
-    "usr/local/logger/wifi_mac_save.py",
-    "usr/local/logger/wifi_mac_set.py",
-}
-
 
 def runtime_files() -> list[Path]:
+    # 검사 대상: 장치에서 도는 코드. 시험 파일은 뺀다.
     files = [WLAN / "DEBIAN" / "postinst"]
     for pattern in ("usr/local/scripts/*.sh", "usr/local/logger/*.py", "usr/local/tools/wifi-sniff/*.sh"):
         files += sorted(WLAN.glob(pattern))
     keep = []
     for path in files:
-        rel = path.relative_to(WLAN).as_posix()
-        if rel in EXCLUDED or path.name.endswith("_test.sh"):
+        if path.name.endswith("_test.sh"):
             continue
         keep.append(path)
     return keep
