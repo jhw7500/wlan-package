@@ -223,8 +223,6 @@ usr/local/logger/wifi_logger_scan.py
 usr/local/logger/wifi_logger_stat.py
 usr/local/logger/wifi_logger_summary.py
 usr/local/logger/wifi_mac_get.py
-usr/local/logger/wifi_mac_save.py
-usr/local/logger/wifi_mac_set.py
 usr/local/logger/wifi_roam.py
 usr/local/logger/wifi_snmp.py
 usr/local/logger/wifi_snmp_pp.py

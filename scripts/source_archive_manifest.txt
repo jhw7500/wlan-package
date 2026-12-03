@@ -301,8 +301,6 @@ dist/wlan/usr/local/logger/wifi_logger_scan.py
 dist/wlan/usr/local/logger/wifi_logger_stat.py
 dist/wlan/usr/local/logger/wifi_logger_summary.py
 dist/wlan/usr/local/logger/wifi_mac_get.py
-dist/wlan/usr/local/logger/wifi_mac_save.py
-dist/wlan/usr/local/logger/wifi_mac_set.py
 dist/wlan/usr/local/logger/wifi_roam.py
 dist/wlan/usr/local/logger/wifi_snmp.py
 dist/wlan/usr/local/logger/wifi_snmp_pp.py
