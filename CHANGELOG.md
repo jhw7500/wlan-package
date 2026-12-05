@@ -6,6 +6,15 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 ## Unreleased
 
 - 호출하는 곳이 없던 i.MX8(`PCIE9098` 블록) 고정 MAC 도구 `wifi_mac_save.py`·`wifi_mac_set.py` 를 패키지에서 뺀다(#566, SemVer patch). target MAC 은 지금처럼 `wifi_init.sh` 가 고르고 `update_mac.sh` 가 systemd `.link` 에 기록해 적용하며 동작은 바뀌지 않는다. 업그레이드하면 dpkg 가 두 파일을 지운다. 스키마·가이드·WebUI 인계 문서·knob 감사 표의 target MAC 소비자와 "mod_para 블록 `mac_addr=` 주입" 서술, `wifi.sh` 주석을 지금 경로에 맞추고, i.MX8 금지 시험이 `usr/local/logger/*.py` 전체를 예외 없이 검사한다.
+- **i.MX93 드라이버를 wlan-driver-v2 56e8f28 로 올린다**(wlan-driver-v2 #141·#143·#145, PR #142·#144·#146, SemVer patch)
+  - 패키지 드라이버 고정이 f0e2118 에서 56e8f28 로 바뀐다. 그 사이에 바뀐 모듈·도구 소스는 `mlan/mlan_scan.c` 하나라 `mlan_imx93.ko` 와 debug 사본 `mlan.ko` 만 바뀐다(srcversion A3447C78… → 94589E8E…). 같은 ref 로 다시 빌드한 `moal_imx93.ko`·`mlanutl_imx93` 은 바이트가 그대로이고 FW 도 그대로다.
+  - 담긴 드라이버 수정은 모두 스캔으로 받은 비콘·프로브 응답의 요소 해석에 있다.
+    - Multiple BSSID 요소의 nonTx 프로파일이 요소 길이 검사에서 거절될 때 그 프로파일의 beacon 버퍼를 해제한다. 종전에는 거절된 프로파일마다 버퍼 하나가 해제되지 않고 남았다(wlan-driver-v2#141).
+    - OWE transition 요소를 요소 길이 안에서만 읽는다. 길이가 모자라거나 SSID 길이가 0 이거나 32 를 넘는 요소는 그 요소만 건너뛰고 뒤따르는 요소를 계속 해석한다. 종전에는 요소 밖을 읽었고, SSID 길이가 틀리면 뒤따르는 요소를 해석하지 않은 채 성공으로 끝났다(wlan-driver-v2#143).
+    - OUI 와 OUI 종류 4바이트를 담지 못하는 벤더 요소를 건너뛴다. 종전에는 요소 밖 바이트를 OUI 로 비교했다. nonTx 프로파일의 SSID 를 받을 때 OWE 전환 BSSID 의 앞 4바이트까지 지우던 초기화도 `ssid` 필드만 지우게 고쳤다(wlan-driver-v2#145).
+- **업그레이드 때 달라지는 것**: `dpkg -i` 만으로는 실행 중인 드라이버가 바뀌지 않고 재부팅 뒤에 올라간다.
+  - 모르는 OUI 의 벤더 요소가 OUI 3바이트뿐인 것만 있는 AP 와 결합할 때 결합 명령에 `TLV_TYPE_AP_INFO` 가 실리지 않는다. 종전에는 그런 요소도 벤더 OUI 목록에 들어가 이 TLV 가 실렸다.
+- **테스트**: 드라이버 저장소의 호스트 테스트 3개(`mbssid_nontx_leak`·`owe_transition_len`·`scan_elem_bounds`)가 세 수정을 고정한다. 보드에서는 재지 않았다.
 
 ## 0.8.13 (2026-12-02)
 
