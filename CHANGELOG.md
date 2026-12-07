@@ -15,6 +15,19 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **업그레이드 때 달라지는 것**: `dpkg -i` 만으로는 실행 중인 드라이버가 바뀌지 않고 재부팅 뒤에 올라간다.
   - 모르는 OUI 의 벤더 요소가 OUI 3바이트뿐인 것만 있는 AP 와 결합할 때 결합 명령에 `TLV_TYPE_AP_INFO` 가 실리지 않는다. 종전에는 그런 요소도 벤더 OUI 목록에 들어가 이 TLV 가 실렸다.
 - **테스트**: 드라이버 저장소의 호스트 테스트 3개(`mbssid_nontx_leak`·`owe_transition_len`·`scan_elem_bounds`)가 세 수정을 고정한다. 보드에서는 재지 않았다.
+- **i.MX93 드라이버를 wlan-driver-v2 728fb2c 로 올린다**(wlan-driver-v2 #147·#151·#152·#156, PR #148·#149·#150·#153·#154·#155·#157, SemVer patch)
+  - 패키지 드라이버 고정이 56e8f28 에서 728fb2c 로 바뀐다. 그 사이에 mlan(`mlan_misc.c`·`mlan_scan.c`·`mlan_sta_rx.c`)과 mlinux(`moal_cfg80211.c`·`moal_sta_cfg80211.c`·`moal_uap_cfg80211.c`) 소스가 바뀌어 `mlan_imx93.ko`·`moal_imx93.ko` 와 debug 사본 `mlan.ko`·`moal.ko` 가 바뀐다(srcversion mlan 94589E8E… → F3A7EA3B…, moal 6E1F6284… → 5DDE2817…). 같은 ref 로 다시 빌드한 `mlanutl_imx93` 은 바이트가 그대로이고 FW 도 그대로다.
+  - 담긴 드라이버 수정은 모두 받은 요소를 요소 길이 안에서만 읽게 하는 것이다.
+    - OUI 를 다 담지 못하는 짧은 벤더 요소를 건너뛰거나 아는 OUI 가 아닌 것으로 다룬다. uAP 가 받은 결합 요청(Apple·WMM 판정, 벤더 OUI 목록, 다중 AP 요소), 사용자 공간이 넘긴 결합·스캔·비콘 요소(mlinux 일곱 함수), TDLS 설정 프레임의 벤더 요소가 대상이다. TDLS 의 WMM 요소는 QoS 정보까지 담지 못하면(본문 7바이트 미만) WMM 으로 받지 않는다. 종전에는 요소 밖 바이트를 OUI 로 비교했다(wlan-driver-v2#147).
+    - 스캔으로 받은 WPA·RSN 요소에서 pairwise cipher 를 요소 길이 안에서만 찾는다. 그룹 cipher·개수가 들지 않거나 개수만큼의 suite 가 요소 안에 없으면 어느 cipher 도 없는 것으로 본다(wlan-driver-v2#151, PR #153).
+    - uAP 시작 때 비콘 tail 의 WPA·RSN 요소에 pairwise 목록이 다 들지 않으면 그 요소를 거부한다. 제품 커널(6.6)이 컴파일하는 분기는 이 결과를 쓰지 않으므로 바뀌는 것은 요소 밖 읽기가 없어지는 것뿐이다(wlan-driver-v2#151, PR #154).
+    - TDLS 설정 프레임의 HT 능력·HT 동작·20/40·Link ID·VHT 능력·VHT 동작·AID·QoS 정보·확장 요소가 최소 길이보다 짧으면 무시한다. 종전에는 구조체 크기만큼 요소 밖을 읽었다(wlan-driver-v2#152).
+    - TDLS 설정 프레임의 HE 동작 요소가 16바이트보다 길면 받은 프레임은 그대로 두고 저장한 복사본의 길이만 16 으로 줄인다. 종전에는 받은 프레임의 길이 바이트를 고쳐 뒤따르는 요소의 경계가 어긋났고, 링크 설정 명령의 HE 동작 TLV 길이에 원래 길이를 썼다(wlan-driver-v2#156).
+- **업그레이드 때 달라지는 것**: `dpkg -i` 만으로는 실행 중인 드라이버가 바뀌지 않고 재부팅 뒤에 올라간다.
+  - 스캔한 AP 의 WPA·RSN 요소가 pairwise 목록을 다 담지 못하면 그 AP 에는 해당 cipher 가 없는 것으로 판정된다. 종전에는 요소 밖 바이트에 따라 결과가 정해졌다.
+  - uAP 로 쓸 때, 벤더 요소가 OUI 3바이트짜리뿐인 단말에는 단말 추가 명령에 `VENDOR_IE_OUIS_TLV_ID` 가 실리지 않는다. 종전에는 넷째 바이트를 요소 밖에서 가져와 OUI 목록에 넣었다.
+  - TDLS 상대가 보낸 짧은 요소는 무시되고, 짧은 WMM 요소를 보낸 상대는 WMM 으로 표시되지 않는다. 출하 펌웨어가 TDLS 설정 프레임을 호스트로 넘기는지는 확인하지 않았다.
+- **테스트**: 드라이버 저장소의 호스트 테스트 넷(`vendor_ie_oui_len`·`uap_wpa_ie_bounds`·`tdls_elem_bounds`·`tdls_he_op_len`)과 `scan_elem_bounds` 의 #151 시나리오가 수정을 고정하고 `make upstream-port-check` 에 들어 있다. 보드에서는 재지 않았다.
 
 ## 0.8.13 (2026-12-02)
 
