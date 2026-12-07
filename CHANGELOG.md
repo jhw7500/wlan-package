@@ -5,6 +5,17 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+## 0.8.14 (2026-12-07)
+
+> SemVer **patch** — 0.8.13 이후 수정 묶음(#566·#570·#571). i.MX93 드라이버를 wlan-driver-v2 728fb2c 로 바꿔 스캔·결합·uAP·TDLS 설정 프레임에서 받은 요소를 요소 길이 안에서만 읽고 Multiple BSSID 에서 거절된 프로파일의 버퍼 누수를 막으며(wlan-driver-v2 #141·#143·#145·#147·#151·#152·#156), 호출하는 곳이 없던 i.MX8 고정 MAC 도구 두 개를 뺀다.
+
+**업그레이드 때 달라지는 것**
+- `dpkg -i` 만으로는 실행 중인 드라이버가 바뀌지 않는다. 재부팅 뒤에 새 `mlan`·`moal` 이 올라간다.
+- 스캔한 AP 의 WPA·RSN 요소가 pairwise 목록을 다 담지 못하면 그 AP 에는 해당 cipher 가 없는 것으로 판정된다. 종전에는 요소 밖 바이트에 따라 결과가 정해졌다(wlan-driver-v2#151).
+- 모르는 OUI 의 벤더 요소가 OUI 3바이트뿐인 것만 있는 AP 와 결합할 때 결합 명령에 `TLV_TYPE_AP_INFO` 가 실리지 않는다(wlan-driver-v2#145). uAP 로 쓸 때 벤더 요소가 OUI 3바이트짜리뿐인 단말에는 단말 추가 명령에 `VENDOR_IE_OUIS_TLV_ID` 가 실리지 않는다(wlan-driver-v2#147).
+- TDLS 상대가 보낸 짧은 요소는 무시되고, 짧은 WMM 요소를 보낸 상대는 WMM 으로 표시되지 않는다(wlan-driver-v2#147·#152).
+- dpkg 가 `wifi_mac_save.py`·`wifi_mac_set.py` 를 지운다. target MAC 을 고르고 적용하는 동작은 그대로다(#566).
+
 - 호출하는 곳이 없던 i.MX8(`PCIE9098` 블록) 고정 MAC 도구 `wifi_mac_save.py`·`wifi_mac_set.py` 를 패키지에서 뺀다(#566, SemVer patch). target MAC 은 지금처럼 `wifi_init.sh` 가 고르고 `update_mac.sh` 가 systemd `.link` 에 기록해 적용하며 동작은 바뀌지 않는다. 업그레이드하면 dpkg 가 두 파일을 지운다. 스키마·가이드·WebUI 인계 문서·knob 감사 표의 target MAC 소비자와 "mod_para 블록 `mac_addr=` 주입" 서술, `wifi.sh` 주석을 지금 경로에 맞추고, i.MX8 금지 시험이 `usr/local/logger/*.py` 전체를 예외 없이 검사한다.
 - **i.MX93 드라이버를 wlan-driver-v2 56e8f28 로 올린다**(wlan-driver-v2 #141·#143·#145, PR #142·#144·#146, SemVer patch)
   - 패키지 드라이버 고정이 f0e2118 에서 56e8f28 로 바뀐다. 그 사이에 바뀐 모듈·도구 소스는 `mlan/mlan_scan.c` 하나라 `mlan_imx93.ko` 와 debug 사본 `mlan.ko` 만 바뀐다(srcversion A3447C78… → 94589E8E…). 같은 ref 로 다시 빌드한 `moal_imx93.ko`·`mlanutl_imx93` 은 바이트가 그대로이고 FW 도 그대로다.
