@@ -68,7 +68,10 @@ class WifiMonCliTest(unittest.TestCase):
                      "3) FW retry/s 가 늘고 qdisc backlog 가 쌓인 뒤 dropped 가 증가",
                      "4) P2W fwd 와 FW tx 가 계속 늘고 큐 드롭은 0 인데 수신 PC 가 멈춤",
                      "Block Ack", "포트 미러", "커널 로그(dmesg)",
-                     "카운터 리셋 뒤에는 그때부터 다시 세므로", "읽기 실패 중에는 n/a 다."):
+                     "카운터 리셋 뒤에는 그때부터 다시 세므로", "읽기 실패 중에는 n/a 다.",
+                     "'[Summary Log] hidden: terminal too small, need N rows' 한 줄로 접는다.",
+                     "'[Detail] terminal too small' 한 줄만 보이고 debug 를 읽지 않는다.",
+                     "d 외의 키는 무시한다."):
             self.assertIn(text, out)
 
     def test_existing_compact_and_interval_calls_still_start_monitor(self):

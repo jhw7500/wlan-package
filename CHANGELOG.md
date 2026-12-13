@@ -9,6 +9,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - compact 화면에 `[Upstream]` 줄을 더한다. 유선 RX(pkt/s, Mbps, 유선 인터페이스는 `wbridge.moal.peer`, 기본 eth0), 브리지 p2w fwd·err·drop 초당 변화, 무선 qdisc 의 현재 backlog(패킷)와 dropped 초당 변화(`tc -s qdisc` root 항목), 최근 60초 qdisc 드롭 합계와 마지막 드롭 시각·건수, FW TX·RETRY·FAIL 초당 변화(link.json `mwlan_log`)다.
   - 초당 값은 표본 사이의 실제 경과 시간으로 나눈다. FW 값은 link.json 을 연 파일의 mtime 을 표본 시각으로 쓰고, 로거가 다시 쓰기 전에는 직전 값을 유지한다. 첫 표본은 `wait`, 카운터 감소는 `reset`, link.json 이 5초 넘게 갱신되지 않으면 `stale`, 읽기 실패는 `n/a` 로 보여 유효한 0 과 구별한다.
   - `d` 키로 장애 상세를 열고 닫는다. 상세는 Summary·Ping 자리에 드라이버 debug 의 BE 송신 대기(`wmm_tx_pending[2]`, q0..q3 함께), 호스트→카드 송신 실패(`num_tx_h2c_fail`), FW 명령 타임아웃(`num_cmd_timeout`)을 보인다. 타임아웃이 기록된 드라이버는 debug 를 읽을 때마다 dmesg 에 오류 줄을 남기므로 상세가 열려 있을 때만 5초마다 읽는다.
+  - 80×24 처럼 작은 터미널에서는 열린 상세가 위로 올라와 Scan·Roam 줄과 `[Upstream]` 끝부분을 덮는다. 링크·보드 줄까지 덮어야 하면 `terminal too small` 한 줄만 보이고 debug 를 읽지 않는다. Summary 를 놓을 자리가 없으면 필요한 행 수를 적은 한 줄로 접는다. `d` 외의 키는 갱신 주기를 당기지 않고, 브리지 통계는 한 주기에 한 번만 읽는다.
   - `wifi <iface> mon c help` 는 curses·장치 조회 없이 한국어 현장 매뉴얼(화면 순서, 단위와 누적·초당·현재값 구분, 최근 드롭 읽는 법, 카운터를 세는 곳, 장애 판독 예시 4개)을 출력하고 0 으로 끝난다. 기존 `mon`·`mon c [interval]` 호출과 갱신 주기 인자는 그대로다.
   - 실보드 180초 비교(CPU, 수신 UDP 손실, qdisc 드롭)는 아직 하지 않았다.
 

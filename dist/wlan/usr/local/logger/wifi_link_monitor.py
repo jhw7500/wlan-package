@@ -402,13 +402,16 @@ class UpstreamMonitor:
 
 
 class DetailPanel:
-    """d 키로 여닫는 장애 상세. 열려 있을 때만 refresh_sec 간격으로 드라이버 debug 를 읽는다."""
+    """d 키로 여닫는 장애 상세. 열려 있고 화면에 보일 때만 refresh_sec 간격으로 드라이버 debug 를 읽는다."""
+
+    ROWS = 5  # lines() 의 최대 줄 수. 화면 배치는 데이터 유무와 무관하게 이 값으로 정한다.
 
     def __init__(self, iface, reader=None, refresh_sec=DETAIL_REFRESH_SEC):
         self.iface = iface
         self.reader = reader
         self.refresh_sec = refresh_sec
         self.open = False
+        self.visible = True  # 화면이 패널을 다 담지 못하면 draw_compact_screen 이 False 로 둔다
         self.data = None
         self.prev = None
         self.last_read = None
@@ -421,7 +424,8 @@ class DetailPanel:
 
     def refresh(self, now, clock):
         """읽었으면 True. clock 은 화면에 보일 읽은 시각 문자열."""
-        if not self.open:
+        if not self.open or not self.visible:
+            # 보이지 않는 상세 때문에 debug 를 읽어 dmesg 에 오류 줄을 남기지 않는다
             return False
         if self.last_read is not None and now - self.last_read < self.refresh_sec:
             return False
@@ -459,10 +463,23 @@ class DetailPanel:
         return out
 
 
-def wait_for_key(stdscr, interval):
-    """interval 초까지 키 입력을 기다린다. 눌린 키 코드 또는 -1."""
-    stdscr.timeout(max(1, int(interval * 1000)))
-    return stdscr.getch()
+def wait_for_key(stdscr, interval, wanted=DETAIL_KEYS, clock=time.monotonic):
+    """interval 초까지 wanted 키를 기다린다. 받은 키 코드, 시간이 다 되면 -1.
+
+    다른 키(KEY_RESIZE 포함)는 버리고 남은 시간만큼 다시 기다린다. 키 입력이 표본 주기를
+    당기면 IRQ 초당값이 작게 나오고 키 반복 속도만큼 tc 가 실행되기 때문이다."""
+    deadline = clock() + interval
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            # 주기 작업이 INTERVAL 을 넘겨도 이미 들어온 키는 한 번 확인한다(d·창 크기 변경 유실 방지)
+            stdscr.timeout(0)
+            key = stdscr.getch()
+            return key if key in wanted else -1
+        stdscr.timeout(max(1, int(remaining * 1000)))
+        key = stdscr.getch()
+        if key == -1 or key in wanted:
+            return key
 
 
 def get_temperatures():
@@ -825,7 +842,7 @@ def format_roam_beacon_line(roam_display, mwlan_log, width):
     return clip(f"{beacon_text}  {roam_text}", max(width, 0))
 
 
-def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, ping_log_path=None, ip_gw=None, irq_tracker=None, start_time=None, upstream=None, detail=None, now=None):
+def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, ping_log_path=None, ip_gw=None, irq_tracker=None, start_time=None, upstream=None, detail=None, now=None, moal_stats=None):
     """Compact 모드: 최소 라인으로 핵심 WiFi 상태 표시"""
     stdscr.clear()
     max_y, max_x = stdscr.getmaxyx()
@@ -834,7 +851,9 @@ def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, p
     def safe_addstr(y, x, text, attr=0):
         if y < 0 or y >= max_y or x < 0 or x >= max_x:
             return
-        stdscr.addstr(y, x, text[: max_x - x], attr)
+        # curses 는 마지막 줄의 마지막 칸에 쓰면 오류를 낸다. 그 칸 하나는 비워 둔다.
+        width = max_x - x - (1 if y == max_y - 1 else 0)
+        stdscr.addstr(y, x, text[:width], attr)
 
     y = 0
     info = data.get("info", {}) if isinstance(data, dict) else {}
@@ -944,7 +963,8 @@ def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, p
     y += 1
 
     # MOAL 커널 브릿지 stats (sysfs: /sys/kernel/moal_bridge/stats)
-    mb = get_moal_bridge_stats()
+    # main 이 넘기면 [Upstream] 초당값과 같은 시점의 값이다. 한 주기에 두 번 읽지 않는다.
+    mb = moal_stats if moal_stats is not None else get_moal_bridge_stats()
     if mb["w2p_fwd"] != "-":
         safe_addstr(y, 1,
             f"MoalBr w2p: fwd={mb['w2p_fwd']} drop={mb['w2p_drop']} "
@@ -965,6 +985,9 @@ def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, p
             f"  {t.eth_name} {t.prev_eth_data} +{t.delta_eth_data}/s (avg:{t.avg_eth_data})"
             f"  err:{t.prev_eth_err} +{t.delta_eth_err}/s")
         y += 1
+
+    # 여기부터 아래는 열린 장애 상세가 덮어쓸 수 있는 영역이다(링크·보드 줄은 남긴다)
+    lower_top = y
 
     # 업스트림 진단 (#577): 유선 RX → 브리지 p2w → 무선 qdisc → FW TX
     if upstream:
@@ -994,16 +1017,46 @@ def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, p
                 curses.A_BOLD if roam_disp else 0)
     y += 1
 
+    sep_y = y
     safe_addstr(y, 1, sep)
     y += 1
 
-    # 장애 상세가 열려 있으면 Summary/Ping 자리에 표시
+    # 내용 줄은 max_y - 2 까지 쓴다(아래 루프들의 y >= max_y - 1 경계와 같다)
+    last_row = max_y - 2
+
+    # 장애 상세가 열려 있으면 Summary/Ping 자리에 표시한다. 그 자리가 모자라면 시작 줄을
+    # 끌어올려 Scan·Roam 과 [Upstream] 끝부분을 덮는다(사용자가 연 패널이 우선).
     if detail and detail.open:
-        for i, line in enumerate(detail.lines()):
-            if y >= max_y - 1:
+        start = min(y, last_row + 1 - DetailPanel.ROWS)
+        if start < lower_top:
+            # 링크·보드 줄까지 덮어야 하면 안내 한 줄만 보이고 debug 를 읽지 않는다.
+            # 안내 한 줄은 아주 작은 터미널에서도 보이도록 마지막 내용 줄에 둔다.
+            detail.visible = False
+            need = lower_top + DetailPanel.ROWS + 1
+            lines = [f"[Detail] terminal too small: need {need} rows, have {max_y}  (d: back)"]
+            start = min(y, last_row)
+        else:
+            # 자리가 확인된 뒤에만 읽는다. 읽은 값은 이번 프레임에 바로 보인다.
+            detail.visible = True
+            detail.refresh(time.monotonic() if now is None else now,
+                           datetime.now().strftime("%H:%M:%S"))
+            lines = detail.lines()
+        for i, line in enumerate(lines):
+            row = start + i
+            if row > last_row:
                 break
-            safe_addstr(y, 1, line, curses.A_BOLD if i == 0 else 0)
-            y += 1
+            # 덮어쓰는 줄은 이전 글자가 남지 않게 줄 끝까지 공백으로 채운다
+            text = line.ljust(max_x - 1) if row < y else line
+            safe_addstr(row, 1, text, curses.A_BOLD if i == 0 else 0)
+        stdscr.refresh()
+        return
+
+    # Summary 헤더와 한 줄도 못 놓으면 Summary 앞 구분선 자리에 안내 한 줄로 접는다.
+    # 구분선마저 화면 밖이면 마지막 줄에 둔다(그 줄의 원래 내용은 안내로 덮는다).
+    if y + 1 > last_row:
+        need = y + 1 + SUMMARY_LINES + 1
+        note = f"[Summary Log] hidden: terminal too small, need {need} rows, have {max_y}"
+        safe_addstr(min(sep_y, max_y - 1), 1, note.ljust(max_x))
         stdscr.refresh()
         return
 
@@ -1155,19 +1208,31 @@ def main(stdscr, file_path):
                     ap = data.get("link", {}).get("address")
                 roam_tracker.check(ap)
                 now = time.monotonic()
+                deadline = now + INTERVAL
+                mb = get_moal_bridge_stats()  # 화면 누적값과 [Upstream] 초당값이 같은 표본을 쓴다
                 if upstream:
-                    upstream.sample(now, time.time(), get_moal_bridge_stats(),
+                    upstream.sample(now, time.time(), mb,
                                     read_qdisc(upstream.wlan), read_iface_rx(upstream.peer),
                                     data.get("mwlan_log") if isinstance(data, dict) else None,
                                     json_mtime)
-                if detail:
-                    detail.refresh(now, datetime.now().strftime("%H:%M:%S"))
-                draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, SUMMARY_PATH, ping_log_path, _cached_ip_gw, irq_tracker, _start_time,
-                                    upstream=upstream, detail=detail, now=now)
-                # sleep 대신 키 대기: d 로 장애 상세를 여닫는다. 키가 없으면 INTERVAL 그대로.
-                key = wait_for_key(stdscr, INTERVAL)
-                if detail and key in DETAIL_KEYS:
-                    detail.toggle()
+
+                def redraw():
+                    # 장애 상세의 debug 읽기는 화면에 들어갈 때만 draw_compact_screen 이 한다
+                    draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, SUMMARY_PATH, ping_log_path, _cached_ip_gw, irq_tracker, _start_time,
+                                        upstream=upstream, detail=detail, now=time.monotonic(), moal_stats=mb)
+
+                redraw()
+                # sleep 대신 키 대기: d 로 장애 상세를 여닫고, 창 크기가 바뀌면 바로 다시 그린다.
+                # 둘 다 표본을 다시 뜨지 않고 화면만 다시 그린 뒤 남은 시간을 마저 기다려,
+                # 표본 주기를 INTERVAL 로 유지한다.
+                redraw_keys = (DETAIL_KEYS if detail else ()) + (curses.KEY_RESIZE,)
+                while True:
+                    key = wait_for_key(stdscr, deadline - time.monotonic(), wanted=redraw_keys)
+                    if key == -1:
+                        break
+                    if detail and key in DETAIL_KEYS:
+                        detail.toggle()
+                    redraw()
             else:
                 data = load_json(file_path)
                 draw_screen(stdscr, data)

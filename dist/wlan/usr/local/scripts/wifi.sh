@@ -3652,6 +3652,10 @@ wifi <0|1> mon c help   : 이 도움말 (링크·인터넷 없이 읽을 수 있
   4) [Upstream]: 유선 입력 -> 브리지 -> 무선 송신 큐 -> FW 송신 (아래)
   5) Scan/Down/Assoc/4-Way, beacon count, RoamAP
   6) Summary Log, Ping Log (장애 상세를 열면 이 자리에 상세가 나온다)
+     터미널이 작아 Summary 를 놓을 자리가 없으면 Summary 앞 구분선 자리에
+     '[Summary Log] hidden: terminal too small, need N rows' 한 줄로 접는다.
+     N 행 이상으로 키우면 다시 보인다. MoalBr·IRQ 줄이 나오는 브리지 보드는
+     80x24 콘솔에서 접힌다.
 
 [Upstream 줄] 번호 1~4 는 업스트림 데이터가 지나가는 순서다.
   1 Wired RX <유선> : 유선 인터페이스 수신 pkt/s, Mbps (초당)
@@ -3690,6 +3694,11 @@ wifi <0|1> mon c help   : 이 도움말 (링크·인터넷 없이 읽을 수 있
   FW cmd timeout     : FW 명령 타임아웃 (누적)
   타임아웃이 한 번이라도 기록된 상태에서는 debug 를 읽을 때마다 드라이버가
   커널 로그(dmesg)에 오류 줄을 남긴다. 상세는 필요할 때만 열어 둔다.
+  자리가 모자라면 상세가 위로 올라와 Scan·Roam 줄과 [Upstream] 끝부분을
+  덮는다. 링크·보드 줄까지 덮어야 하는 작은 터미널에서는
+  '[Detail] terminal too small' 한 줄만 보이고 debug 를 읽지 않는다.
+  d 외의 키는 무시한다. 키를 눌러도 갱신 주기(초당 값의 기준)는 그대로다.
+  창 크기를 바꾸면 값을 다시 읽지 않고 화면만 바로 다시 그린다.
 
 [카운터를 세는 곳]
   qdisc dropped : 커널 무선 송신 큐(tc qdisc)가 버린 패킷.

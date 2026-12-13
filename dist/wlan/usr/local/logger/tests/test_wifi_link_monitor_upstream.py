@@ -296,21 +296,37 @@ def test_detail_unreadable_debug_is_reported():
 # ── compact 화면 ───────────────────────────────────────────────
 
 class _Screen:
-    def __init__(self, rows=60):
+    def __init__(self, rows=60, cols=80):
         self.rows = rows
+        self.cols = cols
         self.lines = []
+        self.cells = []
 
     def clear(self):
         pass
 
     def getmaxyx(self):
-        return self.rows, 80
+        return self.rows, self.cols
 
-    def addstr(self, y, _x, value, _attr=0):
+    def addstr(self, y, x, value, _attr=0):
+        # 실제 curses 처럼 마지막 줄의 마지막 칸에 쓰면 실패한다
+        assert not (y == self.rows - 1 and x + len(value) >= self.cols), (y, x, value)
         self.lines.append((y, value))
+        self.cells.append((y, x, value))
 
     def refresh(self):
         pass
+
+    def final_rows(self):
+        """실제 화면처럼 칸 단위로 덮어쓴 결과. 덮지 못한 이전 글자도 남는다.
+
+        draw_compact_screen 은 x=1 부터 쓰므로 0번 칸을 떼고 오른쪽 공백을 뗀다."""
+        grid = {}
+        for y, x, value in self.cells:
+            row = grid.setdefault(y, [" "] * self.cols)
+            for i, ch in enumerate(value[: self.cols - x]):
+                row[x + i] = ch
+        return {y: "".join(row)[1:].rstrip() for y, row in grid.items()}
 
 
 def _quiet_collectors(monkeypatch):
@@ -323,13 +339,50 @@ def _quiet_collectors(monkeypatch):
     monkeypatch.setattr(monitor, "read_last_lines", lambda *_a: ["summary line"])
 
 
-def _draw(screen, upstream=None, detail=None):
+def _draw(screen, upstream=None, detail=None, irq=None, moal_stats=None, data=None):
     wpa = SimpleNamespace(last_scan_time=None, last_down_ms=None,
                           last_assoc_ms=None, last_handshake_ms=None)
     roam = SimpleNamespace(get_display=lambda: None)
-    monitor.draw_compact_screen(screen, {}, wpa, roam, "/missing", ip_gw=("-", "-"),
-                                upstream=upstream, detail=detail, now=1.0)
+    monitor.draw_compact_screen(screen, data or {}, wpa, roam, "/missing", ip_gw=("-", "-"),
+                                irq_tracker=irq, upstream=upstream, detail=detail, now=1.0,
+                                moal_stats=moal_stats)
     return [text for _y, text in sorted(screen.lines, key=lambda r: r[0])]
+
+
+# 브리지 보드의 실제 조건: MoalBr 두 줄과 IRQ 줄이 모두 나온다(24행에서 Summary 가 밀려난 조건)
+_MOAL_FULL = {k: "1" for k in ("w2p_fwd", "w2p_drop", "w2p_err", "w2p_oom", "w2p_qlen",
+                               "p2w_fwd", "p2w_drop", "p2w_err", "p2w_oom", "p2w_qlen", "active")}
+_IRQ = SimpleNamespace(wlan_name="mlan0", prev_wlan=1, delta_wlan=1, avg_wlan=1, eth_name="eth0",
+                       prev_eth_data=1, delta_eth_data=1, avg_eth_data=1,
+                       prev_eth_err=0, delta_eth_err=0)
+
+
+# ChUtil 줄도 나오게 채널 점유율을 넣는다
+_CHUTIL_DATA = {"info": {"freq": 5180},
+                "channel_info": {"5180": {"busy_time_ms": 5, "active_time_ms": 10, "noise": -90}}}
+
+
+def _board_draw(screen, detail=None):
+    return _draw(screen, upstream=monitor.UpstreamMonitor("mlan0", "eth0"), detail=detail,
+                 irq=_IRQ, moal_stats=_MOAL_FULL, data=_CHUTIL_DATA)
+
+
+def _row_starting(screen, prefix):
+    rows = [y for y, text in screen.final_rows().items() if text.startswith(prefix)]
+    assert len(rows) == 1, (prefix, screen.final_rows())
+    return rows[0]
+
+
+def _open_panel(reads=None, read_now=True):
+    def reader(iface):
+        if reads is not None:
+            reads.append(iface)
+        return monitor.parse_moal_debug(DEBUG_BOARD)
+    panel = monitor.DetailPanel("mlan0", reader=reader)
+    panel.toggle()
+    if read_now:
+        panel.refresh(0.0, "12:00:00")
+    return panel
 
 
 def test_compact_screen_places_upstream_before_scan_and_keeps_summary(monkeypatch):
@@ -362,29 +415,112 @@ def test_open_detail_replaces_summary_and_ping(monkeypatch):
     assert "[Summary Log]" not in texts
 
 
-def test_main_loop_samples_upstream_toggles_detail_and_exits_on_ctrl_c(monkeypatch, tmp_path):
+def test_detail_rows_constant_covers_every_panel_state():
+    closed = monitor.DetailPanel("mlan0", reader=lambda _i: None)
+    closed.toggle()
+    closed.refresh(0.0, "t")
+    assert len(_open_panel().lines()) == monitor.DetailPanel.ROWS
+    assert len(closed.lines()) <= monitor.DetailPanel.ROWS
+
+
+def test_open_detail_is_fully_visible_on_80x24_bridge_board(monkeypatch):
+    # #578 리뷰: 24행에서는 상세 시작 줄이 24 로 밀려 한 줄도 보이지 않았다
+    _quiet_collectors(monkeypatch)
+    panel = _open_panel()
+    screen = _Screen(rows=24)
+    _board_draw(screen, detail=panel)
+    rows = screen.final_rows()
+    want = panel.lines()
+    starts = [y for y, text in rows.items() if text.startswith("[Detail] mlan0 driver debug")]
+    assert len(starts) == 1
+    start = starts[0]
+    assert start + len(want) - 1 <= 24 - 2  # 마지막 줄은 비워 둔 채로 다 보인다
+    assert [rows[start + i] for i in range(len(want))] == want
+    assert panel.visible is True
+    # 링크·보드 줄(IRQ 까지)은 덮지 않는다
+    irq_row = next(y for y, text in rows.items() if text.startswith("IRQ:"))
+    assert irq_row < start
+
+
+def test_open_detail_on_too_small_terminal_shows_note_and_stops_debug_reads(monkeypatch):
+    _quiet_collectors(monkeypatch)
+    reads = []
+    panel = _open_panel(reads, read_now=False)  # d 를 막 누른 상태: 아직 읽지 않았다
+    screen = _Screen(rows=14)
+    _board_draw(screen, detail=panel)
+    notes = [t for t in screen.final_rows().values() if t.startswith("[Detail] terminal too small")]
+    assert len(notes) == 1 and "have 14" in notes[0]
+    assert panel.visible is False and reads == []
+    assert panel.refresh(100.0, "t") is False and reads == []
+    # 터미널을 키우면 그 프레임에서 읽고 값이 바로 보인다(debug n/a 가 아니다)
+    big = _Screen(rows=40)
+    _board_draw(big, detail=panel)
+    assert panel.visible is True and reads == ["mlan0"]
+    shown = big.final_rows().values()
+    assert any(t.startswith("  BE tx pending (q2): 800") for t in shown), list(shown)
+    assert not any("debug n/a" in t for t in shown)
+
+
+def test_summary_collapses_to_one_line_when_it_does_not_fit(monkeypatch):
+    _quiet_collectors(monkeypatch)
+    screen = _Screen(rows=24)
+    texts = _board_draw(screen)
+    assert "[Summary Log]" not in texts and "summary line" not in texts
+    row = _row_starting(screen, "[Summary Log] hidden: terminal too small, need ")
+    assert row == 23  # ChUtil·MoalBr·IRQ 가 다 나오는 보드에서는 마지막 줄(구분선 자리)이다
+    note = screen.final_rows()[row]
+    assert "ChUtil" in screen.final_rows()[7] and note.endswith("have 24")
+    need = int(note.split("need ")[1].split(" rows")[0])
+    # 안내가 말한 행 수면 Summary 가 다시 나온다
+    full = _board_draw(_Screen(rows=need))
+    assert "[Summary Log]" in full and "summary line" in full
+
+
+def test_summary_note_moves_to_last_row_when_its_separator_is_off_screen(monkeypatch):
+    # 실제 curses PTY 16행에서 구분선이 화면 밖이라 안내가 아예 그려지지 않았다
+    _quiet_collectors(monkeypatch)
+    screen = _Screen(rows=20)
+    _board_draw(screen)
+    row = _row_starting(screen, "[Summary Log] hidden: terminal too small")
+    assert row == 19 and screen.final_rows()[row].endswith("have 20")
+
+
+def test_bottom_right_cell_is_left_empty_on_narrow_terminal(monkeypatch):
+    _quiet_collectors(monkeypatch)
+    screen = _Screen(rows=24, cols=50)  # 안내 문구가 50칸보다 길다
+    _board_draw(screen)  # _Screen.addstr 가 마지막 칸 쓰기를 실패로 잡는다
+    assert _row_starting(screen, "[Summary Log] hidden") == 23
+
+
+def _run_main(monkeypatch, tmp_path, keys, rows=60):
+    """compact main() 을 keys 순서로 돌린다. None 은 Ctrl-C. 호출 기록을 돌려준다."""
     link = tmp_path / "json" / "mlan0" / "link.json"
     link.parent.mkdir(parents=True)
     link.write_text(json.dumps({"mwlan_log": _fw(10, 1, 0)}))
     _quiet_collectors(monkeypatch)
+    calls = SimpleNamespace(qdisc=[], moal=[], debug=[])
+    monkeypatch.setattr(monitor, "get_moal_bridge_stats",
+                        lambda: calls.moal.append(1) or dict(_MOAL_FULL))
     monkeypatch.setattr(monitor, "COMPACT_MODE", True)
-    monkeypatch.setattr(monitor, "INTERVAL", 0.01)
+    # 가짜 getch 는 바로 돌아오므로 실제로 기다리지 않는다. 충분히 길게 잡아 첫 대기가 남은 시간
+    # 0 으로 건너뛰는 일이 없게 한다.
+    monkeypatch.setattr(monitor, "INTERVAL", 5.0)
     monkeypatch.setattr(monitor, "RUNNING", True)
     monkeypatch.setattr(monitor, "load_json", lambda _p: {})
     monkeypatch.setattr(monitor, "is_service_active", lambda _n: False)
     monkeypatch.setattr(monitor, "get_ip_and_gw", lambda _i: ("-", "-"))
     monkeypatch.setattr(monitor, "safe_end_curses", lambda: None)
-    qdisc_calls, debug_reads = [], []
+    monkeypatch.setattr(monitor.curses, "KEY_RESIZE", 410)
     monkeypatch.setattr(monitor, "read_qdisc",
-                        lambda i: qdisc_calls.append(i) or {"dropped": 0, "backlog_pkts": 0})
+                        lambda i: calls.qdisc.append(i) or {"dropped": 0, "backlog_pkts": 0})
     monkeypatch.setattr(monitor, "read_iface_rx", lambda _i: (1, 1))
     monkeypatch.setattr(monitor, "read_moal_debug",
-                        lambda i: debug_reads.append(i) or monitor.parse_moal_debug(DEBUG_BOARD))
+                        lambda i: calls.debug.append(i) or monitor.parse_moal_debug(DEBUG_BOARD))
 
     class LoopScreen(_Screen):
         def __init__(self):
-            super().__init__()
-            self.keys = [ord("d"), None]
+            super().__init__(rows=rows)
+            self.keys = list(keys)
             self.timeouts = []
 
         def timeout(self, ms):
@@ -403,25 +539,84 @@ def test_main_loop_samples_upstream_toggles_detail_and_exits_on_ctrl_c(monkeypat
 
     screen = LoopScreen()
     monitor.main(screen, str(link))
+    return screen, calls
+
+
+def test_main_loop_samples_upstream_toggles_detail_and_exits_on_ctrl_c(monkeypatch, tmp_path):
+    screen, calls = _run_main(monkeypatch, tmp_path, [ord("d"), None])
     texts = [text for _y, text in screen.lines]
-    assert qdisc_calls == ["mlan0", "mlan0"]
-    assert debug_reads == ["mlan0"]
-    assert screen.timeouts == [10, 10]
+    # d 는 화면만 다시 그린다. 표본(qdisc·브리지 stats)은 한 주기에 한 번이다.
+    assert calls.qdisc == ["mlan0"]
+    assert calls.moal == [1]
+    assert calls.debug == ["mlan0"]
+    # 두 번째 대기는 새 INTERVAL 이 아니라 같은 주기의 남은 시간이다
+    assert len(screen.timeouts) == 2
+    assert 4000 < screen.timeouts[0] <= 5000 and screen.timeouts[1] <= screen.timeouts[0]
     assert sum(t.startswith("[Upstream eth0 -> mlan0]") for t in texts) == 2
     assert sum(t.startswith("[Detail] mlan0 driver debug") for t in texts) == 1
     assert monitor.RUNNING is False
 
 
+def test_main_loop_d_on_too_small_terminal_never_reads_debug(monkeypatch, tmp_path):
+    # #578 최종 리뷰: toggle 뒤 그리기 전에 refresh 가 먼저 돌아 작은 화면에서도 1회 읽었다
+    screen, calls = _run_main(monkeypatch, tmp_path, [ord("d"), None], rows=14)
+    assert calls.debug == []
+    notes = [t for _y, t in screen.lines if t.startswith("[Detail] terminal too small")]
+    assert len(notes) == 1 and "have 14" in notes[0]
+
+
+def test_main_loop_redraws_on_resize_without_resampling(monkeypatch, tmp_path):
+    screen, calls = _run_main(monkeypatch, tmp_path, [410, ord("x"), None])
+    texts = [text for _y, text in screen.lines]
+    assert calls.qdisc == ["mlan0"] and calls.moal == [1] and calls.debug == []
+    assert sum(t.startswith("[Upstream eth0 -> mlan0]") for t in texts) == 2  # 처음 + 크기 변경
+    assert len(screen.timeouts) == 3  # 크기 변경 뒤에도 같은 주기의 남은 시간을 기다린다
+
+
+class _KeyScreen:
+    def __init__(self, keys):
+        self.keys = list(keys)
+        self.timeouts = []
+
+    def timeout(self, ms):
+        self.timeouts.append(ms)
+
+    def getch(self):
+        return self.keys.pop(0)
+
+
+def _clock(*values):
+    it = iter(values)
+    return lambda: next(it)
+
+
 def test_wait_for_key_uses_interval_timeout():
-    seen = {}
-
-    class KeyScreen:
-        def timeout(self, ms):
-            seen["ms"] = ms
-
-        def getch(self):
-            return ord("d")
-
-    assert monitor.wait_for_key(KeyScreen(), 1.5) == ord("d")
-    assert seen["ms"] == 1500
+    screen = _KeyScreen([ord("d")])
+    assert monitor.wait_for_key(screen, 1.5, clock=_clock(0.0, 0.0)) == ord("d")
+    assert screen.timeouts == [1500]
     assert ord("d") in monitor.DETAIL_KEYS and ord("D") in monitor.DETAIL_KEYS
+
+
+def test_wait_for_key_ignores_other_keys_for_the_rest_of_the_interval():
+    # 다른 키(여기서는 x 와 KEY_RESIZE 값 410)는 버리고 남은 시간만큼 다시 기다린다
+    screen = _KeyScreen([ord("x"), 410, -1])
+    assert monitor.wait_for_key(screen, 1.0, clock=_clock(0.0, 0.0, 0.4, 1.0)) == -1
+    assert screen.timeouts == [1000, 600, 0]
+    screen = _KeyScreen([ord("x"), ord("D")])
+    assert monitor.wait_for_key(screen, 1.0, clock=_clock(0.0, 0.0, 0.5)) == ord("D")
+    assert screen.timeouts == [1000, 500]
+
+
+def test_wait_for_key_still_checks_pending_key_after_deadline():
+    # 주기 작업이 INTERVAL 을 넘기면 남은 시간이 0 이하다. 그래도 들어온 d 는 받는다.
+    screen = _KeyScreen([ord("d")])
+    assert monitor.wait_for_key(screen, 0.005, clock=_clock(0.0, 0.02)) == ord("d")
+    assert screen.timeouts == [0]
+    screen = _KeyScreen([ord("x")])
+    assert monitor.wait_for_key(screen, 0.005, clock=_clock(0.0, 0.02)) == -1
+
+
+def test_wait_for_key_without_wanted_keys_only_times_out():
+    screen = _KeyScreen([ord("d"), -1])
+    assert monitor.wait_for_key(screen, 1.0, wanted=(), clock=_clock(0.0, 0.0, 0.2)) == -1
+    assert screen.timeouts == [1000, 800]
