@@ -2508,6 +2508,7 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} stat reset [mac] : reset stat accumulation of all APs on this iface, or of one AP (MAC, any case); applied at the next connected cycle"
     echo "       wifi {0|1|mlan0|mlan1} stat interval {seconds} : set stat reset interval (persist)"
     echo "       wifi {0|1|mlan0|mlan1} mon [c|compact] [interval] [--summary-lines N] [--roam-display N]"
+    echo "       wifi {0|1|mlan0|mlan1} mon c help : compact 화면의 업스트림 지표·장애 판독 도움말(오프라인)"
     echo "       wifi {0|1|mlan0|mlan1} mcs [on|off|reset|ht <7|15> vht <7|8|9> he <7|9|11>] : persist (다음 부팅의 연결 전 적용)"
     echo "       wifi {0|1|mlan0|mlan1} nss [1|2|0xHHHH|on|off] [--force] : 인자 없으면 조회(JSON antcfgnss, live user_htstream, 실효 TX NSS 상한), 그 밖은 persist(다음 wifi_init 시작의 association 전 적용, imx93 전용, 0xHHHH 는 니블마다 1..2)"
     echo "       wifi {0|1|mlan0|mlan1} antcfg [<tx> [<rx>]|on|off] [--force] : 인자 없으면 조회(JSON antcfg, live antcfg GET), 그 밖은 persist(imx93 부팅 게이트 대상 키는 --force 필요)"
@@ -3637,6 +3638,99 @@ _bridge_route() {
     esac
 }
 
+# `wifi <iface> mon c help` (#577): 현장용 한국어 사용법. curses·장치 조회 없이 출력만 한다.
+mon_compact_help() {
+    cat <<'EOF'
+wifi <0|1> mon c [초]   : 압축 모니터 (기본 1초마다 갱신, Ctrl-C 로 종료)
+wifi <0|1> mon c help   : 이 도움말 (링크·인터넷 없이 읽을 수 있다)
+
+[화면 순서] 위에서 아래로
+  1) 헤더: 시각, RT(모니터를 켠 뒤 지난 시간)
+  2) 링크: MAC/IP/GW, AP/BW/SSID/CH, TX/RX 전송률,
+     RSSI, TX_FAIL·TX_RETRY(누적)
+  3) 보드: ChUtil, Temp/Usage, Bridge 모드, MoalBr w2p/p2w(누적), IRQ
+  4) [Upstream]: 유선 입력 -> 브리지 -> 무선 송신 큐 -> FW 송신 (아래)
+  5) Scan/Down/Assoc/4-Way, beacon count, RoamAP
+  6) Summary Log, Ping Log (장애 상세를 열면 이 자리에 상세가 나온다)
+     터미널이 작아 Summary 를 놓을 자리가 없으면 Summary 앞 구분선 자리에
+     '[Summary Log] hidden: terminal too small, need N rows' 한 줄로 접는다.
+     N 행 이상으로 키우면 다시 보인다. MoalBr·IRQ 줄이 나오는 브리지 보드는
+     80x24 콘솔에서 접힌다.
+
+[Upstream 줄] 번호 1~4 는 업스트림 데이터가 지나가는 순서다.
+  1 Wired RX <유선> : 유선 인터페이스 수신 pkt/s, Mbps (초당)
+                      인터페이스 전체 트래픽이다(브리지 외 트래픽 포함).
+  2 Bridge p2w      : 유선 -> 무선 방향 브리지 fwd/err/drop (초당)
+                      act=1 이면 브리지 active
+  3 TX qdisc <무선> : backlog = 지금 송신 큐에 쌓인 패킷 수 (현재값)
+                      dropped = 큐가 가득 차서 버린 패킷 (초당)
+    qdisc drops     : 최근 60초 qdisc 드롭 합계(pkt), 마지막으로
+                      드롭이 늘어난 시각과 그때 늘어난 건수
+  4 FW TX <무선>    : 펌웨어 송신 tx/retry/fail (초당)
+                      wifi_logger 가 쓰는 link.json 의 mwlan_log 값이다.
+  누적  = 드라이버 적재(부팅) 뒤의 합계
+  초당  = 직전 표본과의 차이를 실제로 지난 시간으로 나눈 값
+  현재값 = 읽은 순간의 값
+
+[숫자 대신 나오는 표시]
+  0      실제로 0 (변화 없음). 10 미만은 소수 한 자리로 보인다.
+  wait   첫 표본이라 아직 초당 값이 없다
+  reset  카운터가 줄었다(드라이버 재적재 등). 다음 표본부터 다시 계산
+  stale  link.json 이 5초 넘게 갱신되지 않았다 -> wifi_logger 를 확인
+  n/a    읽기 실패 (파일·명령 없음, 미연결, 형식이 다름)
+  'in last Ns' 는 실제로 본 구간이다. 켠 지 60초가 안 됐거나 qdisc 읽기 실패·
+  카운터 리셋 뒤에는 그때부터 다시 세므로 60보다 작다. 읽기 실패 중에는 n/a 다.
+
+[최근 드롭 읽는 법]
+  qdisc drops 의 합계가 0 이 아니면 최근 60초 안에 송신 큐 폐기가 있었다.
+  'last drop' 시각을 수신 PC 의 손실 시각과 맞춰 본다. 이 값은 모니터를
+  켜 둔 동안만 센다(켜기 전의 폐기는 누적 카운터에만 남는다).
+
+[장애 상세] d 키로 열고, 다시 d 키로 닫는다.
+  드라이버 debug(/proc/mwlan/.../debug)를 연 순간과 그 뒤 5초마다 읽는다.
+  BE tx pending (q2) : 드라이버의 BE 송신 대기 패킷 (현재값)
+                       기본 WMM 순서에서 q2 가 BE 다. q0..q3 원값을 함께 보인다.
+  host->card tx fail : 호스트 -> 무선 카드 송신 실패 (누적, +N 은 직전 읽기 대비)
+  FW cmd timeout     : FW 명령 타임아웃 (누적)
+  타임아웃이 한 번이라도 기록된 상태에서는 debug 를 읽을 때마다 드라이버가
+  커널 로그(dmesg)에 오류 줄을 남긴다. 상세는 필요할 때만 열어 둔다.
+  자리가 모자라면 상세가 위로 올라와 Scan·Roam 줄과 [Upstream] 끝부분을
+  덮는다. 링크·보드 줄까지 덮어야 하는 작은 터미널에서는
+  '[Detail] terminal too small' 한 줄만 보이고 debug 를 읽지 않는다.
+  d 외의 키는 무시한다. 키를 눌러도 갱신 주기(초당 값의 기준)는 그대로다.
+  창 크기를 바꾸면 값을 다시 읽지 않고 화면만 바로 다시 그린다.
+
+[카운터를 세는 곳]
+  qdisc dropped : 커널 무선 송신 큐(tc qdisc)가 버린 패킷.
+                  보드 자신의 송신 등 브리지 외 트래픽도 포함한다.
+  P2W err       : 브리지가 무선 송신 큐에 넣지 못한 패킷. 큐가 가득 차서
+                  버린 패킷은 qdisc dropped 와 P2W err 에 함께 잡히므로
+                  두 값을 더하지 않는다.
+  P2W drop      : 브리지가 큐에 넣기 전에 스스로 버린 패킷(브리지 비활성 등)
+  TX_RETRY      : 펌웨어 재전송 횟수(dot11RetryCount). 재시도 뒤 성공할 수
+                  있으므로 손실과 같지 않다.
+  TX_FAIL       : 재시도 끝에 보내지 못한 프레임. 링크 줄의 TX_FAIL 은
+                  iw station 의 tx failed, Upstream 4 의 fail 은 FW 의
+                  dot11FailedCount 다.
+  P2W fwd, FW tx: 보드가 큐에 넣거나 펌웨어가 보낸 개수일 뿐이다. 어느
+                  데이터(순번)인지 알 수 없고, AP 가 그 프레임을 받아
+                  유선으로 넘겼는지도 보드에서는 확인할 수 없다.
+
+[판독 예시] 손실 시점에 보이는 값 -> 의미와 다음 확인
+  1) 송신 PC 는 보내는데 1 Wired RX pkt/s 가 거의 0
+     -> 송신 PC, 유선 케이블·포트, 보드 유선 입력을 확인한다.
+        Wired RX 는 인터페이스 전체 트래픽이다.
+  2) Wired RX 는 유지되는데 2 Bridge fwd 가 급감
+     -> 브리지 act 와 P2W drop·err 를 확인한다.
+  3) FW retry/s 가 늘고 qdisc backlog 가 쌓인 뒤 dropped 가 증가
+     -> 보드 무선 송신 큐에서 실제 폐기가 발생했다. 같은 시각의 P2W err 와
+        대조하고 두 값을 중복 합산하지 않는다.
+  4) P2W fwd 와 FW tx 가 계속 늘고 큐 드롭은 0 인데 수신 PC 가 멈춤
+     -> 시각을 기록한다. AP 의 무선 수신은 해당 데이터 순번의 Block Ack 로,
+        유선 전달은 AP LAN 포트 미러에서 같은 iperf UDP 순번으로 확인한다.
+EOF
+}
+
 case "$1" in
   0 | mlan0)
     IFACE="mlan0"
@@ -4440,6 +4534,10 @@ case "$2" in
     ;;
   mon)
     shift 2
+    if [ $# -eq 2 ] && { [ "$1" = c ] || [ "$1" = compact ]; } && [ "$2" = help ]; then
+        mon_compact_help
+        exit 0
+    fi
     MON_ARGS=""
     MON_COMPACT=""
     MON_INTERVAL="1"
