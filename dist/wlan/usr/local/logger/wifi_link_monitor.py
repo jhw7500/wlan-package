@@ -7,6 +7,7 @@ import sys
 import signal
 import subprocess
 import re
+from collections import deque
 from datetime import datetime
 from unicodedata import east_asian_width
 
@@ -19,6 +20,12 @@ SUMMARY_LINES = 5
 PING_LINES = 5
 ROAM_DISPLAY_SEC = 5
 CONF_PATH = "/usr/local/etc/wifi_init_conf.json"
+# Upstream diagnostics (#577)
+UPSTREAM_STALE_SEC = 5.0      # link.json 이 이 시간 넘게 안 바뀌면 FW 초당값은 stale
+QDISC_DROP_WINDOW_SEC = 60.0  # 최근 qdisc 드롭 합계 구간
+DETAIL_REFRESH_SEC = 5.0      # 드라이버 debug 읽기 간격 (읽을 때마다 dmesg 에 오류가 남을 수 있음)
+DETAIL_KEYS = (ord("d"), ord("D"))
+_IFNAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,15}$")
 
 def signal_handler(signum, frame):
     global RUNNING
@@ -39,6 +46,20 @@ def load_json(filepath):
             return json.load(f)
     except:
         return {}
+
+
+def load_json_stamped(filepath):
+    """JSON 과 같은 열린 파일의 mtime 을 함께 반환한다.
+
+    link.json 은 tmp+rename 으로 교체되므로 fd 의 fstat 시각이 읽은 내용의 작성 시각이다.
+    'date' 필드는 1초 해상도라 초당값 분모로 쓰지 않는다. 실패 시 ({}, None).
+    """
+    try:
+        with open(filepath, "r") as f:
+            mtime = os.fstat(f.fileno()).st_mtime
+            return json.load(f), mtime
+    except Exception:
+        return {}, None
 
 
 # ── Compact 모드 유틸 함수/클래스 ──────────────────────────────
@@ -104,6 +125,344 @@ def get_moal_bridge_stats():
     except Exception:
         pass
     return out
+
+
+# ── 업스트림 진단 (#577): 유선 RX → 브리지 p2w → 무선 qdisc → FW TX ──
+
+def to_counter(value):
+    """누적 카운터 값을 int 로. 없거나 형식이 다르면 None (유효한 0 과 구별)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        return int(value)
+    return None
+
+
+def wired_peer_iface(conf):
+    """moal 브리지의 유선 peer. wifi_init.sh 와 같이 유효한 wbridge.moal.peer, 아니면 eth0."""
+    wb = conf.get("wbridge") if isinstance(conf, dict) else None
+    moal = wb.get("moal") if isinstance(wb, dict) else None
+    peer = moal.get("peer") if isinstance(moal, dict) else None
+    if isinstance(peer, str) and _IFNAME_RE.match(peer):
+        return peer
+    return "eth0"
+
+
+def read_iface_rx(iface):
+    """sysfs 의 netdev 누적 RX (packets, bytes). 실패 시 (None, None)."""
+    base = f"/sys/class/net/{iface}/statistics/"
+    try:
+        with open(base + "rx_packets", "r") as f:
+            pkts = to_counter(f.read().strip())
+        with open(base + "rx_bytes", "r") as f:
+            nbytes = to_counter(f.read().strip())
+    except Exception:
+        return None, None
+    return pkts, nbytes
+
+
+_TC_DROPPED_RE = re.compile(r"\(dropped (\d+),")
+_TC_BACKLOG_RE = re.compile(r"backlog \S+ (\d+)p")
+
+
+def parse_tc_qdisc(text):
+    """`tc -s qdisc show dev X` 의 root qdisc backlog(패킷)·누적 dropped.
+
+    mq root 는 자식 큐의 합을 보여 준다. root 항목이 없거나 형식이 다르면 None.
+    """
+    if not isinstance(text, str):
+        return None
+    block, found = [], False
+    for line in text.splitlines():
+        if line.startswith("qdisc "):
+            if found:
+                break
+            found = " root" in line
+        if found:
+            block.append(line)
+    if not found:
+        return None
+    body = "\n".join(block)
+    dropped = _TC_DROPPED_RE.search(body)
+    backlog = _TC_BACKLOG_RE.search(body)
+    if not dropped or not backlog:
+        return None
+    return {"dropped": int(dropped.group(1)), "backlog_pkts": int(backlog.group(1))}
+
+
+def read_qdisc(iface):
+    """무선 송신 qdisc 통계. tc 실패·형식 불일치는 None."""
+    try:
+        res = subprocess.run(["tc", "-s", "qdisc", "show", "dev", iface],
+                             capture_output=True, text=True, timeout=2)
+    except Exception:
+        return None
+    if res.returncode != 0:
+        return None
+    return parse_tc_qdisc(res.stdout)
+
+
+def moal_debug_path(iface):
+    """wifi_logger_link.py 의 adapter 매핑과 같은 /proc/mwlan debug 경로."""
+    adapter = {"mlan0": "adapter0", "mlan1": "adapter1"}.get(iface)
+    return f"/proc/mwlan/{adapter}/{iface}/debug" if adapter else None
+
+
+_DBG_KV_RE = re.compile(r"^(num_tx_h2c_fail|num_cmd_timeout)=(\d+)$")
+_DBG_WMM_RE = re.compile(r"^wmm_tx_pending\[([0-3])\]:(-?\d+)$")
+
+
+def parse_moal_debug(text):
+    """moal debug 의 num_tx_h2c_fail·num_cmd_timeout(누적)과 wmm_tx_pending[0..3](현재값)."""
+    out = {"num_tx_h2c_fail": None, "num_cmd_timeout": None, "wmm_tx_pending": None}
+    if not isinstance(text, str):
+        return out
+    pending = {}
+    for line in text.splitlines():
+        line = line.strip()
+        m = _DBG_KV_RE.match(line)
+        if m:
+            out[m.group(1)] = int(m.group(2))
+            continue
+        m = _DBG_WMM_RE.match(line)
+        if m:
+            pending[int(m.group(1))] = int(m.group(2))
+    if len(pending) == 4:
+        out["wmm_tx_pending"] = [pending[i] for i in range(4)]
+    return out
+
+
+def read_moal_debug(iface):
+    """드라이버 debug 를 읽어 파싱. 읽을 때마다 드라이버 상태 검사가 돌아 타임아웃이 기록된
+    상태에서는 dmesg 에 오류 줄이 남으므로 상세 화면에서만, DETAIL_REFRESH_SEC 간격으로 부른다."""
+    path = moal_debug_path(iface)
+    if not path:
+        return None
+    try:
+        with open(path, "r") as f:
+            text = f.read()
+    except Exception:
+        return None
+    return parse_moal_debug(text)
+
+
+class RateCounter:
+    """누적 카운터 → 초당값. 상태: wait(첫 표본)·ok·reset(감소)·n/a(읽기 실패).
+
+    분모는 표본 시각의 실제 차이다. 시각이 그대로면(원본 미갱신) 직전 상태를 유지한다.
+    """
+
+    def __init__(self):
+        self.prev = None
+        self.state = "wait"
+        self.rate = None
+        self.delta = None
+
+    def update(self, value, t):
+        if value is None or t is None:
+            self.prev, self.state, self.rate, self.delta = None, "n/a", None, None
+            return
+        if self.prev is None:
+            self.prev, self.state, self.rate, self.delta = (value, t), "wait", None, None
+            return
+        prev_value, prev_t = self.prev
+        if t <= prev_t:
+            return
+        if value < prev_value:
+            self.prev, self.state, self.rate, self.delta = (value, t), "reset", None, None
+            return
+        self.delta = value - prev_value
+        self.rate = self.delta / (t - prev_t)
+        self.state = "ok"
+        self.prev = (value, t)
+
+
+def fmt_rate(counter, unit="/s", scale=1.0, digits=None):
+    """초당값 표시. 0 은 변화 없음, 10 미만은 소수 1자리(0.4/s 가 0 으로 보이지 않게).
+    digits 를 주면 그 자릿수로 고정한다(Mbps)."""
+    if counter.state != "ok":
+        return counter.state
+    value = counter.rate * scale
+    if value == 0:
+        return f"0{unit}"
+    if digits is None:
+        digits = 0 if value >= 10 else 1
+    return f"{value:.{digits}f}{unit}"
+
+
+class DropHistory:
+    """최근 window 초의 qdisc 드롭 합계와 마지막 드롭 증가 시각·건수."""
+
+    def __init__(self, window=QDISC_DROP_WINDOW_SEC):
+        self.window = window
+        self.events = deque()
+        self.first_t = None
+        self.last_wall = None
+        self.last_count = None
+
+    def observe(self, t):
+        if self.first_t is None:
+            self.first_t = t
+
+    def gap(self):
+        """읽기 실패·카운터 리셋: 그 사이 드롭을 알 수 없으므로 합계 구간을 비우고 다시 센다.
+        마지막 드롭 시각·건수는 이미 관측한 사실이라 유지한다."""
+        self.events.clear()
+        self.first_t = None
+
+    def add(self, delta, t, wall):
+        self.observe(t)
+        if delta and delta > 0:
+            self.events.append((t, delta))
+            self.last_wall, self.last_count = wall, delta
+        self._prune(t)
+
+    def _prune(self, t):
+        while self.events and t - self.events[0][0] > self.window:
+            self.events.popleft()
+
+    def summary(self, t):
+        if self.first_t is None:
+            return "n/a"
+        self._prune(t)
+        total = sum(n for _, n in self.events)
+        covered = int(min(self.window, t - self.first_t))
+        last = "-"
+        if self.last_wall is not None:
+            last = f"{time.strftime('%H:%M:%S', time.localtime(self.last_wall))} +{self.last_count} pkt"
+        return f"{total} pkt in last {covered}s  last drop {last}"
+
+
+class UpstreamMonitor:
+    """업스트림 단계별 초당값. 모니터가 도는 동안 갱신 주기마다 sample() 한다."""
+
+    FW_KEYS = (("tx", "dot11TransmittedFrameCount"),
+               ("retry", "dot11RetryCount"),
+               ("fail", "dot11FailedCount"))
+
+    def __init__(self, wlan_iface, peer_iface):
+        self.wlan = wlan_iface
+        self.peer = peer_iface
+        self.rx_pkts = RateCounter()
+        self.rx_bytes = RateCounter()
+        self.p2w = {k: RateCounter() for k in ("fwd", "err", "drop")}
+        self.bridge_active = "-"
+        self.backlog = None
+        self.qdrop = RateCounter()
+        self.drops = DropHistory()
+        self.fw = {k: RateCounter() for k, _ in self.FW_KEYS}
+        self.fw_stale = False
+
+    def sample(self, now, wall, bridge, qdisc, rx, mwlan_log, json_mtime):
+        """now=monotonic, wall=time.time(). FW 카운터는 link.json mtime 을 표본 시각으로 쓴다."""
+        pkts, nbytes = rx
+        self.rx_pkts.update(pkts, now)
+        self.rx_bytes.update(nbytes, now)
+        bridge = bridge if isinstance(bridge, dict) else {}
+        for key, counter in self.p2w.items():
+            counter.update(to_counter(bridge.get(f"p2w_{key}")), now)
+        self.bridge_active = bridge.get("active", "-")
+        if qdisc:
+            self.backlog = qdisc["backlog_pkts"]
+            self.qdrop.update(qdisc["dropped"], now)
+        else:
+            self.backlog = None
+            self.qdrop.update(None, now)
+        if self.qdrop.state == "ok":
+            self.drops.add(self.qdrop.delta, now, wall)
+        elif self.qdrop.state == "wait":
+            self.drops.observe(now)
+        else:
+            # n/a 는 실패가 이어지는 동안 합계를 n/a 로, reset 은 새 기준점부터 다시 센다
+            self.drops.gap()
+            if self.qdrop.state == "reset":
+                self.drops.observe(now)
+        log = mwlan_log if isinstance(mwlan_log, dict) else {}
+        for key, field in self.FW_KEYS:
+            value = to_counter(log.get(field)) if json_mtime is not None else None
+            self.fw[key].update(value, json_mtime)
+        self.fw_stale = json_mtime is not None and wall - json_mtime > UPSTREAM_STALE_SEC
+
+    def lines(self, now):
+        def fw(key):
+            return "stale" if self.fw_stale else fmt_rate(self.fw[key])
+        backlog = f"{self.backlog} pkt" if self.backlog is not None else "n/a"
+        return [
+            f"[Upstream {self.peer} -> {self.wlan}]  rates per second  (d: detail)",
+            f" 1 Wired RX  {self.peer}: {fmt_rate(self.rx_pkts, ' pkt/s')}"
+            f"  {fmt_rate(self.rx_bytes, ' Mbps', 8 / 1e6, digits=1)}",
+            f" 2 Bridge p2w: fwd {fmt_rate(self.p2w['fwd'])}  err {fmt_rate(self.p2w['err'])}"
+            f"  drop {fmt_rate(self.p2w['drop'])}  act={self.bridge_active}",
+            f" 3 TX qdisc {self.wlan}: backlog {backlog}  dropped {fmt_rate(self.qdrop)}",
+            f"   qdisc drops: {self.drops.summary(now)}",
+            f" 4 FW TX {self.wlan}: tx {fw('tx')}  retry {fw('retry')}  fail {fw('fail')}",
+        ]
+
+
+class DetailPanel:
+    """d 키로 여닫는 장애 상세. 열려 있을 때만 refresh_sec 간격으로 드라이버 debug 를 읽는다."""
+
+    def __init__(self, iface, reader=None, refresh_sec=DETAIL_REFRESH_SEC):
+        self.iface = iface
+        self.reader = reader
+        self.refresh_sec = refresh_sec
+        self.open = False
+        self.data = None
+        self.prev = None
+        self.last_read = None
+        self.read_at = None
+
+    def toggle(self):
+        self.open = not self.open
+        if self.open:
+            self.data = self.prev = self.last_read = self.read_at = None
+
+    def refresh(self, now, clock):
+        """읽었으면 True. clock 은 화면에 보일 읽은 시각 문자열."""
+        if not self.open:
+            return False
+        if self.last_read is not None and now - self.last_read < self.refresh_sec:
+            return False
+        self.prev = self.data
+        self.data = (self.reader or read_moal_debug)(self.iface)
+        self.last_read, self.read_at = now, clock
+        return True
+
+    def lines(self):
+        out = [f"[Detail] {self.iface} driver debug, read every "
+               f"{self.refresh_sec:g}s  (d: back)"]
+        if self.data is None:
+            path = moal_debug_path(self.iface) or "no debug file for this iface"
+            out.append(f"  debug n/a: {path}")
+            return out
+
+        def total(key):
+            cur = self.data.get(key)
+            if cur is None:
+                return "n/a"
+            old = self.prev.get(key) if isinstance(self.prev, dict) else None
+            if old is None or cur < old:
+                return str(cur)
+            return f"{cur} (+{cur - old} since last read)"
+
+        wmm = self.data.get("wmm_tx_pending")
+        if wmm:
+            out.append(f"  BE tx pending (q2): {wmm[2]} pkt   q0..q3 {'/'.join(map(str, wmm))}"
+                       "  (q2=BE in default WMM order)")
+        else:
+            out.append("  BE tx pending (q2): n/a")
+        out.append(f"  host->card tx fail: {total('num_tx_h2c_fail')}")
+        out.append(f"  FW cmd timeout    : {total('num_cmd_timeout')}")
+        out.append(f"  read at {self.read_at}")
+        return out
+
+
+def wait_for_key(stdscr, interval):
+    """interval 초까지 키 입력을 기다린다. 눌린 키 코드 또는 -1."""
+    stdscr.timeout(max(1, int(interval * 1000)))
+    return stdscr.getch()
 
 
 def get_temperatures():
@@ -466,7 +825,7 @@ def format_roam_beacon_line(roam_display, mwlan_log, width):
     return clip(f"{beacon_text}  {roam_text}", max(width, 0))
 
 
-def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, ping_log_path=None, ip_gw=None, irq_tracker=None, start_time=None):
+def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, ping_log_path=None, ip_gw=None, irq_tracker=None, start_time=None, upstream=None, detail=None, now=None):
     """Compact 모드: 최소 라인으로 핵심 WiFi 상태 표시"""
     stdscr.clear()
     max_y, max_x = stdscr.getmaxyx()
@@ -607,6 +966,14 @@ def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, p
             f"  err:{t.prev_eth_err} +{t.delta_eth_err}/s")
         y += 1
 
+    # 업스트림 진단 (#577): 유선 RX → 브리지 p2w → 무선 qdisc → FW TX
+    if upstream:
+        safe_addstr(y, 1, sep)
+        y += 1
+        for i, line in enumerate(upstream.lines(time.monotonic() if now is None else now)):
+            safe_addstr(y, 1, line, curses.A_BOLD if i == 0 else 0)
+            y += 1
+
     safe_addstr(y, 1, sep)
     y += 1
 
@@ -629,6 +996,16 @@ def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, p
 
     safe_addstr(y, 1, sep)
     y += 1
+
+    # 장애 상세가 열려 있으면 Summary/Ping 자리에 표시
+    if detail and detail.open:
+        for i, line in enumerate(detail.lines()):
+            if y >= max_y - 1:
+                break
+            safe_addstr(y, 1, line, curses.A_BOLD if i == 0 else 0)
+            y += 1
+        stdscr.refresh()
+        return
 
     # summary.log 최근 5줄
     safe_addstr(y, 1, "[Summary Log]", curses.A_BOLD)
@@ -742,6 +1119,8 @@ def main(stdscr, file_path):
     ping_log_path = None
     _cached_ip_gw = None
     irq_tracker = None
+    upstream = None
+    detail = None
     _start_time = time.time()
     if COMPACT_MODE:
         iface = "mlan0"
@@ -760,12 +1139,14 @@ def main(stdscr, file_path):
         bus_type = conf.get("global", {}).get("BUS_TYPE", "sdio")
         board_type = conf.get("global", {}).get("BOARD_TYPE", "imx93")
         irq_tracker = InterruptTracker(bus_type, board_type, interval=INTERVAL)
+        if iface.startswith("mlan"):
+            upstream = UpstreamMonitor(iface, wired_peer_iface(conf))
+            detail = DetailPanel(iface)
 
     while RUNNING:
         try:
-            data = load_json(file_path)
-
             if COMPACT_MODE:
+                data, json_mtime = load_json_stamped(file_path)
                 wpa_tracker.update()
                 if irq_tracker:
                     irq_tracker.update()
@@ -773,11 +1154,24 @@ def main(stdscr, file_path):
                 if isinstance(data, dict):
                     ap = data.get("link", {}).get("address")
                 roam_tracker.check(ap)
-                draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, SUMMARY_PATH, ping_log_path, _cached_ip_gw, irq_tracker, _start_time)
+                now = time.monotonic()
+                if upstream:
+                    upstream.sample(now, time.time(), get_moal_bridge_stats(),
+                                    read_qdisc(upstream.wlan), read_iface_rx(upstream.peer),
+                                    data.get("mwlan_log") if isinstance(data, dict) else None,
+                                    json_mtime)
+                if detail:
+                    detail.refresh(now, datetime.now().strftime("%H:%M:%S"))
+                draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, SUMMARY_PATH, ping_log_path, _cached_ip_gw, irq_tracker, _start_time,
+                                    upstream=upstream, detail=detail, now=now)
+                # sleep 대신 키 대기: d 로 장애 상세를 여닫는다. 키가 없으면 INTERVAL 그대로.
+                key = wait_for_key(stdscr, INTERVAL)
+                if detail and key in DETAIL_KEYS:
+                    detail.toggle()
             else:
+                data = load_json(file_path)
                 draw_screen(stdscr, data)
-
-            time.sleep(INTERVAL)
+                time.sleep(INTERVAL)
 
         except KeyboardInterrupt:
             RUNNING = False

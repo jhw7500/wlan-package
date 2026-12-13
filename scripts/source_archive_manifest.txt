@@ -286,6 +286,7 @@ dist/wlan/usr/local/logger/tests/test_staged_scan.py
 dist/wlan/usr/local/logger/tests/test_stat_logger_ap_totals.py
 dist/wlan/usr/local/logger/tests/test_supplicant_state.py
 dist/wlan/usr/local/logger/tests/test_wifi_link_monitor_beacons.py
+dist/wlan/usr/local/logger/tests/test_wifi_link_monitor_upstream.py
 dist/wlan/usr/local/logger/tests/test_wifi_snmp_logging.py
 dist/wlan/usr/local/logger/tests/test_wifi_snmp_pp.py
 dist/wlan/usr/local/logger/tests/test_wpa_event_tracker.py
@@ -386,6 +387,7 @@ dist/wlan/usr/local/scripts/tests/test_wifi_log_extract.py
 dist/wlan/usr/local/scripts/tests/test_wifi_log_scope.py
 dist/wlan/usr/local/scripts/tests/test_wifi_logger_control.py
 dist/wlan/usr/local/scripts/tests/test_wifi_manager_supplicant_owner.py
+dist/wlan/usr/local/scripts/tests/test_wifi_mon_cli.py
 dist/wlan/usr/local/scripts/tests/test_wifi_raw_commit.py
 dist/wlan/usr/local/scripts/tests/test_wifi_sniff_netmon_band.py
 dist/wlan/usr/local/scripts/tests/test_wifi_snmp_trap.py
