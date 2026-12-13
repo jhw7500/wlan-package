@@ -9,9 +9,15 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-sys.modules.setdefault("curses", MagicMock())
+_curses = sys.modules.setdefault("curses", MagicMock())
+if isinstance(_curses, MagicMock):
+    # 스텁에는 한 번만 고정한다. monkeypatch 로 넣었다 되돌리면 pytest 9.2 의 undo 가 MagicMock
+    # 속성을 지워, 같은 스텁을 쓰는 다음 테스트에서 KEY_RESIZE 가 사라진다.
+    _curses.KEY_RESIZE = 410
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import wifi_link_monitor as monitor  # noqa: E402
+
+KEY_RESIZE = monitor.curses.KEY_RESIZE  # 스텁이면 410, 진짜 curses 면 그 값
 
 
 TC_BOARD = (
@@ -510,7 +516,6 @@ def _run_main(monkeypatch, tmp_path, keys, rows=60):
     monkeypatch.setattr(monitor, "is_service_active", lambda _n: False)
     monkeypatch.setattr(monitor, "get_ip_and_gw", lambda _i: ("-", "-"))
     monkeypatch.setattr(monitor, "safe_end_curses", lambda: None)
-    monkeypatch.setattr(monitor.curses, "KEY_RESIZE", 410)
     monkeypatch.setattr(monitor, "read_qdisc",
                         lambda i: calls.qdisc.append(i) or {"dropped": 0, "backlog_pkts": 0})
     monkeypatch.setattr(monitor, "read_iface_rx", lambda _i: (1, 1))
@@ -566,7 +571,7 @@ def test_main_loop_d_on_too_small_terminal_never_reads_debug(monkeypatch, tmp_pa
 
 
 def test_main_loop_redraws_on_resize_without_resampling(monkeypatch, tmp_path):
-    screen, calls = _run_main(monkeypatch, tmp_path, [410, ord("x"), None])
+    screen, calls = _run_main(monkeypatch, tmp_path, [KEY_RESIZE, ord("x"), None])
     texts = [text for _y, text in screen.lines]
     assert calls.qdisc == ["mlan0"] and calls.moal == [1] and calls.debug == []
     assert sum(t.startswith("[Upstream eth0 -> mlan0]") for t in texts) == 2  # 처음 + 크기 변경
