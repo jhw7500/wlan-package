@@ -12,6 +12,11 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 80×24 처럼 작은 터미널에서는 열린 상세가 위로 올라와 Scan·Roam 줄과 `[Upstream]` 끝부분을 덮는다. 링크·보드 줄까지 덮어야 하면 `terminal too small` 한 줄만 보이고 debug 를 읽지 않는다. Summary 를 놓을 자리가 없으면 필요한 행 수를 적은 한 줄로 접는다. `d` 외의 키는 갱신 주기를 당기지 않고, 브리지 통계는 한 주기에 한 번만 읽는다.
   - `wifi <iface> mon c help` 는 curses·장치 조회 없이 한국어 현장 매뉴얼(화면 순서, 단위와 누적·초당·현재값 구분, 최근 드롭 읽는 법, 카운터를 세는 곳, 장애 판독 예시 4개)을 출력하고 0 으로 끝난다. 기존 `mon`·`mon c [interval]` 호출과 갱신 주기 인자는 그대로다.
   - 실보드 180초 비교(CPU, 수신 UDP 손실, qdisc 드롭)는 아직 하지 않았다.
+- **운용 채널의 survey `[in use]` 행이 빠졌을 때 다른 채널 값을 현재 채널 값처럼 보이지 않고, 주기 bgscan 이 그 행을 지우지 않게 한다**(#580, SemVer patch)
+  - moal 은 마지막 스캔 표에 운용 채널이 있을 때만 `[in use]` 행(연결 이후 누적 점유율)을 만든다. 실행 중 wpa 설정이 conf 파일과 갈라지면(`wifi connect --no-save` 등) bgscan 이 conf 의 `freq_list` 만 스캔해 매 주기 그 행을 지웠다. 그동안 link.json `survey_in_use` 가 비어 opcd Network 혼잡도가 UNKNOWN 으로 남았다.
+  - `wifi <iface> mon c` 의 ChUtil 과 SNMP noise 는 다른 채널 행으로 대체하지 않는다. 운용 채널 행이 없으면 ChUtil 은 `n/a` 와 사유를, SNMP noise 는 빈 값을 낸다.
+  - bgscan 은 연결 중이고 conf `freq_list` 가 있을 때 운용 주파수가 목록 밖이면 맨 앞에 더해 스캔하고, (주파수, 목록) 조합이 바뀔 때 한 번 warn 로그를 남긴다. 목록이 없는 전 대역 스캔은 그대로다.
+  - 설정이 갈라진 동안 bgscan 이 conf 의 SSID 로 스캔하는 점과 opcd 로그 문구(wlan-opc)는 아직 그대로다.
 
 ## 0.8.14 (2026-12-07)
 

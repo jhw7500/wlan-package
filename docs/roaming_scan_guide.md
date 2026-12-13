@@ -58,7 +58,7 @@ wifi_roam owner에서는 스캔 경로가 둘이다.
 
 | 경로 | 언제 | 무엇을 |
 |---|---|---|
-| **bgscan** (`wifi_bgscan.py`, iw backend) | 로밍 컨디션이 꺼져 있을 때 | `interval`마다 공통 `freq_list` 전 채널 |
+| **bgscan** (`wifi_bgscan.py`, iw backend) | 로밍 컨디션이 꺼져 있을 때 | `interval`마다 공통 `freq_list` 전 채널. 연결 중 운용 채널이 목록 밖이면 그 채널을 맨 앞에 더한다(#580) |
 | **roam 판정 scan** (`wifi_roam.py`) | 로밍 컨디션 진입 후에만 | 단일 freq=홈채널 우선, 다중 freq=전체 directed active |
 
 `wifi_logger_scan.py` 는 **스스로 스캔하지 않는다.** 커널 scan 완료 이벤트를 관찰해 `mlanutl getscantable` 결과를 `ap.log`에 기록한다. `ap.log`는 진단 기록이며 자동 로밍 후보 RSSI 판정에는 사용하지 않는다.
