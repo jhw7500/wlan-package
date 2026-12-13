@@ -922,28 +922,39 @@ def draw_compact_screen(stdscr, data, wpa_tracker, roam_tracker, summary_path, p
     y += 1
 
     # channel_info: 현재 연결 채널의 채널 점유율(busy/active) + noise (link.json)
-    # NXP moal의 survey active/busy time은 cca_scan_duration/cca_busy_duration(스캔 측정 구간,
-    # t_u16 ms)이라 부팅 누적이 아니라 "마지막 스캔 시점의 점유율"이다 → busy/active 자체가 순간값.
-    # 따라서 직전값 Δ 없이 비율을 그대로 쓴다. iw survey dump는 in-use(측정된) 채널에만
-    # cca_scan_duration을 채우므로, info.freq(int)→str 매칭 후 실패 시 그 채널을 fallback.
+    # NXP moal의 survey 는 마지막 스캔 표에서 나온다. 운용 채널 행([in use])은 연결 이후 누적이고
+    # 나머지 행은 그 채널을 스캔한 구간값이라, 어느 쪽이든 직전값 Δ 없이 busy/active 비율을 쓴다.
+    # 스캔 표에 운용 채널이 없으면 운용 채널 행이 다음 스캔까지 빠진다(#580). 그때 다른 채널 행으로
+    # 대체하면 그 채널의 오래된 값을 현재 채널 점유율처럼 보이므로, 운용 채널은 info.freq 와
+    # survey_in_use.freq 로만 찾고 없으면 같은 자리에 n/a 를 보인다.
     ch_info = data.get("channel_info") if isinstance(data, dict) else None
     if not isinstance(ch_info, dict):  # 손상/예상외 데이터(list 등)에서 .items() AttributeError 방어
         ch_info = {}
+
+    def _survey_row(row):
+        return isinstance(row, dict) and row.get("busy_time_ms") is not None
+
     ch_disp_freq = str(freq) if freq not in (None, "-") else None
     ch_cur = ch_info.get(ch_disp_freq) if ch_disp_freq else None
-    if not (isinstance(ch_cur, dict) and ch_cur.get("busy_time_ms") is not None):
+    if not _survey_row(ch_cur):
         ch_cur = None
-        for _cf, _cv in ch_info.items():
-            if isinstance(_cv, dict) and _cv.get("busy_time_ms") is not None:
-                ch_disp_freq, ch_cur = _cf, _cv
-                break
-    if isinstance(ch_cur, dict) and ch_cur.get("busy_time_ms") is not None:
+        in_use = data.get("survey_in_use") if isinstance(data, dict) else None
+        in_use_freq = in_use.get("freq") if isinstance(in_use, dict) else None
+        if in_use_freq is not None and _survey_row(ch_info.get(str(in_use_freq))):
+            ch_disp_freq, ch_cur = str(in_use_freq), ch_info[str(in_use_freq)]
+    if ch_cur is not None:
         _busy = ch_cur.get("busy_time_ms", 0)
         _act = ch_cur.get("active_time_ms", 0) or 0
         _noise = ch_cur.get("noise")
         _noise_s = f"{_noise}dBm" if isinstance(_noise, int) else "-"  # noise 없으면 'noise -dBm' 대신 '-'
         _util = f"{min(_busy / _act * 100, 100):.0f}%" if _act else "-"
         safe_addstr(y, 1, f"ChUtil: @{ch_disp_freq}MHz busy {_util}  noise {_noise_s}")
+        y += 1
+    elif any(_survey_row(row) for row in ch_info.values()):
+        if ch_disp_freq:
+            safe_addstr(y, 1, f"ChUtil: @{ch_disp_freq}MHz n/a  (current channel not in last scan survey)")
+        else:
+            safe_addstr(y, 1, "ChUtil: n/a  (current channel unknown)")
         y += 1
 
     # 온도 + CPU/MEM

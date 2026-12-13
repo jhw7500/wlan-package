@@ -154,19 +154,17 @@ def m_noise(d):
     chans = d.get("channel_info", {})
     if not isinstance(chans, dict):
         return None
-    freq = _first_int(info.get("freq"))
-    if freq is not None:
+    # 운용 채널 행만 쓴다(#580). info.freq 로 못 찾으면(iw info 일시 실패 등) 운용 채널 행이
+    # 있을 때만 생기는 survey_in_use.freq 로 찾는다. moal 은 survey 의 모든 행에 noise 를 채우고,
+    # 스캔 표에 운용 채널이 없으면 다른 채널 행만 남으므로 남은 행으로 대체하지 않는다.
+    in_use = d.get("survey_in_use")
+    for raw in (info.get("freq"), in_use.get("freq") if isinstance(in_use, dict) else None):
+        freq = _first_int(raw)
+        if freq is None:
+            continue
         entry = chans.get(str(freq))
         if isinstance(entry, dict) and "noise" in entry:
             return _first_int(entry.get("noise"))
-    # info.freq 매칭 실패 시(iw info 일시 실패 등). survey 는 보통 모든 채널 항목을
-    # 만들지만 noise 는 측정된 in-use 채널에만 있다 → noise 보유 항목이 정확히 1개면
-    # 그것을 쓴다(wifi_link_monitor.py:520-525 와 동일 정책). 단순 len(chans)==1 은
-    # 다채널 survey 에서 거의 성립 안 해 폴백이 죽으므로 쓰지 않는다.
-    candidates = [v for v in chans.values()
-                  if isinstance(v, dict) and v.get("noise") is not None]
-    if len(candidates) == 1:
-        return _first_int(candidates[0].get("noise"))
     return None
 
 

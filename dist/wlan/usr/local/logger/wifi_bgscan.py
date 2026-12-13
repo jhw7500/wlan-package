@@ -40,6 +40,8 @@ _WPA_CLI_WARNED = False   # wpa_cli 부재 로그 1회 제한 플래그
 _WILDCARD_PROBE_WARNED = False   # ssid_filter=false+extra_ssids 와일드카드 probe 가정 경고 1회 제한
 _FREQ_FILTER_DEPRECATED_WARNED = False  # common freq 정책과 충돌하는 false 경고 1회
 _IW_PASSIVE_FORCED_ACTIVE_WARNED = False  # iw periodic passive safety override 경고 1회
+_LAST_WPA_FREQ = None  # 마지막 is_wpa_connected 가 COMPLETED 로 본 운용 주파수(MHz 문자열)
+_OPERATING_FREQ_WARNED_FOR = None  # 운용 주파수를 conf 목록에 더한 경고는 (주파수, 목록) 조합이 바뀔 때 1회
 
 
 class BgscanConfigError(RuntimeError):
@@ -71,7 +73,10 @@ def is_wpa_running(interface="mlan0"):
 
 def is_wpa_connected(interface="mlan0"):
     """wpa_state==COMPLETED(연결 완료)인지. 미연결(스캔/인증/assoc 중)이면 False.
-    wpa_cli 부재/오류는 로그로 가시화 — silent False면 bgscan이 영영 skip돼도 진단 불가."""
+    wpa_cli 부재/오류는 로그로 가시화 — silent False면 bgscan이 영영 skip돼도 진단 불가.
+    연결이면 같은 출력의 freq= 를 _LAST_WPA_FREQ 에 남긴다(스캔 목록에 운용 채널을 넣는 데 쓴다, #580)."""
+    global _LAST_WPA_FREQ
+    _LAST_WPA_FREQ = None
     try:
         result = subprocess.run(
             ["wpa_cli", "-i", interface, "status"],
@@ -80,9 +85,17 @@ def is_wpa_connected(interface="mlan0"):
         if result.returncode != 0:
             logger.message("err", f"[{interface}] wpa_cli status exited {result.returncode} - treating as disconnected", _EXTRA_())
             return False
+        state = None
+        freq = None
         for line in result.stdout.splitlines():
-            if line.startswith("wpa_state="):
-                return line.split("=", 1)[1].strip() == "COMPLETED"
+            if state is None and line.startswith("wpa_state="):
+                state = line.split("=", 1)[1].strip()
+            elif freq is None and line.startswith("freq="):
+                freq = line.split("=", 1)[1].strip()
+        if state is not None:
+            if state == "COMPLETED" and freq and re.fullmatch(r"[0-9]+", freq) and int(freq) > 0:
+                _LAST_WPA_FREQ = str(int(freq))
+            return state == "COMPLETED"
         # exit 0인데 wpa_state= 라인 부재(소켓 오류 등) — silent False 방지 위해 로그
         logger.message("err", f"[{interface}] wpa_state not found in wpa_cli output - treating as disconnected", _EXTRA_())
     except FileNotFoundError:
@@ -375,9 +388,11 @@ def run_scan_command(cmd, backend):
     return True
 
 
-def build_scan_request(conf_path, backend, boot_policy=None):
-    """reload 가능한 scan 파라미터로 고정 backend의 다음 요청을 구성한다."""
-    global _WILDCARD_PROBE_WARNED, _FREQ_FILTER_DEPRECATED_WARNED
+def build_scan_request(conf_path, backend, boot_policy=None, operating_freq=None):
+    """reload 가능한 scan 파라미터로 고정 backend의 다음 요청을 구성한다.
+
+    operating_freq: 연결 중인 운용 주파수(MHz 문자열). conf 목록이 있고 그 안에 없으면 맨 앞에 더한다."""
+    global _WILDCARD_PROBE_WARNED, _FREQ_FILTER_DEPRECATED_WARNED, _OPERATING_FREQ_WARNED_FOR
 
     ssid, network_ssids, freqs, wpa_interval = parse_wpa_supplicant_conf(conf_path)
     (
@@ -403,6 +418,21 @@ def build_scan_request(conf_path, backend, boot_policy=None):
             )
             _FREQ_FILTER_DEPRECATED_WARNED = True
         freq_filter = True
+
+    # #580: moal survey 는 마지막 스캔 표에 운용 채널이 있을 때만 [in use] 행(연결 이후 누적 점유율)을 만든다.
+    # 실행 중 설정이 conf 파일과 갈라지면(wifi connect --no-save 등) conf 목록만 스캔해 매 주기 그 행을 지우므로,
+    # 운용 주파수를 맨 앞에 더한다. 목록이 비면 전 대역 스캔이라 이미 포함되므로 손대지 않는다.
+    if freqs and operating_freq and operating_freq not in freqs:
+        freqs = [operating_freq] + list(freqs)
+        warn_key = (operating_freq, tuple(freqs))
+        if _OPERATING_FREQ_WARNED_FOR != warn_key:
+            logger.message(
+                "warn",
+                f"[{IFACE}] operating freq {operating_freq} is not in conf freq_list; "
+                "scanning it too so the survey [in use] row stays (running wpa config differs from conf file?)",
+                _EXTRA_(),
+            )
+            _OPERATING_FREQ_WARNED_FOR = warn_key
 
     try:
         conf_extras = validate_ssid_list(network_ssids[1:], base_ssid=ssid)
@@ -520,7 +550,7 @@ def periodic_scan(conf_path, backend, boot_policy):
             # (런타임 변경 반영). 재로드 실패 시 직전 cmd/interval 유지.
             try:
                 cmd, interval, emit_roam_hint = build_scan_request(
-                    conf_path, backend, boot_policy=boot_policy
+                    conf_path, backend, boot_policy=boot_policy, operating_freq=_LAST_WPA_FREQ
                 )
             except Exception as e:
                 logger.message("err", f"[{IFACE}] bgscan config reload failed (keep last): {e}", _EXTRA_())

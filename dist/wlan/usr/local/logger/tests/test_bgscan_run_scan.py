@@ -416,3 +416,121 @@ def test_periodic_scan_lock_contention_defers_full_interval_without_subprocess(
 
     assert run.call_count == 0, "contention must not issue a scan subprocess"
     assert calls == ["connected"], "the +1s loop must be deferred until interval"
+
+
+# #580: moal survey 는 마지막 스캔 표에 운용 채널이 있을 때만 [in use] 행을 만든다. 연결 중이면 운용 주파수를
+# conf 목록에 더해, 실행 설정이 conf 와 갈라져도 bgscan 이 그 행을 지우지 않게 한다.
+def _freq_args(cmd):
+    if cmd[0] == "iw":
+        return cmd[cmd.index("freq") + 1 : cmd.index("ssid")] if "freq" in cmd else []
+    freq = [part for part in cmd if part.startswith("freq=")]
+    return freq[0][len("freq="):].split(",") if freq else []
+
+
+@pytest.mark.parametrize("backend", ["iw", "wpa_cli"])
+def test_operating_freq_outside_conf_list_is_scanned_first(tmp_path, monkeypatch, backend):
+    conf = _write_runtime_config(tmp_path, monkeypatch)
+
+    cmd, _, _ = wifi_bgscan.build_scan_request(conf, backend, operating_freq="5240")
+
+    assert _freq_args(cmd) == ["5240", "5180", "5200"]
+
+
+@pytest.mark.parametrize("backend", ["iw", "wpa_cli"])
+def test_operating_freq_inside_conf_list_keeps_the_list(tmp_path, monkeypatch, backend):
+    conf = _write_runtime_config(tmp_path, monkeypatch)
+
+    cmd, _, _ = wifi_bgscan.build_scan_request(conf, backend, operating_freq="5200")
+
+    assert _freq_args(cmd) == ["5180", "5200"]
+
+
+@pytest.mark.parametrize("backend", ["iw", "wpa_cli"])
+def test_operating_freq_does_not_narrow_an_all_band_scan(tmp_path, monkeypatch, backend):
+    conf = _write_runtime_config(tmp_path, monkeypatch)
+    Path(conf).write_text('network={\n    ssid="Base"\n}\n')
+
+    cmd, _, _ = wifi_bgscan.build_scan_request(conf, backend, operating_freq="5240")
+
+    assert _freq_args(cmd) == []
+
+
+def test_is_wpa_connected_records_operating_freq_only_when_completed(monkeypatch):
+    monkeypatch.setattr(wifi_bgscan, "_LAST_WPA_FREQ", None)
+    with patch.object(wifi_bgscan.subprocess, "run",
+                      return_value=_Run(0, "freq=5240\nssid=Live\nwpa_state=COMPLETED\n")):
+        assert wifi_bgscan.is_wpa_connected("mlan0") is True
+    assert wifi_bgscan._LAST_WPA_FREQ == "5240"
+
+    with patch.object(wifi_bgscan.subprocess, "run",
+                      return_value=_Run(0, "freq=5240\nwpa_state=SCANNING\n")):
+        assert wifi_bgscan.is_wpa_connected("mlan0") is False
+    assert wifi_bgscan._LAST_WPA_FREQ is None
+
+
+def test_periodic_scan_passes_the_connected_freq_to_the_request(tmp_path, monkeypatch):
+    conf = _write_runtime_config(tmp_path, monkeypatch)
+    built = []
+
+    @contextmanager
+    def denied_lock(*_args, **_kwargs):
+        yield False
+
+    def connected(_iface):
+        wifi_bgscan._LAST_WPA_FREQ = "5240"
+        return True
+
+    def build(*_args, **kwargs):
+        built.append(kwargs.get("operating_freq"))
+        return ["iw", "mlan0", "scan"], 60, False
+
+    monkeypatch.setattr(wifi_bgscan, "_LAST_WPA_FREQ", None)
+    monkeypatch.setattr(wifi_bgscan, "scan_transition_lock", denied_lock)
+    monkeypatch.setattr(wifi_bgscan.os.path, "exists", lambda _path: True)
+    monkeypatch.setattr(wifi_bgscan, "is_wpa_running", lambda _iface: True)
+    monkeypatch.setattr(wifi_bgscan, "is_wpa_connected", connected)
+    monkeypatch.setattr(wifi_bgscan, "get_flag", lambda: False)
+    monkeypatch.setattr(wifi_bgscan, "build_scan_request", build)
+    monkeypatch.setattr(wifi_bgscan, "run_scan_command", MagicMock(return_value=True))
+    now = iter((0, 61, 61, 62))
+    last_now = 62
+
+    def fake_time():
+        nonlocal last_now
+        try:
+            last_now = next(now)
+        except StopIteration:
+            pass
+        return last_now
+
+    monkeypatch.setattr(wifi_bgscan.time, "time", fake_time)
+    sleep_calls = 0
+
+    def fake_sleep(_seconds):
+        nonlocal sleep_calls
+        sleep_calls += 1
+        if sleep_calls == 3:
+            raise RuntimeError("stop periodic loop")
+
+    monkeypatch.setattr(wifi_bgscan.time, "sleep", fake_sleep)
+
+    with pytest.raises(RuntimeError, match="stop periodic loop"):
+        wifi_bgscan.periodic_scan(conf, "iw", {})
+
+    assert built == [None, "5240"], "the start-up build has no link; the cycle build uses the recorded freq"
+
+
+def test_operating_freq_warning_repeats_only_when_the_combination_changes(tmp_path, monkeypatch):
+    conf = _write_runtime_config(tmp_path, monkeypatch)
+    log = MagicMock()
+    monkeypatch.setattr(wifi_bgscan, "logger", log)
+    monkeypatch.setattr(wifi_bgscan, "_OPERATING_FREQ_WARNED_FOR", None)
+
+    def warns():
+        return sum(1 for c in log.message.call_args_list
+                   if c.args[0] == "warn" and "operating freq" in c.args[1])
+
+    for freq in ("5240", "5240", "5500", "5500"):
+        wifi_bgscan.build_scan_request(conf, "iw", operating_freq=freq)
+
+    assert warns() == 2
