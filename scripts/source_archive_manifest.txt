@@ -288,6 +288,7 @@ dist/wlan/usr/local/logger/tests/test_supplicant_state.py
 dist/wlan/usr/local/logger/tests/test_wifi_link_monitor_beacons.py
 dist/wlan/usr/local/logger/tests/test_wifi_link_monitor_upstream.py
 dist/wlan/usr/local/logger/tests/test_wifi_snmp_logging.py
+dist/wlan/usr/local/logger/tests/test_wifi_snmp_noise.py
 dist/wlan/usr/local/logger/tests/test_wifi_snmp_pp.py
 dist/wlan/usr/local/logger/tests/test_wpa_event_tracker.py
 dist/wlan/usr/local/logger/usb_print.py

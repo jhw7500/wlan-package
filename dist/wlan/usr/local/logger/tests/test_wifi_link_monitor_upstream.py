@@ -625,3 +625,42 @@ def test_wait_for_key_without_wanted_keys_only_times_out():
     screen = _KeyScreen([ord("d"), -1])
     assert monitor.wait_for_key(screen, 1.0, wanted=(), clock=_clock(0.0, 0.0, 0.2)) == -1
     assert screen.timeouts == [1000, 800]
+
+
+# ChUtil 은 운용 채널 행만 쓴다(#580). 스캔 표에 운용 채널이 없으면 다른 채널 행으로 대체하지 않는다.
+_ROW_5180 = {"noise": -95, "active_time_ms": 50, "busy_time_ms": 50}
+_ROW_5240 = {"noise": -96, "active_time_ms": 100, "busy_time_ms": 25}
+
+
+def _chutil_row(monkeypatch, data):
+    _quiet_collectors(monkeypatch)
+    screen = _Screen()
+    _draw(screen, data=data)
+    rows = [text for text in screen.final_rows().values() if text.startswith("ChUtil:")]
+    assert len(rows) == 1, screen.final_rows()
+    return rows[0]
+
+
+def test_chutil_does_not_borrow_another_channel_row(monkeypatch):
+    # 보드 실측 꼴: 5240 연결 중 survey 에 5500 한 행만 남고 survey_in_use 가 없다
+    data = {"info": {"freq": 5240},
+            "channel_info": {"5500": {"noise": -92, "active_time_ms": 146, "busy_time_ms": 0}}}
+    assert _chutil_row(monkeypatch, data) == \
+        "ChUtil: @5240MHz n/a  (current channel not in last scan survey)"
+
+
+def test_chutil_matches_operating_channel_among_many_rows(monkeypatch):
+    data = {"info": {"freq": 5240}, "channel_info": {"5180": _ROW_5180, "5240": _ROW_5240}}
+    assert _chutil_row(monkeypatch, data) == "ChUtil: @5240MHz busy 25%  noise -96dBm"
+
+
+def test_chutil_uses_survey_in_use_when_info_freq_is_missing(monkeypatch):
+    data = {"info": {}, "channel_info": {"5180": _ROW_5180, "5240": _ROW_5240},
+            "survey_in_use": {"freq": 5240, "active_time_ms": 100, "busy_time_ms": 25, "mono_ms": 1}}
+    assert _chutil_row(monkeypatch, data) == "ChUtil: @5240MHz busy 25%  noise -96dBm"
+
+
+def test_chutil_without_operating_channel_hint_is_not_the_first_row(monkeypatch):
+    # 첫 행(5180)에 값이 있어도 운용 채널을 알 수 없으면 그 행을 쓰지 않는다
+    data = {"info": {}, "channel_info": {"5180": _ROW_5180, "5240": _ROW_5240}}
+    assert _chutil_row(monkeypatch, data) == "ChUtil: n/a  (current channel unknown)"
