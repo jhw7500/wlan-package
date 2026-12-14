@@ -245,5 +245,133 @@ exit 77
                 self.assertFalse((root / "release").exists())
 
 
+class ReleaseGateRunsAfterStaging(unittest.TestCase):
+    """#573: 이전 개발 빌드가 없는 새 클론에서 --release 가 돌려면, pre 게이트가 불릴 때
+    게이트 2/4(payload manifest)와 3/4(자체 시험 픽스처)가 읽는 산출물이 이번 빌드로
+    이미 스테이징돼 있어야 한다. 스테이징 디렉터리가 없는 임시 루트에서 확인한다."""
+
+    BRIDGE_PREFIX = "usr/local/wlan-bridge/"
+    GATE_STUB = r'''#!/bin/sh
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+[ "$1" = pre ] || exit 80
+missing=0
+while IFS= read -r rel; do
+    if [ ! -f "$root/dist/wlan/$rel" ] || [ -L "$root/dist/wlan/$rel" ]; then
+        printf 'TEST: missing at pre gate: %s\n' "$rel"
+        missing=1
+    fi
+done < "$root/required.txt"
+[ "$missing" -eq 0 ] && printf 'TEST: staged artifacts ready at pre gate\n'
+exit 77
+'''
+
+    @staticmethod
+    def _bridge_payload():
+        manifest = (REPO / "dist/wlan/DEBIAN/payload-manifest.txt").read_text(encoding="utf-8")
+        return [line.strip() for line in manifest.splitlines()
+                if line.strip().startswith(ReleaseGateRunsAfterStaging.BRIDGE_PREFIX)]
+
+    @staticmethod
+    def _self_test_runtime_binaries():
+        """게이트 3/4 의 make_tree 가 dist/wlan 에서 직접 복사하는 실행 파일 목록."""
+        text = (REPO / "scripts/validate_release_test.sh").read_text(encoding="utf-8")
+        pattern = r"for rel in \\\n((?:[ \t]+[\w./@-]+ \\\n)*[ \t]+[\w./@-]+); do"
+        for block in re.finditer(pattern, text):
+            names = block.group(1).replace("\\", " ").split()
+            if "usr/local/opc/bin/opcd" in names:
+                return names
+        raise AssertionError("gate self-test runtime binary list not found")
+
+    def _make_tree(self, root, bridge):
+        lib = root / "dist/wlan/opt/ftpcmd/lib"
+        lib.mkdir(parents=True)
+        for name in ("Makefile", "ftpcmd_start_log.c"):
+            shutil.copy2(REPO / "dist/wlan/opt/ftpcmd/lib" / name, lib / name)
+        shutil.copy2(REPO / "build.sh", root / "build.sh")
+        thermal = root / "dist/wlan/usr/local/scripts/wifi_thermal_state_update.sh"
+        thermal.parent.mkdir(parents=True)
+        thermal.write_text("#!/bin/sh\n")
+        if bridge:
+            for rel in self._bridge_payload():
+                sub = rel[len(self.BRIDGE_PREFIX):]
+                if sub == "scripts/wifi_thermal_state_update.sh":
+                    continue  # build.sh 가 dist/wlan/usr/local/scripts 에서 복사한다.
+                dest = root / "wlan-bridge" / sub
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(sub + "\n")
+            wbridge = root / "wlan-bridge/wbridge"
+            (wbridge / "Makefile").write_text(
+                ".PHONY: clean release\nclean:\n\trm -rf release debug\n"
+                "release:\n\tmkdir -p release && touch release/wbridge release/wbridge-tpacket\n")
+            cross = wbridge / "make-for-imx93"
+            cross.write_text('#!/bin/sh\nset -e\nmkdir -p "$1"\n'
+                             ': > "$1/wbridge${BOARD_SUFFIX}"\n'
+                             ': > "$1/wbridge-tpacket${BOARD_SUFFIX}"\n')
+            cross.chmod(0o755)
+        opc = root / "wlan-opc"
+        (opc / "opcd").mkdir(parents=True)
+        (opc / "opcd/opcd.service").write_text("[Unit]\n")
+        (opc / "Makefile").write_text(
+            ".PHONY: clean native arm64\nclean:\n\trm -rf build\n"
+            "native arm64:\n\tmkdir -p build/$@/opcd build/$@/vhlctl\n"
+            "\ttouch build/$@/opcd/opcd build/$@/vhlctl/vhlctl\n")
+        vhld = root / "dist/wlan/usr/local/vhl_daemon"
+        vhld.mkdir(parents=True)
+        (vhld / "Makefile").write_text(
+            ".PHONY: clean release cross\nclean:\n\trm -f vhld\nrelease cross:\n\ttouch vhld\n")
+        scripts = root / "scripts"
+        scripts.mkdir()
+        gate = scripts / "validate_release.sh"
+        gate.write_text(self.GATE_STUB)
+        gate.chmod(0o755)
+
+    def test_pre_gate_sees_this_builds_staged_artifacts(self):
+        binaries = self._self_test_runtime_binaries()
+        self.assertTrue(any(name.endswith("wbridge_imx93") for name in binaries), binaries)
+        bridge_payload = self._bridge_payload()
+        self.assertTrue(bridge_payload)
+        cases = (
+            ("x86_64", True),     # 공식 빌드: cross 호스트, bridge 포함
+            # 네이티브: wbridge 는 접미사 없는 이름으로 스테이징된다. 실제 3/4 는 여기서도
+            # wbridge_imx93 을 요구해 멈추며, 그 결함은 #573 범위 밖이다(CHANGELOG #573).
+            ("aarch64", True),
+            ("x86_64", False),    # wlan-bridge 서브모듈 없음: bridge 없는 패키지
+        )
+        for arch, bridge in cases:
+            with self.subTest(arch=arch, bridge=bridge), tempfile.TemporaryDirectory() as scratch:
+                root = Path(scratch)
+                self._make_tree(root, bridge)
+                required = []
+                for name in binaries:
+                    if name.startswith(self.BRIDGE_PREFIX):
+                        if not bridge:
+                            continue
+                        if arch == "aarch64":
+                            name = name.replace("_imx93", "")
+                    required.append(name)
+                if bridge:
+                    required += bridge_payload
+                (root / "required.txt").write_text("\n".join(required) + "\n")
+                stubs = root / "stubs"
+                stubs.mkdir()
+                uname = stubs / "uname"
+                uname.write_text("#!/bin/sh\nprintf '%s\\n' '" + arch + "'\n")
+                uname.chmod(0o755)
+                env = {key: value for key, value in os.environ.items()
+                       if key != "WLAN_PACKAGE_NO_BRIDGE"}
+                env.update({"PATH": str(stubs) + ":" + os.environ["PATH"],
+                            "CC": "cc", "CROSS_CC": "cc", "CPPFLAGS": "", "CFLAGS": "",
+                            "LDFLAGS": "", "LDLIBS": ""})
+                result = subprocess.run(
+                    ["bash", str(root / "build.sh"), "--release"], cwd=root, env=env,
+                    capture_output=True, text=True, timeout=30,
+                )
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 1, output)
+                self.assertNotIn("TEST: missing at pre gate", result.stdout, output)
+                self.assertIn("TEST: staged artifacts ready at pre gate", result.stdout, output)
+                self.assertFalse((root / "release").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

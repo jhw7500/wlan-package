@@ -5,13 +5,13 @@ usage() {
     cat <<'EOF'
 usage: ./build.sh [--release]
 
-  (기본)       개발 빌드. 빌드 직전 릴리스 게이트를 돌리지 않는다.
+  (기본)       개발 빌드. 패키징 직전 릴리스 게이트를 돌리지 않는다.
                산출물 자체를 검사하는 패키지 게이트와 소스 tarball 게이트는
                기본 빌드에서도 그대로 돈다.
-  --release    양산/릴리스 빌드. 위에 더해 빌드 직전 릴리스 게이트
-               (scripts/validate_release.sh pre)를 돌린다 — 설정 drift, schema,
-               단위/shell 회귀, 게이트 자체 테스트까지 전부. 최종 산출물은
-               이 모드로 만든다.
+  --release    양산/릴리스 빌드. 위에 더해 산출물을 모두 스테이징한 뒤 패키징
+               직전에 릴리스 게이트(scripts/validate_release.sh pre)를 돌린다 —
+               설정 drift, schema, 단위/shell 회귀, 게이트 자체 테스트까지 전부.
+               최종 산출물은 이 모드로 만든다.
   -h, --help   이 도움말.
 
 릴리스 모드를 환경변수가 아니라 플래그로 둔 이유: export 된 환경변수는 그 셸의
@@ -52,8 +52,8 @@ else
     unset WLAN_PACKAGE_NO_BRIDGE
 fi
 
-# The pre gate packages this generated helper in its runtime fixtures. Build
-# it first so the initial release does not require a previous development build.
+# The pre gate packages this generated helper in its runtime fixtures, like the
+# binaries staged below; the gate runs after all of them are staged (#573).
 # Keep it target-architecture-specific before either validation or staging.
 echo "Building FTP start logger..."
 FTPCMD_LOG_DIR="${BASEDIR}/dist/wlan/opt/ftpcmd/lib"
@@ -65,11 +65,7 @@ else
 fi
 
 
-if [ "${RELEASE_BUILD}" -eq 1 ]; then
-    # 오래 걸리는 cross-build 전에 설정 drift·schema·단위/shell 회귀를 먼저 차단한다.
-    bash "${BASEDIR}/scripts/validate_release.sh" pre \
-        || { echo "Error: pre-build release gate failed" >&2; exit 1; }
-else
+if [ "${RELEASE_BUILD}" -eq 0 ]; then
     dev_build_notice "릴리스 산출물은 ./build.sh --release 로 만드십시오."
 fi
 
@@ -270,6 +266,14 @@ if [ -f "${VHLD_DIR}/Makefile" ]; then
     echo "vhld build completed"
 else
     echo "Warning: vhld Makefile not found, skipping"
+fi
+
+if [ "${RELEASE_BUILD}" -eq 1 ]; then
+    # 게이트 2/4·3/4 는 위에서 스테이징한 wlan-bridge 파일과 실행 파일을 읽는다. 그래서
+    # 스테이징이 끝난 뒤, 패키징 전에 돌린다. 새 클론에서도 이전 개발 빌드 없이 돌고,
+    # 이전 빌드가 남긴 사본이 아니라 이번 빌드의 산출물을 검사한다(#573).
+    bash "${BASEDIR}/scripts/validate_release.sh" pre \
+        || { echo "Error: pre-package release gate failed" >&2; exit 1; }
 fi
 
 mkdir -p "${BASEDIR}/release"
