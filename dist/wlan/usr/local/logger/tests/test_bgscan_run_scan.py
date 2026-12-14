@@ -638,6 +638,81 @@ def test_connected_ssid_leaves_the_native_passive_scan_unchanged(tmp_path, monke
     assert "passive=1" in cmd
 
 
+def _live_ssid_warnings(log):
+    return [c.args[1] for c in log.message.call_args_list
+            if c.args[0] == "warn" and "connected SSID" in c.args[1]]
+
+
+def _no_base_config(tmp_path, monkeypatch):
+    conf = _write_runtime_config(tmp_path, monkeypatch)
+    Path(conf).write_text("freq_list=5180 5200\n")
+    return conf, None
+
+
+def _unfiltered_config(tmp_path, monkeypatch):
+    json_path = tmp_path / "wifi_init_conf.json"
+    json_path.write_text(json.dumps({"mlan0": {
+        "bgscan": {"ssid_filter": False, "passive": False},
+        "roaming": {"generate_network_blocks": True, "extra_ssids": []},
+    }}))
+    monkeypatch.setattr(wifi_bgscan, "WIFI_INIT_CONF_JSON", str(json_path))
+    conf = tmp_path / "wpa.conf"
+    conf.write_text('freq_list=5180 5200\nnetwork={\n    ssid="Base"\n}\n')
+    return str(conf), None
+
+
+_LIVE_WARNING_CASES = {
+    "active": lambda t, m: (_write_runtime_config(t, m), None),
+    "mode_b_unfiltered": lambda t, m: _write_mode_b_config(t, m, ssid_filter=False, extras=["Office"]),
+    "native_passive": lambda t, m: (_write_runtime_config(t, m, passive=True), None),
+    "unfiltered": _unfiltered_config,
+    "no_base_ssid": _no_base_config,
+}
+
+
+# #583 리뷰(Tribunal A-R1-001·Claude #1): 연결 SSID 경고가 probe 하지 않는 구성에서도 "probing it" 이라고 쓰면
+# hidden SSID 추적을 반대로 안내한다. 문구는 만든 명령이 실제로 그 SSID 를 probe 하는지와 같아야 한다.
+@pytest.mark.parametrize("backend,case,probed", [
+    ("iw", "active", True),
+    ("wpa_cli", "active", True),
+    ("iw", "mode_b_unfiltered", True),
+    ("wpa_cli", "mode_b_unfiltered", True),
+    ("iw", "native_passive", True),
+    ("wpa_cli", "native_passive", False),
+    ("iw", "unfiltered", False),
+    ("wpa_cli", "unfiltered", False),
+    ("iw", "no_base_ssid", False),
+    ("wpa_cli", "no_base_ssid", False),
+])
+def test_connected_ssid_warning_matches_the_built_command(tmp_path, monkeypatch, backend, case, probed):
+    conf, policy = _LIVE_WARNING_CASES[case](tmp_path, monkeypatch)
+    log = MagicMock()
+    monkeypatch.setattr(wifi_bgscan, "logger", log)
+    monkeypatch.setattr(wifi_bgscan, "_LIVE_SSID_WARNED_FOR", None)
+
+    cmd, _, _ = wifi_bgscan.build_scan_request(conf, backend, boot_policy=policy, live_ssid="Live")
+
+    assert ("Live" in _probe_args(cmd)) is probed
+    warnings = _live_ssid_warnings(log)
+    assert len(warnings) == 1, "a diverged connected SSID is reported either way"
+    assert ("probing it with the conf SSID" in warnings[0]) is probed
+    assert ("does not probe it" in warnings[0]) is not probed
+
+
+def test_connected_ssid_warning_repeats_only_when_the_probe_outcome_changes(tmp_path, monkeypatch):
+    log = MagicMock()
+    monkeypatch.setattr(wifi_bgscan, "logger", log)
+    monkeypatch.setattr(wifi_bgscan, "_LIVE_SSID_WARNED_FOR", None)
+
+    for passive in (True, True, False, False):
+        conf = _write_runtime_config(tmp_path, monkeypatch, passive=passive)
+        wifi_bgscan.build_scan_request(conf, "wpa_cli", live_ssid="Live")
+
+    warnings = _live_ssid_warnings(log)
+    assert len(warnings) == 2
+    assert "does not probe it" in warnings[0] and "probing it with the conf SSID" in warnings[1]
+
+
 def test_wpa_cli_scans_running_network_freqs_missing_from_conf_first(tmp_path, monkeypatch):
     conf = _write_runtime_config(tmp_path, monkeypatch)
 

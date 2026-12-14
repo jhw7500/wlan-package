@@ -22,11 +22,11 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 함께 들어오는 wlan-opc PR #225·#227(시험 Makefile·시험 코드), #231(주석·문서)은 동작을 바꾸지 않고, #228·#232·#233 은 CI 워크플로(`.github/`)만 바꾼다.
 - **테스트**: wlan-opc `opcd/tests/test_fault_probe.c` 가 진단 줄이 스캔 원인을 적고 "firmware" 를 담지 않는지 본다. `59f3572` 에서 `make check` 는 종료 코드 0 이다. 타겟 보드에서는 아직 시험하지 않았다.
 - **bgscan 이 실행 중 wpa 설정과 conf 파일이 갈라져도 연결 중인 네트워크를 스캔하고, conf 를 다시 읽지 못해도 지난 운용 주파수로 스캔하지 않는다**(#583, SemVer patch)
-  - 연결 SSID(`wpa_cli status` 의 `ssid=`)가 conf 의 기본 SSID·추가 SSID 에 없으면 기본 SSID 바로 뒤에 지정 probe 한다. 조건은 기본 SSID probe 와 같아서 `ssid_filter=false`(추가 SSID 없음)의 와일드카드 스캔과 wpa native owner 의 passive 스캔은 그대로다. (연결 SSID, conf 기본 SSID) 조합이 바뀔 때 한 번 warn 로그를 남긴다.
+  - 연결 SSID(`wpa_cli status` 의 `ssid=`)가 conf 의 기본 SSID·추가 SSID 에 없으면 기본 SSID 바로 뒤에 지정 probe 한다. 조건은 기본 SSID probe 와 같아서 `ssid_filter=false`(추가 SSID 없음)의 와일드카드 스캔과 wpa native owner 의 passive 스캔은 그대로다. (연결 SSID, conf 기본 SSID, probe 여부) 조합이 바뀔 때 한 번 warn 로그를 남기며, 문구는 만든 스캔 명령이 그 SSID 를 실제로 probe 하는지에 맞춘다.
   - wpa native owner(`roaming.enabled=false`)에서는 연결 network 의 실행 중 `freq_list` 가운데 conf 목록에 없는 주파수를 앞에 더한다. 그 owner 의 wpa_supplicant 는 실행 중 설정으로 후보를 고르기 때문이다. 이 때문에 스캔 주기마다 `wpa_cli get_network` 를 한 번 더 부른다. wifi_roam owner 는 로밍이 conf `freq_list` 채널의 후보만 받으므로 conf 목록과 운용 주파수(#580)를 그대로 쓴다.
   - conf 를 다시 읽지 못하면 직전 스캔 명령을 그대로 쓰지 않고, 마지막으로 읽은 conf 값에 현재 운용 주파수와 연결 SSID 를 붙여 다시 만든다. 시작한 뒤 한 번도 읽지 못했으면 지금처럼 스캔하지 않는다.
   - conf 와 실행 중 설정이 같으면 스캔 명령은 바뀌지 않는다. conf 작성기가 전역과 각 network 에 같은 `freq_list` 를 쓰기 때문이다.
-  - `dist/wlan/usr/local/logger/tests/test_bgscan_run_scan.py` 에 두 backend, 설정이 같을 때 같은 명령, `ssid_filter=false`, passive, 재로드 실패, status 해석 시험을 더했다. 타겟 보드에서는 아직 시험하지 않았다.
+  - `dist/wlan/usr/local/logger/tests/test_bgscan_run_scan.py` 에 두 backend, 설정이 같을 때 같은 명령, `ssid_filter=false`, passive, 재로드 실패, status 해석, warn 문구가 만든 명령과 맞는지 보는 시험을 더했다. 타겟 보드에서는 아직 시험하지 않았다.
 
 ## 0.8.14 (2026-12-07)
 

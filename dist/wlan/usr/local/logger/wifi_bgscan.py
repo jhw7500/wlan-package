@@ -45,7 +45,7 @@ _LAST_WPA_FREQ = None  # 마지막 is_wpa_connected 가 COMPLETED 로 본 운용
 _OPERATING_FREQ_WARNED_FOR = None  # 운용 주파수를 conf 목록에 더한 경고는 (주파수, 목록) 조합이 바뀔 때 1회
 _LAST_WPA_SSID = None  # 같은 status 의 ssid=(printf_encode 를 푼 SSID identity, #583)
 _LAST_WPA_NETWORK_ID = None  # 같은 status 의 id=(연결 중인 실행 network 번호 문자열, #583)
-_LIVE_SSID_WARNED_FOR = None  # 연결 SSID 가 conf SSID 에 없다는 경고는 (연결 SSID, conf 기본 SSID) 조합이 바뀔 때 1회
+_LIVE_SSID_WARNED_FOR = None  # 연결 SSID 가 conf SSID 에 없다는 경고는 (연결 SSID, conf 기본 SSID, probe 여부) 조합이 바뀔 때 1회
 _RUNNING_FREQS_WARNED_FOR = None  # 실행 중 freq_list 를 더한 경고는 (더한 주파수, 목록) 조합이 바뀔 때 1회
 _LAST_GOOD_CONF = None  # (conf 경로, 마지막 성공 parse 결과): 재로드 실패 때 현재 실행 값을 붙여 다시 만든다(#583)
 
@@ -293,6 +293,36 @@ def _live_probe(ssid, live_ssid, validated_extras):
     return [validate_ssid(live_ssid)]
 
 
+def _scan_cmd_probes(cmd, name):
+    """만든 스캔 명령이 name 을 directed probe 하는지 명령 자체에서 읽는다(#583).
+    iw 는 `ssid` 키워드 뒤 값이 모두 probe 대상이고, wpa_cli 는 `ssid <UTF-8 hex>` 쌍이다."""
+    if cmd[0] == "iw":
+        return "ssid" in cmd and name in cmd[cmd.index("ssid") + 1:]
+    target = name.encode("utf-8").hex()
+    return any(token == "ssid" and cmd[i + 1] == target for i, token in enumerate(cmd[:-1]))
+
+
+def _warn_unlisted_live_ssid(cmd, live_ssid, ssid):
+    """연결 SSID 가 conf 기본·추가 SSID 에 없다고 알린다(#583). 문구는 생성기 조건을 다시 적지 않고 만든 명령에서
+    고른다: wpa_cli passive, ssid_filter=false(Mode B extras 아님), conf 기본 SSID 없음에서는 probe 하지 않는다."""
+    global _LIVE_SSID_WARNED_FOR
+    probed = _scan_cmd_probes(cmd, live_ssid)
+    warn_key = (live_ssid, ssid, probed)
+    if _LIVE_SSID_WARNED_FOR == warn_key:
+        return
+    if probed:
+        detail = "probing it with the conf SSID"
+    else:
+        detail = "this scan config does not probe it (wpa_cli passive scan, ssid_filter=false or no conf SSID)"
+    logger.message(
+        "warn",
+        f"[{IFACE}] connected SSID {live_ssid!r} is not in conf SSIDs; {detail} "
+        "(running wpa config differs from conf file?)",
+        _EXTRA_(),
+    )
+    _LIVE_SSID_WARNED_FOR = warn_key
+
+
 def construct_iw_scan_cmd(ssid, configured_freqs, ssid_filter=True, freq_filter=True,
                           extra_ssids=None, passive=False, probe_base_on_unfiltered=False,
                           live_ssid=None):
@@ -489,7 +519,7 @@ def _build_scan_request_from_conf(parsed, backend, boot_policy, operating_freq, 
                                   running_freqs):
     """parse_wpa_supplicant_conf 결과와 현재 실행 값으로 다음 요청을 만든다(build_scan_request 참조)."""
     global _WILDCARD_PROBE_WARNED, _FREQ_FILTER_DEPRECATED_WARNED, _OPERATING_FREQ_WARNED_FOR
-    global _LIVE_SSID_WARNED_FOR, _RUNNING_FREQS_WARNED_FOR
+    global _RUNNING_FREQS_WARNED_FOR
 
     ssid, network_ssids, freqs, wpa_interval = parsed
     (
@@ -571,16 +601,7 @@ def _build_scan_request_from_conf(parsed, backend, boot_policy, operating_freq, 
         live_ssid = validate_ssid(live_ssid) if live_ssid else None
     except RoamPolicyError:
         live_ssid = None
-    if live_ssid and live_ssid != ssid and live_ssid not in scan_extras:
-        warn_key = (live_ssid, ssid)
-        if _LIVE_SSID_WARNED_FOR != warn_key:
-            logger.message(
-                "warn",
-                f"[{IFACE}] connected SSID {live_ssid!r} is not in conf SSIDs; "
-                "probing it with the conf SSID (running wpa config differs from conf file?)",
-                _EXTRA_(),
-            )
-            _LIVE_SSID_WARNED_FOR = warn_key
+    live_unlisted = bool(live_ssid and live_ssid != ssid and live_ssid not in scan_extras)
     mode_b_unfiltered_extras = bool(
         boot_policy is not None
         and boot_policy.get("generate_network_blocks") is False
@@ -598,6 +619,8 @@ def _build_scan_request_from_conf(parsed, backend, boot_policy, operating_freq, 
             probe_base_on_unfiltered=mode_b_unfiltered_extras,
             live_ssid=live_ssid,
         )
+        if live_unlisted:
+            _warn_unlisted_live_ssid(cmd, live_ssid, ssid)
         if not ssid_filter and scan_extras and not _WILDCARD_PROBE_WARNED:
             logger.message(
                 "warn",
@@ -618,6 +641,8 @@ def _build_scan_request_from_conf(parsed, backend, boot_policy, operating_freq, 
             probe_base_on_unfiltered=mode_b_unfiltered_extras,
             live_ssid=live_ssid,
         )
+        if live_unlisted:
+            _warn_unlisted_live_ssid(cmd, live_ssid, ssid)
         # wifi_roam.py가 실행되지 않는 native owner에는 backoff hint 소비자가 없다.
         return cmd, interval, False
     raise ValueError(f"unsupported scan backend: {backend}")
