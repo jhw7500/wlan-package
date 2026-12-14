@@ -14,6 +14,7 @@ from sUTILS import Logger, _EXTRA_
 from roam_state import lease_active, process_start_time, roam_state_paths, scan_transition_lock
 from roam_policy import (
     RoamPolicyError,
+    decode_wpa_ssid_text,
     load_boot_roam_policy,
     parse_wpa_ssid_value,
     scan_backend_for_policy,
@@ -42,6 +43,11 @@ _FREQ_FILTER_DEPRECATED_WARNED = False  # common freq 정책과 충돌하는 fal
 _IW_PASSIVE_FORCED_ACTIVE_WARNED = False  # iw periodic passive safety override 경고 1회
 _LAST_WPA_FREQ = None  # 마지막 is_wpa_connected 가 COMPLETED 로 본 운용 주파수(MHz 문자열)
 _OPERATING_FREQ_WARNED_FOR = None  # 운용 주파수를 conf 목록에 더한 경고는 (주파수, 목록) 조합이 바뀔 때 1회
+_LAST_WPA_SSID = None  # 같은 status 의 ssid=(printf_encode 를 푼 SSID identity, #583)
+_LAST_WPA_NETWORK_ID = None  # 같은 status 의 id=(연결 중인 실행 network 번호 문자열, #583)
+_LIVE_SSID_WARNED_FOR = None  # 연결 SSID 가 conf SSID 에 없다는 경고는 (연결 SSID, conf 기본 SSID) 조합이 바뀔 때 1회
+_RUNNING_FREQS_WARNED_FOR = None  # 실행 중 freq_list 를 더한 경고는 (더한 주파수, 목록) 조합이 바뀔 때 1회
+_LAST_GOOD_CONF = None  # (conf 경로, 마지막 성공 parse 결과): 재로드 실패 때 현재 실행 값을 붙여 다시 만든다(#583)
 
 
 class BgscanConfigError(RuntimeError):
@@ -74,9 +80,13 @@ def is_wpa_running(interface="mlan0"):
 def is_wpa_connected(interface="mlan0"):
     """wpa_state==COMPLETED(연결 완료)인지. 미연결(스캔/인증/assoc 중)이면 False.
     wpa_cli 부재/오류는 로그로 가시화 — silent False면 bgscan이 영영 skip돼도 진단 불가.
-    연결이면 같은 출력의 freq= 를 _LAST_WPA_FREQ 에 남긴다(스캔 목록에 운용 채널을 넣는 데 쓴다, #580)."""
-    global _LAST_WPA_FREQ
+    연결이면 같은 출력의 freq= 를 _LAST_WPA_FREQ 에 남긴다(스캔 목록에 운용 채널을 넣는 데 쓴다, #580).
+    ssid=·id= 도 _LAST_WPA_SSID·_LAST_WPA_NETWORK_ID 에 남긴다. wifi connect --no-save 처럼 실행 중 설정이
+    conf 파일과 갈라져도 연결 중인 네트워크를 probe 하는 데 쓴다(#583)."""
+    global _LAST_WPA_FREQ, _LAST_WPA_SSID, _LAST_WPA_NETWORK_ID
     _LAST_WPA_FREQ = None
+    _LAST_WPA_SSID = None
+    _LAST_WPA_NETWORK_ID = None
     try:
         result = subprocess.run(
             ["wpa_cli", "-i", interface, "status"],
@@ -87,14 +97,29 @@ def is_wpa_connected(interface="mlan0"):
             return False
         state = None
         freq = None
+        ssid_text = None
+        network_id = None
         for line in result.stdout.splitlines():
             if state is None and line.startswith("wpa_state="):
                 state = line.split("=", 1)[1].strip()
             elif freq is None and line.startswith("freq="):
                 freq = line.split("=", 1)[1].strip()
+            elif ssid_text is None and line.startswith("ssid="):
+                # 앞뒤 공백도 SSID identity 라 strip 하지 않는다(wifi_roam 의 status 해석과 같다).
+                ssid_text = line.split("=", 1)[1]
+            elif network_id is None and line.startswith("id="):
+                network_id = line.split("=", 1)[1].strip()
         if state is not None:
-            if state == "COMPLETED" and freq and re.fullmatch(r"[0-9]+", freq) and int(freq) > 0:
-                _LAST_WPA_FREQ = str(int(freq))
+            if state == "COMPLETED":
+                if freq and re.fullmatch(r"[0-9]+", freq) and int(freq) > 0:
+                    _LAST_WPA_FREQ = str(int(freq))
+                if ssid_text is not None:
+                    try:
+                        _LAST_WPA_SSID = decode_wpa_ssid_text(ssid_text)
+                    except RoamPolicyError:
+                        _LAST_WPA_SSID = None  # 풀 수 없으면 conf SSID 만 probe 한다(지금 동작)
+                if network_id and re.fullmatch(r"[0-9]+", network_id):
+                    _LAST_WPA_NETWORK_ID = str(int(network_id))
             return state == "COMPLETED"
         # exit 0인데 wpa_state= 라인 부재(소켓 오류 등) — silent False 방지 위해 로그
         logger.message("err", f"[{interface}] wpa_state not found in wpa_cli output - treating as disconnected", _EXTRA_())
@@ -107,6 +132,34 @@ def is_wpa_connected(interface="mlan0"):
     except Exception as e:
         logger.message("err", f"[{interface}] wpa_cli status error: {e}", _EXTRA_())
     return False
+
+def read_running_network_freqs(interface, network_id):
+    """연결 network 의 실행 중 freq_list(MHz 문자열 목록, 순서 유지·중복 제거).
+
+    wpa_cli backend 전용(#583): 그 backend 의 로밍 주체인 wpa_supplicant 는 conf 파일이 아니라
+    실행 중 network 설정으로 후보를 고른다. 번호가 없거나, 읽지 못하거나, 비었거나, FAIL 이면
+    [] — 호출부는 conf 목록만 쓴다(지금 동작)."""
+    if not network_id:
+        return []
+    try:
+        result = subprocess.run(
+            ["wpa_cli", "-i", interface, "get_network", network_id, "freq_list"],
+            capture_output=True, text=True, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.message("err", f"[{interface}] wpa_cli get_network freq_list error: {e}", _EXTRA_())
+        return []
+    if result.returncode != 0:
+        return []
+    tokens = (result.stdout or "").split()
+    if not tokens or not all(re.fullmatch(r"[0-9]+", t) and int(t) > 0 for t in tokens):
+        return []
+    freqs = []
+    for token in tokens:
+        freq = str(int(token))
+        if freq not in freqs:
+            freqs.append(freq)
+    return freqs
 
 def parse_wpa_supplicant_conf(path):
     base_ssid = None
@@ -232,8 +285,17 @@ def emit_roam_hint_touch(iface):
     except OSError as e:
         logger.message("err", f"[{iface}] roam hint touch failed: {e}", _EXTRA_())
 
+def _live_probe(ssid, live_ssid, validated_extras):
+    """연결 SSID 를 기본 SSID 바로 뒤에 probe 할지(#583). 기본·extras 에 이미 있으면 [] 라
+    conf 와 실행 중 설정이 같을 때 명령이 바뀌지 않는다."""
+    if not live_ssid or live_ssid == ssid or live_ssid in validated_extras:
+        return []
+    return [validate_ssid(live_ssid)]
+
+
 def construct_iw_scan_cmd(ssid, configured_freqs, ssid_filter=True, freq_filter=True,
-                          extra_ssids=None, passive=False, probe_base_on_unfiltered=False):
+                          extra_ssids=None, passive=False, probe_base_on_unfiltered=False,
+                          live_ssid=None):
     global _IW_PASSIVE_FORCED_ACTIVE_WARNED
 
     cmd = ["iw", IFACE, "scan"]
@@ -272,12 +334,16 @@ def construct_iw_scan_cmd(ssid, configured_freqs, ssid_filter=True, freq_filter=
     # 키워드를 반복하면 iw 5.19 파서(SSID 상태에서 키워드 복귀 없음)가 두 번째 'ssid' 를
     # 리터럴 SSID 로 소비해 probe 대상이 2N-1 개로 불어나고, 존재하지 않는 "ssid" 네트워크
     # directed probe 가 전파로 나간다.
+    #  - 연결 SSID(#583): 실행 중 설정이 conf 와 갈라지면 기본 SSID 와 같은 조건으로 바로 뒤에 probe 한다.
     validated_extras = validate_ssid_list(
         list(extra_ssids or []), base_ssid=ssid if ssid is not None else None
     )
+    probe_bases = ssid_filter or probe_base_on_unfiltered
     probe = (
-        [validate_ssid(ssid)] if (ssid_filter or probe_base_on_unfiltered) and ssid else []
-    ) + validated_extras
+        ([validate_ssid(ssid)] if probe_bases and ssid else [])
+        + (_live_probe(ssid, live_ssid, validated_extras) if probe_bases and ssid else [])
+        + validated_extras
+    )
     if not ssid_filter and validated_extras:
         probe.insert(0, "")
     probe = [s for s in probe if s is not None]
@@ -306,6 +372,7 @@ def construct_wpa_scan_cmd(
     extra_ssids=None,
     passive=False,
     probe_base_on_unfiltered=False,
+    live_ssid=None,
 ):
     """wpa_supplicant가 결과를 native selection에 쓰는 SCAN 요청을 만든다.
 
@@ -323,9 +390,12 @@ def construct_wpa_scan_cmd(
     validated_extras = validate_ssid_list(
         list(extra_ssids or []), base_ssid=ssid if ssid is not None else None
     )
+    probe_bases = ssid_filter or probe_base_on_unfiltered
     probe = (
-        [validate_ssid(ssid)] if (ssid_filter or probe_base_on_unfiltered) and ssid else []
-    ) + validated_extras
+        ([validate_ssid(ssid)] if probe_bases and ssid else [])
+        + (_live_probe(ssid, live_ssid, validated_extras) if probe_bases and ssid else [])
+        + validated_extras
+    )
     if not ssid_filter and validated_extras and probe_base_on_unfiltered:
         # Mode B의 기존 광범위 탐색도 유지한다. ctrl_iface의 빈 hex SSID는 wildcard다.
         probe.insert(0, "")
@@ -388,13 +458,40 @@ def run_scan_command(cmd, backend):
     return True
 
 
-def build_scan_request(conf_path, backend, boot_policy=None, operating_freq=None):
+def build_scan_request(conf_path, backend, boot_policy=None, operating_freq=None,
+                       live_ssid=None, running_freqs=None):
     """reload 가능한 scan 파라미터로 고정 backend의 다음 요청을 구성한다.
 
-    operating_freq: 연결 중인 운용 주파수(MHz 문자열). conf 목록이 있고 그 안에 없으면 맨 앞에 더한다."""
-    global _WILDCARD_PROBE_WARNED, _FREQ_FILTER_DEPRECATED_WARNED, _OPERATING_FREQ_WARNED_FOR
+    operating_freq: 연결 중인 운용 주파수(MHz 문자열). conf 목록이 있고 그 안에 없으면 맨 앞에 더한다.
+    live_ssid: 연결 중인 SSID. conf 기본·extras 에 없으면 기본 SSID 와 같은 조건으로 바로 뒤에 probe 한다(#583).
+    running_freqs: wpa_cli backend 에서 연결 network 의 실행 중 freq_list. conf 목록에 없는 것을 앞에 더한다(#583).
+    conf 를 다시 읽지 못하면 같은 conf 경로의 마지막 성공 parse 결과에 위 실행 값을 붙여 만든다(#583).
+    직전 명령을 그대로 쓰면 그 사이 바뀐 운용 주파수·연결 SSID 가 빠진다. 성공한 적이 없으면 예외를 올린다."""
+    global _LAST_GOOD_CONF
+    runtime = (operating_freq, live_ssid, running_freqs)
+    try:
+        parsed = parse_wpa_supplicant_conf(conf_path)
+        request = _build_scan_request_from_conf(parsed, backend, boot_policy, *runtime)
+    except Exception as e:
+        if _LAST_GOOD_CONF is None or _LAST_GOOD_CONF[0] != conf_path:
+            raise
+        logger.message(
+            "err",
+            f"[{IFACE}] bgscan config reload failed; using the last good conf with the current link: {e}",
+            _EXTRA_(),
+        )
+        return _build_scan_request_from_conf(_LAST_GOOD_CONF[1], backend, boot_policy, *runtime)
+    _LAST_GOOD_CONF = (conf_path, parsed)
+    return request
 
-    ssid, network_ssids, freqs, wpa_interval = parse_wpa_supplicant_conf(conf_path)
+
+def _build_scan_request_from_conf(parsed, backend, boot_policy, operating_freq, live_ssid,
+                                  running_freqs):
+    """parse_wpa_supplicant_conf 결과와 현재 실행 값으로 다음 요청을 만든다(build_scan_request 참조)."""
+    global _WILDCARD_PROBE_WARNED, _FREQ_FILTER_DEPRECATED_WARNED, _OPERATING_FREQ_WARNED_FOR
+    global _LIVE_SSID_WARNED_FOR, _RUNNING_FREQS_WARNED_FOR
+
+    ssid, network_ssids, freqs, wpa_interval = parsed
     (
         json_interval,
         ssid_filter,
@@ -418,6 +515,27 @@ def build_scan_request(conf_path, backend, boot_policy=None, operating_freq=None
             )
             _FREQ_FILTER_DEPRECATED_WARNED = True
         freq_filter = True
+
+    # #583: wpa_cli backend 의 로밍 주체는 wpa_supplicant 이고, 실행 중 network 설정으로 후보를 고른다.
+    # wifi connect --no-save 는 그 network 의 freq_list 를 conf 파일과 다르게 바꿀 수 있으므로, conf 목록에
+    # 없는 실행 중 주파수를 앞에 더한다. conf 작성기는 전역·각 network 에 같은 freq_list 를 쓰므로 둘이
+    # 같을 때는 아무것도 더하지 않는다. iw backend 는 wifi_roam 이 conf freq_list 채널 후보만 받으므로 손대지 않는다.
+    if backend == "wpa_cli" and freqs and running_freqs:
+        missing = []
+        for freq in running_freqs:
+            if freq not in freqs and freq not in missing:
+                missing.append(freq)
+        if missing:
+            freqs = missing + list(freqs)
+            warn_key = (tuple(missing), tuple(freqs))
+            if _RUNNING_FREQS_WARNED_FOR != warn_key:
+                logger.message(
+                    "warn",
+                    f"[{IFACE}] running network freq_list {' '.join(missing)} is not in conf freq_list; "
+                    "scanning it too (running wpa config differs from conf file?)",
+                    _EXTRA_(),
+                )
+                _RUNNING_FREQS_WARNED_FOR = warn_key
 
     # #580: moal survey 는 마지막 스캔 표에 운용 채널이 있을 때만 [in use] 행(연결 이후 누적 점유율)을 만든다.
     # 실행 중 설정이 conf 파일과 갈라지면(wifi connect --no-save 등) conf 목록만 스캔해 매 주기 그 행을 지우므로,
@@ -448,6 +566,21 @@ def build_scan_request(conf_path, backend, boot_policy=None, operating_freq=None
         ]
     except RoamPolicyError as exc:
         raise BgscanConfigError(f"invalid scan SSID topology: {exc}") from exc
+    # #583: 연결 SSID 는 wifi_roam 후보(get_allowed_ssids 의 라이브 SSID)와 같다. 풀 수 없는 값은 쓰지 않는다.
+    try:
+        live_ssid = validate_ssid(live_ssid) if live_ssid else None
+    except RoamPolicyError:
+        live_ssid = None
+    if live_ssid and live_ssid != ssid and live_ssid not in scan_extras:
+        warn_key = (live_ssid, ssid)
+        if _LIVE_SSID_WARNED_FOR != warn_key:
+            logger.message(
+                "warn",
+                f"[{IFACE}] connected SSID {live_ssid!r} is not in conf SSIDs; "
+                "probing it with the conf SSID (running wpa config differs from conf file?)",
+                _EXTRA_(),
+            )
+            _LIVE_SSID_WARNED_FOR = warn_key
     mode_b_unfiltered_extras = bool(
         boot_policy is not None
         and boot_policy.get("generate_network_blocks") is False
@@ -463,6 +596,7 @@ def build_scan_request(conf_path, backend, boot_policy=None, operating_freq=None
             scan_extras,
             passive=passive,
             probe_base_on_unfiltered=mode_b_unfiltered_extras,
+            live_ssid=live_ssid,
         )
         if not ssid_filter and scan_extras and not _WILDCARD_PROBE_WARNED:
             logger.message(
@@ -482,6 +616,7 @@ def build_scan_request(conf_path, backend, boot_policy=None, operating_freq=None
             extra_ssids=scan_extras,
             passive=passive,
             probe_base_on_unfiltered=mode_b_unfiltered_extras,
+            live_ssid=live_ssid,
         )
         # wifi_roam.py가 실행되지 않는 native owner에는 backoff hint 소비자가 없다.
         return cmd, interval, False
@@ -547,10 +682,17 @@ def periodic_scan(conf_path, backend, boot_policy):
                 continue
 
             # 스캔 직전에 wpa conf + JSON을 다시 읽어 최신 ssid/freq/interval/필터로 스캔한다
-            # (런타임 변경 반영). 재로드 실패 시 직전 cmd/interval 유지.
+            # (런타임 변경 반영). 방금 본 연결 상태(운용 주파수·연결 SSID, wpa_cli backend 는 실행 중
+            # freq_list)도 넘긴다(#580·#583). 재로드에 실패하면 build_scan_request 가 마지막 성공 conf 로
+            # 다시 만들고, 성공한 적이 없을 때만 직전 cmd/interval 을 유지한다.
             try:
+                running_freqs = (
+                    read_running_network_freqs(IFACE, _LAST_WPA_NETWORK_ID)
+                    if backend == "wpa_cli" else None
+                )
                 cmd, interval, emit_roam_hint = build_scan_request(
-                    conf_path, backend, boot_policy=boot_policy, operating_freq=_LAST_WPA_FREQ
+                    conf_path, backend, boot_policy=boot_policy, operating_freq=_LAST_WPA_FREQ,
+                    live_ssid=_LAST_WPA_SSID, running_freqs=running_freqs,
                 )
             except Exception as e:
                 logger.message("err", f"[{IFACE}] bgscan config reload failed (keep last): {e}", _EXTRA_())
