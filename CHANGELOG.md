@@ -27,6 +27,11 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - conf 를 다시 읽지 못하면 직전 스캔 명령을 그대로 쓰지 않고, 마지막으로 읽은 conf 값에 현재 운용 주파수와 연결 SSID 를 붙여 다시 만든다. 시작한 뒤 한 번도 읽지 못했으면 지금처럼 스캔하지 않는다.
   - conf 와 실행 중 설정이 같으면 스캔 명령은 바뀌지 않는다. conf 작성기가 전역과 각 network 에 같은 `freq_list` 를 쓰기 때문이다.
   - `dist/wlan/usr/local/logger/tests/test_bgscan_run_scan.py` 에 두 backend, 설정이 같을 때 같은 명령, `ssid_filter=false`, passive, 재로드 실패, status 해석, warn 문구가 만든 명령과 맞는지 보는 시험을 더했다. 타겟 보드에서는 아직 시험하지 않았다.
+- **새 클론에서 개발 빌드 없이 `./build.sh --release` 한 번으로 공식 산출물을 만든다**(#573, SemVer patch)
+  - 릴리스 게이트(`validate_release.sh pre`)가 빌드 앞에서 돌아, 이전 개발 빌드가 남긴 스테이징이 없으면 게이트 2/4 가 wlan-bridge 파일 12개를 찾지 못해 멈췄다. bridge 없는 빌드처럼 2/4 를 통과해도 3/4 자체 시험이 스테이징된 실행 파일(opcd·vhlctl·vhld, bridge 가 있으면 wbridge 도)을 복사하지 못해 멈췄다. 게이트를 wbridge·wlan-opc·vhld 스테이징 뒤, 패키징 앞으로 옮겼다. 게이트는 이제 이전 빌드가 남긴 사본이 아니라 이번 빌드의 산출물을 검사한다. 검사 항목은 그대로다.
+  - 게이트가 실패하는 빌드는 빌드를 마친 뒤 멈춘다. 패키지 payload 는 바뀌지 않는다.
+  - 네이티브 ARM64 빌드는 3/4 가 cross 이름(`wbridge_imx93`)을 요구해 여전히 멈춘다. 이번 변경의 범위 밖이다.
+  - `scripts/qa/test_release_gate_coverage.py` 에 스테이징이 없는 임시 루트에서 게이트가 불릴 때 2/4·3/4 가 읽는 산출물이 모두 있는지 보는 시험을 더했다.
 
 ## 0.8.14 (2026-12-07)
 
