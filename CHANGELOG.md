@@ -16,7 +16,11 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - moal 은 마지막 스캔 표에 운용 채널이 있을 때만 `[in use]` 행(연결 이후 누적 점유율)을 만든다. 실행 중 wpa 설정이 conf 파일과 갈라지면(`wifi connect --no-save` 등) bgscan 이 conf 의 `freq_list` 만 스캔해 매 주기 그 행을 지웠다. 그동안 link.json `survey_in_use` 가 비어 opcd Network 혼잡도가 UNKNOWN 으로 남았다.
   - `wifi <iface> mon c` 의 ChUtil 과 SNMP noise 는 다른 채널 행으로 대체하지 않는다. 운용 채널 행이 없으면 ChUtil 은 `n/a` 와 사유를, SNMP noise 는 빈 값을 낸다.
   - bgscan 은 연결 중이고 conf `freq_list` 가 있을 때 운용 주파수가 목록 밖이면 맨 앞에 더해 스캔하고, (주파수, 목록) 조합이 바뀔 때 한 번 warn 로그를 남긴다. 목록이 없는 전 대역 스캔은 그대로다.
-  - 설정이 갈라진 동안 bgscan 이 conf 의 SSID 로 스캔하는 점과 opcd 로그 문구(wlan-opc)는 아직 그대로다.
+  - 설정이 갈라진 동안 bgscan 이 conf 의 SSID 로 스캔하는 점은 아직 그대로다. opcd 로그 문구는 아래 OPCd 항목에서 고친다.
+- **OPCd(wlan-opc 30fb7d8 → 59f3572, PR #234): 운용 채널 survey 행이 없을 때 진단 로그가 펌웨어를 탓하지 않고 스캔 원인을 적는다**(#580, SemVer patch)
+  - 연결 중인데 survey 의 운용 채널 행이 없는 표본이 이어지면 opcd 가 stderr 에 한 번 남기는 진단 줄이 "the firmware may not report the channel busy time (CCA)" 대신, 드라이버는 마지막 스캔 결과에 운용 채널이 있을 때만 그 행을 보고하므로 다른 채널 스캔이 행을 가린다고 적는다. 진단을 남기는 조건·횟수와 Network 혼잡도 UNKNOWN 판정은 그대로다.
+  - 함께 들어오는 wlan-opc PR #225·#227(시험 Makefile·시험 코드), #231(주석·문서)은 동작을 바꾸지 않고, #228·#232·#233 은 CI 워크플로(`.github/`)만 바꾼다.
+- **테스트**: wlan-opc `opcd/tests/test_fault_probe.c` 가 진단 줄이 스캔 원인을 적고 "firmware" 를 담지 않는지 본다. `59f3572` 에서 `make check` 는 종료 코드 0 이다. 타겟 보드에서는 아직 시험하지 않았다.
 
 ## 0.8.14 (2026-12-07)
 
