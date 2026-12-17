@@ -2467,6 +2467,39 @@ update_json_radio() {
 }
 # ------------------------------------
 
+txpwr_runtime_usage() {
+    echo "       wifi {0|1|mlan0|mlan1} txpwr set <dBm> [--current|legacy|ht|vht|he|all] : runtime only"
+    echo "         wifi 0 txpwr set 10             # 현재 링크 PHY 그룹에 10 dBm 요청 (기본값)"
+    echo "         wifi 0 txpwr set 10 --current   # 위와 동일"
+    echo "         wifi 0 txpwr set 10 he          # HE 그룹 전체에 10 dBm 요청"
+    echo "         wifi 0 txpwr status             # 현재 링크 및 송신 출력 상태 조회"
+    echo "         wifi 0 txpwr auto               # 펌웨어 자동 출력으로 복원"
+}
+
+txpwr_runtime() {
+    local helper=/usr/local/scripts/txpower_family_set.sh
+    [ -x "$SCRIPT_DIR/txpower_family_set.sh" ] && helper="$SCRIPT_DIR/txpower_family_set.sh"
+
+    if [[ "$1" == set && $# == 2 ]]; then
+        set -- "$@" --current
+    fi
+
+    # Keep helper options out of the PHY argument. A set starts with a reset.
+    if [[ "$IFACE" != mlan[01] ]]; then
+        echo "Error: txpwr requires mlan0 or mlan1" >&2
+        return 1
+    elif [[ "$1" == set && $# == 3 && "$2" =~ ^-?[0-9]+$ &&
+            "$3" =~ ^(--current|legacy|ht|vht|he|all)$ ]]; then
+        set -- -p "$2" "$3"
+    elif [[ $# == 1 && ( "$1" == status || "$1" == auto ) ]]; then
+        set -- "--$1"
+    else
+        txpwr_runtime_usage >&2
+        return 1
+    fi
+    wifi_wpa_run_child "$helper" -i "$IFACE" "$@"
+}
+
 usage() {
     echo "Usage: wifi {0|1|2|mlan0|mlan1|eth0} {start|up|stop|down|restart|status} : runtime"
     echo "         start/up: active=no-op (scan/association unchanged, exit 0); inactive=quiesce+start+COMPLETED (6=busy 7=start 8=assoc-timeout)"
@@ -2485,7 +2518,8 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} br route {find [<subnet>]|set <ip>|auto [<subnet>]} : eth 지연연결 후 peer host route 탐색/등록"
     echo "       wifi {0|1|mlan0|mlan1} br {moal|pcap|tpacket} : wbridge engine+bridge_iface persist"
     echo "       wifi {0|1|mlan0|mlan1} br txq [64..10000] : moal STA 브리지 무선 송신 큐 길이 조회/설정 (persist+runtime)"
-    echo "       wifi {0|1|mlan0|mlan1} txpwr {0|1|2|3|no|default|low|org|custom_file_name} : persist+runtime"
+    echo "       wifi {0|1|mlan0|mlan1} txpwr {0|1|2|3|no|default|low|test|*.conf} : persist+runtime"
+    txpwr_runtime_usage
     echo "       wifi {0|1|mlan0|mlan1} config {conf} {value} : persist"
     echo "       wifi {0|1|mlan0|mlan1} spoof {0|1|dynamic|static} : persist"
     echo "       wifi {0|1|mlan0|mlan1} standard {n|ac|ax|4|5|6} : persist (mlan1은 ax 불가)"
@@ -2518,7 +2552,7 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} radio-apply [timeout_s] : runtime (새 결합 확인 시 commit, 실패 시 라이브 롤백+재연결; timeout_s = 재결합 요청 뒤 실제 시간, 기본 15)"
     echo "         radio-apply exit: 0=ok 2=usage 3=env 4=bandcfg 5=htcapinfo 6=vhtcfg 7=wpa_cli 8=assoc-timeout/no-new-assoc 9=json/commit 11=b/g+5G-freq 12=11axcfg"
     echo "       wifi {0|1|mlan0|mlan1} radio-discard : staged mode/bw 변경 취소"
-    echo "       wifi txpwr {0|1|2|3|no|default|low|org|conf_file_name} : persist"
+    echo "       wifi txpwr {0|1|2|3|no|default|low|test|*.conf} : persist"
     echo "       wifi cal {0|1|2|None|WlanCalData_ext.conf|WlanCalData_ext_RD.conf|*} : persist"
     echo "       wifi mfg {0|1|off|on} : persist"
     echo "       wifi ant {0|1|internal|external} : runtime"
@@ -4087,6 +4121,12 @@ if [ "$IFACE" = mlan0 ] || [ "$IFACE" = mlan1 ]; then
             fi
             ;;
         info|status|mon|'') CHANGE_GUARD=0 ;;
+        txpwr|txpwrlimit)
+            case "${3:-}" in
+                status) CHANGE_GUARD=0 ;;
+                # Serialize the reset, per-rate writes and per-interface state update.
+                set|auto) CHANGE_GUARD_MODE=exclusive ;;
+            esac ;;
         mode|bw|rate|mcs|nss|antcfg|standard|ip)
             case "${3:-}" in ''|get) CHANGE_GUARD=0 ;; esac ;;
         mscan)
@@ -4554,6 +4594,12 @@ case "$2" in
     python3 /usr/local/logger/wifi_link_monitor.py $IFACE --interval $MON_INTERVAL $MON_COMPACT $MON_ARGS
     ;;
   txpwr | txpwrlimit)
+    case "${3:-}" in
+        set|status|auto)
+            txpwr_runtime "${@:3}"
+            exit $?
+            ;;
+    esac
     if [ "$3" == "no" ] || [ "$3" == "0" ]; then
         echo "no txpwrlimit for $IFACE"
         CONF=""; TXPWR_PERSIST="none"
@@ -4585,11 +4631,11 @@ case "$2" in
     fi
     if [ -n "$CONF" ]; then
         echo "txpwrlimit set to $CONF for $IFACE"
-        mlanutl $IFACE hostcmd $CONF txpwrlimit_2g_cfg_set > /dev/null 2>&1
-        mlanutl $IFACE hostcmd $CONF txpwrlimit_5g_cfg_set_sub0 > /dev/null 2>&1
-        mlanutl $IFACE hostcmd $CONF txpwrlimit_5g_cfg_set_sub1 > /dev/null 2>&1
-        mlanutl $IFACE hostcmd $CONF txpwrlimit_5g_cfg_set_sub2 > /dev/null 2>&1
-        mlanutl $IFACE hostcmd $CONF txpwrlimit_5g_cfg_set_sub3 > /dev/null 2>&1
+        mlanutl "$IFACE" hostcmd "$CONF" txpwrlimit_2g_cfg_set > /dev/null 2>&1
+        mlanutl "$IFACE" hostcmd "$CONF" txpwrlimit_5g_cfg_set_sub0 > /dev/null 2>&1
+        mlanutl "$IFACE" hostcmd "$CONF" txpwrlimit_5g_cfg_set_sub1 > /dev/null 2>&1
+        mlanutl "$IFACE" hostcmd "$CONF" txpwrlimit_5g_cfg_set_sub2 > /dev/null 2>&1
+        mlanutl "$IFACE" hostcmd "$CONF" txpwrlimit_5g_cfg_set_sub3 > /dev/null 2>&1
     fi
     update_json_iface "$IFACE" "TXPWRLIMIT_PATH" "$TXPWR_PERSIST" || exit 1
     echo "TXPWRLIMIT_PATH persisted as '$TXPWR_PERSIST' for $IFACE"

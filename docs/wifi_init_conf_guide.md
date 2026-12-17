@@ -938,7 +938,24 @@ fallback이 활성화된 경우 새 연결 예산은 기본 15초(1~15), 복원 
 
 **`wifi` 명령** (둘 다 persist + global fallback 유지):
 - `wifi {0|1} cal {0|1|2|none|*.conf}` → `.mlanN.CAL_DATA_CFG` 저장 (다음 부팅에 블록 반영). `wifi cal ...`(인자 없는 최상위)는 `global.CAL_DATA_CFG` 저장.
-- `wifi {0|1} txpwr {0|1|2|3|no|default|low|org|*.conf}` → live 적용 + `.mlanN.TXPWRLIMIT_PATH` 저장. `no/0`은 `"none"`으로 저장(이 인터페이스만 미적용). `wifi txpwr ...`(최상위)는 `global.TXPWRLIMIT_PATH` 저장.
+- `wifi {0|1} txpwr {0|1|2|3|no|default|low|test|*.conf}` → live 적용 + `.mlanN.TXPWRLIMIT_PATH` 저장. `no/0`은 `"none"`으로 저장(이 인터페이스만 미적용). `wifi txpwr ...`(최상위)는 `global.TXPWRLIMIT_PATH` 저장.
+
+**인터페이스별 송신 출력 지정 (런타임)**
+
+`wifi <iface> txpwr set <dBm> [대상]`은 정수 dBm을 요청한다. 인터페이스는 `0`·`mlan0` 또는 `1`·`mlan1`이고 대상은 `--current`, `legacy`, `ht`, `vht`, `he`, `all` 중 하나다.
+
+```sh
+wifi 0 txpwr set 10            # 현재 링크의 PHY 그룹에 10 dBm 요청 (기본값)
+wifi 0 txpwr set 10 --current  # 위와 동일
+wifi 0 txpwr set 10 he         # HE 그룹 전체에 10 dBm 요청
+wifi 0 txpwr status            # 현재 링크와 출력 설정 조회
+wifi 0 txpwr auto              # 펌웨어 자동 출력 복원
+```
+
+- 대상을 생략하면 `--current`를 사용한다. 실행 시점의 링크에서 그룹을 한 번 선택하며, 이후 로밍이나 대역폭 변경으로 그룹이 바뀌어도 새 그룹에 자동으로 적용하지 않는다.
+- `set`은 대상을 확인한 뒤 해당 인터페이스의 기존 수동 출력을 자동으로 초기화하고 선택한 그룹에 적용한다. `--current`에서 링크를 식별할 수 없으면 초기화 전에 실패한다.
+- `status`는 스크립트가 기록한 설정이나 펌웨어 제한표를 표시한다. 실제 방사 출력 측정값과 구분한다.
+- `set`과 `auto`는 `TXPWRLIMIT_PATH`를 변경하지 않는다. 예를 들어 `wifi 0 txpwr 2`는 기존 `low` 프로파일을 저장하고, `wifi 0 txpwr set 2`는 현재 링크의 PHY 그룹에 2 dBm을 일시적으로 요청한다.
 
 #### 공장 초기화 예외 — MOD_PARA / CAL_DATA_CFG / TXPWRLIMIT_PATH / mac.base
 
