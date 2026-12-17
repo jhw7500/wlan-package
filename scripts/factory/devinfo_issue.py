@@ -67,7 +67,7 @@ SNAP = "/dev/shm/opcd/device_info.json"
 # opcd 가 고객 파일(/home/admin/iplist.txt)을 쓸 때 한 쌍으로 쓰는 기록이다(wlan-opc/opcd/handler.c).
 RESIDUE = ("/usr/local/opc/etc/temp", "/home/admin/iplist.txt", "/usr/local/opc/etc/iplist.user.last")
 WATCH = ("/usr/local/opc/etc", "/home/admin")
-VHL = ["/usr/local/opc/bin/vhlctl", "--host", "127.0.0.1", "--port", "50607", "--timeout", "10000"]
+VHL = ["/usr/local/opc/bin/vhlctl", "--host", "127.0.0.1", "--timeout", "10000"]
 
 
 class Interrupted(Exception):
@@ -81,6 +81,32 @@ def on_signal(signum, frame):
 def opcd_state():
     r = subprocess.run(["systemctl", "is-active", "opcd.service"], capture_output=True, text=True)
     return r.stdout.strip() or "unknown"
+
+
+def control_port():
+    # opcd는 제어 소켓만 IPv4 전체 주소에 바인딩한다. 로밍 통지는 루프백 전용이다.
+    # 설정 파일 변경이나 -p 재정의와 무관하게 실행 중인 서비스가 연 포트를 사용한다.
+    pid = subprocess.check_output(["systemctl", "show", "--property=MainPID", "--value", "opcd.service"],
+                                  text=True).strip()
+    if not pid.isdecimal() or int(pid) == 0:
+        return None
+    proc = os.path.join("/proc", pid)
+    sockets = set()
+    with os.scandir(os.path.join(proc, "fd")) as entries:
+        for entry in entries:
+            try:
+                sockets.add(os.readlink(entry.path))
+            except FileNotFoundError:
+                continue
+    ports = set()
+    with open(os.path.join(proc, "net/udp"), encoding="ascii") as table:
+        for line in table:
+            fields = line.split()
+            if len(fields) < 10 or f"socket:[{fields[9]}]" not in sockets:
+                continue
+            if fields[1].startswith("00000000:") and fields[2] == "00000000:0000":
+                ports.add(int(fields[1].split(":")[1], 16))
+    return ports.pop() if len(ports) == 1 else None
 
 
 def load(path):
@@ -115,13 +141,19 @@ try:
         out["opcd_started"] = subprocess.run(["systemctl", "start", "opcd.service"]).returncode == 0
     if state == "active" or out["opcd_started"]:
         try:
-            os.unlink(SNAP)
-        except FileNotFoundError:
-            pass
-        subprocess.run(VHL + ["login", "--password", "MyPassword"], capture_output=True)
-        out["device_info_rc"] = subprocess.run(VHL + ["device-info"], capture_output=True).returncode
-        out["snapshot"] = load(SNAP)
-        subprocess.run(VHL + ["logout"], capture_output=True)
+            out["control_port"] = control_port()
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            out["control_port"] = None
+        if out["control_port"]:
+            vhl = VHL + ["--port", str(out["control_port"])]
+            try:
+                os.unlink(SNAP)
+            except FileNotFoundError:
+                pass
+            subprocess.run(vhl + ["login", "--password", "MyPassword"], capture_output=True)
+            out["device_info_rc"] = subprocess.run(vhl + ["device-info"], capture_output=True).returncode
+            out["snapshot"] = load(SNAP)
+            subprocess.run(vhl + ["logout"], capture_output=True)
 finally:
     for s in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(s, signal.SIG_IGN)    # 복원 중에는 멈추지 않는다
@@ -373,7 +405,7 @@ def _verify(out, values):
     if out.get("info") != dr.device_info_json(values):
         bad.append("device_info.json")
     snap = out.get("snapshot") or {}
-    if "_error" in snap or snap.get("result") != 0:
+    if out.get("device_info_rc") != 0 or not isinstance(snap, dict) or snap.get("result") != 0 or "_error" in snap:
         bad.append("getdeviceinfo")
         return bad
     expect = {"vendor_code": values.vendor_code, "product_code": values.product_code,
@@ -389,15 +421,18 @@ def _verify(out, values):
 def _issue(args, ledger, runner, trusted, log, values, key, key_id, pub_sha):
     tmp = tempfile.mkdtemp(prefix="devinfo-kh-")
     try:
-        if " " in tmp or "%" in tmp:
-            raise Stop(EXIT_INPUT, f"임시 디렉터리 경로에 공백이나 % 가 있다({tmp}). TMP·TEMP 를 그런 문자가 없는 "
-                                   "경로로 바꾼다")
-        kh = os.path.join(tmp, "known_hosts").replace("\\", "/")  # ssh -o 값의 역슬래시 해석을 피한다
+        kh = os.path.join(tmp, "known_hosts").replace(os.sep, "/")
+        if any(c.isspace() or c in "%'\"\\" for c in kh):
+            raise Stop(EXIT_INPUT, "SSH 임시 경로에 공백, %, 따옴표 또는 역슬래시가 있다. TMP·TEMP 경로를 확인한다")
 
         def ssh(remote, data=None):
             try:
                 return runner(_ssh_argv(args, kh, remote), input_bytes=data, timeout=args.timeout)
             except (OSError, subprocess.SubprocessError) as exc:
+                if remote == VERIFY_COMMAND:
+                    reason = "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "ssh"
+                    ledger.append(dict(base, time_utc=_now(), phase="verify", verify=f"error:{reason}"))
+                    raise Stop(EXIT_VERIFY, f"기록 후 대조용 SSH 실패({reason}): {exc}") from exc
                 raise Stop(EXIT_DEVICE, f"ssh 를 실행하지 못했다({remote}): {exc}") from exc
 
         r = ssh(UID_COMMAND)
@@ -406,7 +441,10 @@ def _issue(args, ledger, runner, trusted, log, values, key, key_id, pub_sha):
             m = _UID_LINE.match(line.strip()) or m
         if r.returncode != 0 or not m:
             raise Stop(EXIT_DEVICE, f"장치 UID 를 받지 못했다(rc {r.returncode}): {_text(r.stderr).strip()}")
-        uid_source, uid = int(m.group(1)), bytes.fromhex(m.group(2))
+        try:
+            uid_source, uid = int(m.group(1)), bytes.fromhex(m.group(2))
+        except ValueError as exc:
+            raise Stop(EXIT_DEVICE, "장치 UID 형식이 잘못됐다") from exc
         try:
             blob = dr.sign_record(dr.Record(key_id, uid_source, uid, values), key)
         except dr.RecordError as exc:
@@ -459,18 +497,25 @@ def _issue(args, ledger, runner, trusted, log, values, key, key_id, pub_sha):
             verdict = json.loads(_text(r.stdout).strip().splitlines()[-1]) if r.returncode == 0 else None
         except (ValueError, IndexError):
             verdict = None
-        if verdict is None:
+        if not isinstance(verdict, dict):
             ledger.append(dict(base, time_utc=_now(), phase="verify", verify=f"error:rc {r.returncode}"))
             raise Stop(EXIT_VERIFY, f"대조를 하지 못했다(rc {r.returncode}): {_text(r.stderr).strip()}")
         bad = _verify(verdict, values)
-        if verdict.get("opcd_started"):
+        if "opcd_restore" in bad:
+            log("opcd 복원 실패. 장치에서 서비스 상태를 확인한다")
+        elif verdict.get("opcd_started"):
             log(f"opcd 를 잠시 띄웠다가 멈췄다(새로 생겨 지운 것: {verdict.get('removed')})")
         if verdict.get("left"):
             log(f"대조 중 장치에 새로 생겼지만 지우지 않은 것: {verdict.get('left')} — 장치에서 확인한다")
-        ledger.append(dict(base, time_utc=_now(), phase="verify", verify="ok" if not bad else
-                           "mismatch:" + "+".join(bad)))
-        if bad:
-            raise Stop(EXIT_VERIFY, "장치 응답이 레코드 값과 다르다: " + ", ".join(bad))
+        result = "mismatch:" + "+".join(bad) if bad else "ok"
+        if "opcd_restore" not in bad and (verdict.get("opcd_started") or verdict.get("opcd_was_active")):
+            if not verdict.get("control_port"):
+                result = "error:port"
+            elif "getdeviceinfo" in bad:
+                result = "error:getdeviceinfo"
+        ledger.append(dict(base, time_utc=_now(), phase="verify", verify=result))
+        if result != "ok":
+            raise Stop(EXIT_VERIFY, f"기록 후 대조 실패: {result}")
         log(f"발급 완료: serial={values.serial_number} uid={uid.hex()} record_sha256="
             f"{hashlib.sha256(blob).hexdigest()}")
         return EXIT_OK
@@ -487,18 +532,28 @@ def issue(args, *, runner=None, trusted_keys=None, log=None, confirm=input):
     except (ValueError, KeyError, dr.RecordError) as exc:
         log(f"입력값 오류: {exc}")
         return EXIT_INPUT
+    from cryptography.exceptions import UnsupportedAlgorithm
+
     try:
         key, key_id, pub_sha = load_key(args.key, trusted)
-    except (OSError, ValueError, TypeError) as exc:
+    except EOFError:
+        log("서명 키 암호 입력이 종료됐다")
+        return EXIT_KEY
+    except (OSError, ValueError, TypeError, UnsupportedAlgorithm) as exc:
         log(f"서명 키 오류: {exc}")
         return EXIT_KEY
     log(f"발급 대상 {args.user}@{args.host}: serial={values.serial_number} hw={values.hardware_version} "
         f"product=0x{values.product_code:04X} subcode=0x{values.product_subcode:04X} "
         f"mfg={values.manufacture_date} ship={values.shipment_date} "
         f"ieee={values.ieee_11r},{values.ieee_11ai},{values.ieee_11k},{values.ieee_11v} key_id={key_id}")
-    if not args.yes and confirm("발급할까요? [y/N] ").strip().lower() not in ("y", "yes"):
-        log("취소했다")
-        return EXIT_ABORTED
+    if not args.yes:
+        try:
+            answer = confirm("발급할까요? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            log("취소했다")
+            return EXIT_ABORTED
     ledger = Ledger(os.path.abspath(args.ledger))
     try:
         ledger.acquire()

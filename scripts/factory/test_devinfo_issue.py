@@ -92,7 +92,7 @@ class FakeDevice:
                 snap.update(self.snapshot_override)
             out = {"info": info, "snapshot": snap, "opcd_state": "inactive", "opcd_was_active": False,
                    "opcd_start_attempted": True, "opcd_started": True, "opcd_stop_rc": 0,
-                   "opcd_state_after": "inactive", "password_file": False, "device_info_rc": 0,
+                   "opcd_state_after": "inactive", "password_file": False, "device_info_rc": 0, "control_port": 50607,
                    "removed": [], "left": []}
             out.update(self.verify_extra)
             return Result(0, (json.dumps(out) + "\n").encode())
@@ -199,8 +199,10 @@ def test_system_known_hosts_are_not_consulted(env):
     assert os.path.dirname(glob) == os.path.dirname(user) and glob != user
 
 
-@pytest.mark.parametrize("dirname", ["with space", "pct%dir"])  # ssh -o 값은 공백에서 잘리고 % 는 펼친다
-def test_known_hosts_dir_with_spaces_is_refused(env, monkeypatch, tmp_path, dirname):
+@pytest.mark.parametrize("dirname", ["with space", "pct%dir", "a'b", "a'b'c",
+                                     pytest.param('a"b', marks=pytest.mark.skipif(os.name == "nt", reason="Windows")),
+                                     pytest.param("a\tb", marks=pytest.mark.skipif(os.name == "nt", reason="Windows"))])
+def test_unsafe_known_hosts_dir_is_refused(env, monkeypatch, tmp_path, dirname):
     spaced = tmp_path / dirname
     spaced.mkdir()
     monkeypatch.setattr(di.tempfile, "gettempdir", lambda: str(spaced))
@@ -209,6 +211,8 @@ def test_known_hosts_dir_with_spaces_is_refused(env, monkeypatch, tmp_path, dirn
     monkeypatch.setenv("TMPDIR", str(spaced))
     monkeypatch.setattr(di.tempfile, "tempdir", None)
     assert env.run() == di.EXIT_INPUT
+    assert not list(spaced.iterdir())
+    assert not Path(str(env.ledger) + ".lock").exists()
     assert env.device.calls == []
 
 
@@ -266,6 +270,36 @@ def test_operator_can_decline_the_confirmation(env):
 
 
 # --- 키 ---------------------------------------------------------------------------
+
+def test_confirmation_eof_aborts_before_connecting(env):
+    def eof(prompt):
+        raise EOFError
+
+    args = di.parse_args([a for a in ARGS if a != "--yes"] + ["--key", env.key, "--ledger", str(env.ledger)])
+    assert di.issue(args, runner=env.device, trusted_keys=TRUSTED, confirm=eof) == di.EXIT_ABORTED
+    assert not env.ledger.exists() and not env.device.calls
+
+
+def test_key_password_eof_is_a_key_error(env, monkeypatch):
+    def eof(prompt):
+        raise EOFError
+
+    write_pem(Path(env.key), password=b"test")
+    monkeypatch.setattr(di.getpass, "getpass", eof)
+    assert env.run() == di.EXIT_KEY
+    assert not env.ledger.exists() and not env.device.calls
+
+
+def test_unsupported_algorithm_is_a_key_error(env, monkeypatch):
+    from cryptography.exceptions import UnsupportedAlgorithm
+
+    def unsupported(*args, **kwargs):
+        raise UnsupportedAlgorithm("test")
+
+    monkeypatch.setattr("cryptography.hazmat.primitives.serialization.load_pem_private_key", unsupported)
+    assert env.run() == di.EXIT_KEY
+    assert not env.ledger.exists() and not env.device.calls
+
 
 def test_key_not_trusted_by_devices_is_refused(env, tmp_path):
     env.key = write_pem(tmp_path / "other.pem", OTHER_KEY)
@@ -434,7 +468,18 @@ def test_ssh_that_cannot_run_or_times_out_is_a_device_error(env, exc):
     assert not os.path.exists(str(env.ledger) + ".lock")
 
 
-@pytest.mark.parametrize("line", [b"uid_source=1 uid=0011223344556677\n",            # 길이가 다르다
+def test_ssh_timeout_during_write_is_a_device_error(env):
+    def runner(argv, input_bytes=None, timeout=None):
+        if argv[-1] == di.WRITE_COMMAND:
+            raise subprocess.TimeoutExpired("ssh", 120)
+        return env.device(argv, input_bytes, timeout)
+
+    assert env.run(device=runner) == di.EXIT_DEVICE
+    assert [r["phase"] for r in env.rows()] == ["signed"]
+
+
+@pytest.mark.parametrize("line", [b"uid_source=1 uid=abc\n",
+                                  b"uid_source=1 uid=0011223344556677\n",            # 길이가 다르다
                                   b"uid_source=9 uid=" + UID.hex().encode() + b"\n"])  # 모르는 출처
 def test_unusable_uid_from_the_device_is_a_device_error(env, line):
     def runner(argv, input_bytes=None, timeout=None):
@@ -442,6 +487,42 @@ def test_unusable_uid_from_the_device_is_a_device_error(env, line):
         return Result(0, line)
     assert env.run(device=runner) == di.EXIT_DEVICE
     assert env.rows() == []
+    assert not Path(str(env.ledger) + ".lock").exists()
+
+
+@pytest.mark.parametrize("exc, reason", [(OSError("failure"), "error:ssh"),
+                                         (subprocess.TimeoutExpired("ssh", 120), "error:timeout")])
+def test_verify_ssh_exception_is_recorded_once_and_can_resume(env, exc, reason):
+    def runner(argv, input_bytes=None, timeout=None):
+        if argv[-1] == di.VERIFY_COMMAND:
+            raise exc
+        return env.device(argv, input_bytes, timeout)
+
+    assert env.run(device=runner) == di.EXIT_VERIFY
+    assert [r["phase"] for r in env.rows()] == ["signed", "result", "verify"]
+    assert env.rows()[-1]["verify"] == reason
+    assert not Path(str(env.ledger) + ".lock").exists()
+    assert env.run() == di.EXIT_OK
+    assert [r["phase"] for r in env.rows()] == ["signed", "result", "verify", "result", "verify"]
+    assert env.rows()[-2]["result"] == "unchanged" and env.rows()[-1]["verify"] == "ok"
+
+
+def test_ledger_error_takes_precedence_over_verify_timeout(env, monkeypatch):
+    original = di.Ledger._write
+
+    def write(self, row):
+        if row["phase"] == "verify":
+            raise OSError("disk full")
+        return original(self, row)
+
+    def runner(argv, input_bytes=None, timeout=None):
+        if argv[-1] == di.VERIFY_COMMAND:
+            raise subprocess.TimeoutExpired("ssh", 120)
+        return env.device(argv, input_bytes, timeout)
+
+    monkeypatch.setattr(di.Ledger, "_write", write)
+    assert env.run(device=runner) == di.EXIT_LEDGER
+    assert not Path(str(env.ledger) + ".lock").exists()
 
 
 @pytest.mark.parametrize("rc, keep_output", [(255, False), (1, True)])  # 출력이 맞아도 rc 가 0 이 아니면 실패
@@ -481,6 +562,25 @@ def test_ssh_failure_is_a_device_error(env):
         return Result(255, b"", b"ssh: connect to host failed\n")
     assert env.run(device=broken) == di.EXIT_DEVICE
     assert not env.ledger.exists() or [r["phase"] for r in env.rows()] == []
+
+
+@pytest.mark.parametrize("extra, reason", [
+    ({"control_port": None, "device_info_rc": None}, "error:port"),
+    ({"device_info_rc": 2}, "error:getdeviceinfo"),
+    ({"snapshot": {"_error": "unavailable"}}, "error:getdeviceinfo"),
+])
+def test_communication_failure_is_not_a_value_mismatch(env, extra, reason):
+    env.device.verify_extra = extra
+    assert env.run() == di.EXIT_VERIFY
+    assert env.rows()[-1]["verify"] == reason
+
+
+def test_restore_failure_remains_visible_when_port_lookup_fails(env):
+    env.device.verify_extra = {"opcd_stop_rc": 1, "opcd_state_after": "active", "control_port": None,
+                               "device_info_rc": None}
+    assert env.run() == di.EXIT_VERIFY
+    assert "opcd_restore" in env.rows()[-1]["verify"]
+    assert any("opcd 복원 실패" in line for line in env.logs)
 
 
 def test_files_left_on_the_device_are_shown_to_the_operator(tmp_path, monkeypatch):
@@ -530,6 +630,7 @@ def test_verify_script_is_valid_python():
 FAKE_SYSTEMCTL = """#!/bin/sh
 echo "systemctl $*" >> "$FAKE_LOG"
 case "$1" in
+  show) echo 123; exit 0 ;;
   is-active) s=$(cat "$FAKE_STATE"); echo "$s"; [ "$s" = active ] && exit 0; exit 3 ;;
   start) [ -n "$FAKE_START_RC" ] && { echo failed > "$FAKE_STATE"; mkdir -p "$FAKE_ETC/temp"; exit "$FAKE_START_RC"; }
          echo active > "$FAKE_STATE"; mkdir -p "$FAKE_ETC/temp"; echo x > "$FAKE_ETC/temp/f"
@@ -563,15 +664,31 @@ class LocalDevice:
         for name, body in (("systemctl", FAKE_SYSTEMCTL), ("vhlctl", FAKE_VHLCTL)):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
+        self.proc = root / "proc"
+        self.fds = self.proc / "123/fd"
+        self.fds.mkdir(parents=True)
+        (self.fds / "3").symlink_to("socket:[101]")
+        (self.fds / "4").symlink_to("socket:[102]")
+        self.udp = self.proc / "123/net/udp"
+        self.udp.parent.mkdir()
+        self.bind_control(50607)
         self.log, self.state = root / "calls.log", root / "state"
         self.state.write_text(opcd_state + "\n")
         self.env = dict(os.environ, PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", FAKE_LOG=str(self.log),
                         FAKE_STATE=str(self.state), FAKE_ETC=str(self.etc), FAKE_ADMIN=str(self.admin),
                         FAKE_SHM=str(self.shm), FAKE_SNAP_JSON=json.dumps({"result": 0, "serial_number": "SN-0001"}))
 
+    def bind_control(self, port):
+        # 제어 소켓, 같은 프로세스의 로밍 통지 소켓, 다른 프로세스의 소켓
+        self.udp.write_text("sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n"
+                            f"1: 00000000:{port:04X} 00000000:0000 07 0:0 00:0 0 0 0 101\n"
+                            "2: 0100007F:ABCD 00000000:0000 07 0:0 00:0 0 0 0 102\n"
+                            "3: 00000000:9999 00000000:0000 07 0:0 00:0 0 0 0 103\n")
+
     def script(self):
         text = di.VERIFY_SCRIPT
-        subs = {'"/usr/local/opc/etc/device_info.json"': self.etc / "device_info.json",
+        subs = {'"/proc"': self.proc,
+                '"/usr/local/opc/etc/device_info.json"': self.etc / "device_info.json",
                 '"/usr/local/opc/etc/password"': self.etc / "password",
                 '"/usr/local/opc/etc/temp"': self.etc / "temp",
                 '"/home/admin/iplist.txt"': self.admin / "iplist.txt",
@@ -618,10 +735,39 @@ def test_verify_starts_a_stopped_opcd_and_removes_only_its_known_residue(tmp_pat
     assert out["password_file"] is False and out["device_info_rc"] == 0
     calls = dev.calls()
     assert [c for c in calls if c.startswith("systemctl")] == [
-        "systemctl is-active opcd.service", "systemctl start opcd.service", "systemctl stop opcd.service",
+        "systemctl is-active opcd.service", "systemctl start opcd.service",
+        "systemctl show --property=MainPID --value opcd.service", "systemctl stop opcd.service",
         "systemctl is-active opcd.service"]
     vhl = [c.split()[-1] if "login" not in c else "login" for c in calls if c.startswith("vhlctl")]
     assert vhl == ["login", "device-info", "logout"]
+
+
+@needs_sh
+@pytest.mark.parametrize("port", [50607, 50700, 50800])
+def test_all_vhl_calls_use_the_bound_control_port(tmp_path, port):
+    dev = LocalDevice(tmp_path, opcd_state="active")
+    (dev.etc / "opc.conf").write_text("udp_port = 50700")
+    dev.bind_control(port)
+    out = dev.run()
+    calls = [c.split() for c in dev.calls() if c.startswith("vhlctl ")]
+    assert [c[c.index("--port") + 1] for c in calls] == [str(port)] * 3
+    assert out["control_port"] == port
+
+
+@needs_sh
+@pytest.mark.parametrize("problem", ["missing", "ambiguous", "unreadable"])
+def test_unresolved_control_port_stops_before_login_and_restores_service(tmp_path, problem):
+    dev = LocalDevice(tmp_path)
+    if problem == "missing":
+        (dev.fds / "3").unlink()
+    elif problem == "ambiguous":
+        (dev.fds / "5").symlink_to("socket:[103]")
+    else:
+        dev.udp.unlink()
+    out = dev.run()
+    assert out["control_port"] is None
+    assert not any(c.startswith("vhlctl") for c in dev.calls())
+    assert dev.opcd() == "inactive" and out["opcd_stop_rc"] == 0
 
 
 @needs_sh
