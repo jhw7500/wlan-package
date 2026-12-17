@@ -280,6 +280,30 @@ keeps state files (`json/`, `base_mac`, `.fake-hwclock.data`, `backup/`) and the
 journald cursor, so the next snapshot continues where it left off.
 `logctl clean` runs `wifi log clear today`.
 
+### Manual reboot requests
+
+After installing the package, start a fresh interactive SSH or console login
+that loads `/etc/profile.d/00-cantops.sh`. Plain `reboot` and `systemctl reboot`
+emit a `local0.notice` event **before** invoking the original command. The event
+records the effective account, session type, and uptime in seconds. The reason
+is `unspecified`. The session type comes from SSH environment variables or the
+terminal device and can be `unknown`.
+
+For an authorized reboot test, check each login type separately. After the
+board returns, look for the request in both logs and check for a subsequent
+`===== BOOT` marker in the journal export. Check rotated files too if needed.
+
+```sh
+grep -F 'event=reboot_request' /var/log/cantops/logger.log
+zgrep -E 'event=reboot_request|^===== BOOT ' /var/log/cantops/journald/*/journal.log*
+```
+
+A request alone does not establish that the reboot succeeded. Collection is
+best effort with a two-second timeout. Journal persistence relies on the normal
+shutdown snapshot. Options, absolute paths, `command reboot`, `sudo reboot`,
+noninteractive SSH commands and other callers bypass these shell functions.
+WLAN recovery and OPC Reset keep their own logging and reset policies.
+
 ## Configuration
 
 ### Bridge Configuration

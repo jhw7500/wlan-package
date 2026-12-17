@@ -354,6 +354,7 @@ dist/wlan/usr/local/scripts/tests/test_journald_snapshot_units.py
 dist/wlan/usr/local/scripts/tests/test_logger_log_format.py
 dist/wlan/usr/local/scripts/tests/test_logger_shell_timeouts.py
 dist/wlan/usr/local/scripts/tests/test_logger_supervision_units.py
+dist/wlan/usr/local/scripts/tests/test_manual_reboot_log.py
 dist/wlan/usr/local/scripts/tests/test_opc_radio_apply.py
 dist/wlan/usr/local/scripts/tests/test_opcd_essid_restore_unit.py
 dist/wlan/usr/local/scripts/tests/test_opcd_unit_install.py

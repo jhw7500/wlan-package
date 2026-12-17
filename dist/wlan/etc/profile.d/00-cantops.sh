@@ -212,3 +212,47 @@ alias camchk2='i2ctransfer -f -y 2 w2@0x48 0x00 0x13 r1'
 alias jo='journalctl -o short-iso-precise'
 
 alias monitor='python3 /usr/local/logger/wifi_link_monitor.py $1'
+
+# Only plain reboot requests in interactive login sessions (#586). Keep scripts,
+# automatic recovery and OPC Reset on their existing command paths.
+case $- in
+    *i*)
+        _cantops_log_reboot_request() {
+            # Bound account lookup and syslog together. Shutdown must still work
+            # if logging is unavailable. The child inherits the terminal on stdin.
+            # Expand the arguments and session details in the bounded child.
+            # shellcheck disable=SC2016
+            timeout -s KILL 2 /bin/sh -c '
+                user=$(id -un) || user=unknown
+                case "$user" in
+                    ""|*[!a-zA-Z0-9_.-]*) user=unknown ;;
+                esac
+                session=unknown
+                if [ -n "${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}" ]; then
+                    session=ssh
+                else
+                    case "$(tty)" in
+                        /dev/tty*|/dev/console) session=console ;;
+                    esac
+                fi
+                read -r uptime_s _ < /proc/uptime || uptime_s=unknown
+                exec logger -p local0.notice -t wlan-manual \
+                    "event=reboot_request source=manual command=\"$1\" user=$user session=$session uptime_s=${uptime_s%%.*} reason=unspecified"
+            ' wlan-manual "$1" 2>/dev/null || :
+        }
+
+        reboot() {
+            if [ "$#" -eq 0 ]; then
+                _cantops_log_reboot_request reboot
+            fi
+            command reboot "$@"
+        }
+
+        systemctl() {
+            if [ "$#" -eq 1 ] && [ "$1" = reboot ]; then
+                _cantops_log_reboot_request "systemctl reboot"
+            fi
+            command systemctl "$@"
+        }
+        ;;
+esac
