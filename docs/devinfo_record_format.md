@@ -148,6 +148,8 @@ python3 scripts/factory/devinfo_issue.py --host <장치 주소> --key <개인키
 6. [SSH 2] 레코드를 표준입력으로 보내 `wifi_devinfo_write.py write /dev/stdin` 을 부른다(`--replace` 를 주면 그대로 전한다). 결과는 `result` 행에 적는다.
 7. [SSH 3] 고정 대조 스크립트를 `python3 -` 로 보낸다.
    - `device_info.json` 이 레코드 값과 같은지 본다.
+   - 실행 중인 `opcd.service`의 주 프로세스가 연 UDP 제어 포트를 확인한다. `opc.conf`의 `udp_port`나 실행 옵션 `-p`를 바꾼 경우에도 실제 포트를 사용한다. 발급 도구의 `--port`는 SSH 포트다.
+   - 장치의 `/proc`에서 해당 프로세스 소유의 IPv4 전체 주소에 바인딩된 UDP 소켓을 찾는다. 루프백 전용 로밍 통지 소켓은 제외한다. 제어 포트를 하나로 확정할 수 없으면 로그인하지 않고 대조 실패로 처리한다.
    - `vhlctl login`(기본 비밀번호) → `device-info` 로 opcd 의 GetDeviceInfo 응답(스냅샷 `/dev/shm/opcd/device_info.json`)을 받아 11 필드와 result 0 을 본다.
    - opcd 가 `inactive`·`failed` 였으면 잠시 띄웠다가 멈춘다. `activating` 처럼 바뀌는 중이면 건드리지 않고 대조 실패(`opcd_state`)로 둔다.
    - 띄웠던 opcd 는 예외나 SIGHUP·SIGTERM(SSH 단절) 때도 멈춘다. 멈추지 못했으면 아무것도 지우지 않고 대조 실패(`opcd_restore`)로 둔다.
@@ -171,26 +173,37 @@ SSH 사용 방식:
 - 행의 단계(`phase`)는 셋이다.
   - `signed`: 서명이 곧 발급이다.
   - `result`: 기록 도구의 종료 코드(`device_rc`), `result`, `previous_hex`. 장치가 돌려준 글자는 `result` 가 `written`·`unchanged` 이고 `previous_hex` 가 1024 자리 소문자 hex 일 때만 그대로 적는다. 그 밖은 `invalid` 로 적어, 응답한 호스트가 보낸 글자가 원장(Excel 로 여는 파일)에 들어가지 않게 한다.
-  - `verify`: `ok`, `mismatch:<항목>` 또는 `error:rc <N>`.
+  - `verify`에는 아래 표의 대조 결과를 기록한다. 원장 쓰기 자체가 실패하면 종료 코드 3을 우선한다.
 - 열 순서: `time_utc, phase, serial, uid_source, uid, key_id, pubkey_sha256, vendor_code, product_code, product_subcode, ieee_11r, ieee_11ai, ieee_11k, ieee_11v, manufacture_date, shipment_date, hardware_version, record_hex, device_rc, result, previous_hex, verify, reissue_reason, tool_commit, operator, pc, host`.
 - `signed` 행은 장치에 쓰기 전에 적는다. 서명한 레코드가 장치에 들어갔는데 원장에는 없는 상태를 만들지 않기 위해서다.
 - Ed25519 서명은 같은 입력에 늘 같다. 그래서 같은 시리얼·UID·값으로 다시 실행하면 이어서 처리한다(`signed` 행을 다시 적지 않는다). 장치 기록은 끝났는데 PC 쪽이 멈췄을 때 이 방법으로 복구한다. 이어서 하기는 그 시리얼이나 UID 로 한 가장 최근 발급과 같을 때만이다. 재발급으로 대체된 옛 레코드로 되돌리는 것은 다시 `--reissue` 가 필요하다.
 - 원장의 `signed` 행에 시리얼이나 UID 가운데 하나라도 이미 있는데 레코드가 다르면, `--reissue --reason <사유>` 가 있어야 발급한다. 장치 boot1 에 다른 레코드가 있으면 `--replace` 도 준다(없으면 기록 도구가 5 로 거부한다).
 
+| 원장의 `verify` 값 | 의미 |
+|---|---|
+| `ok` | 대조 성공 |
+| `mismatch:<항목>` | 값 불일치 또는 장치 상태 이상. `opcd_restore`가 있으면 장치에서 서비스 상태를 확인한다. |
+| `error:ssh` / `error:timeout` | 기록 후 대조용 SSH 실행 실패 / 시간 초과 |
+| `error:rc <N>` | 대조용 SSH가 실패 코드를 반환했거나 대조 결과를 읽지 못했다. 결과가 올바른 JSON 객체가 아니면 N이 0일 수도 있다. |
+| `error:port` | 실행 중인 opcd의 UDP 제어 포트를 확정하지 못했다. |
+| `error:getdeviceinfo` | GetDeviceInfo 명령이 실패했거나 정상 응답을 확인하지 못했다. |
+
+기록이 끝난 뒤 대조만 실패했다면 `result` 행과 장치 상태를 먼저 확인한다. 원인을 해결하고 같은 원장과 입력값으로 다시 실행하면 서명을 중복 기록하지 않고 대조를 다시 시도한다.
+
 | 종료 코드 | 이름 | 뜻 |
 |---:|---|---|
 | 0 | `EXIT_OK` | 기록(또는 같은 레코드 확인)과 대조까지 끝났다 |
-| 2 | `EXIT_INPUT` | 입력값이 값 규칙이나 레코드 형식에 맞지 않거나, 임시 디렉터리 경로에 공백이나 `%` 가 있다. 필수 인자가 빠진 경우와 `--reissue` 에 `--reason` 이 없는 경우도 argparse 가 2 로 끝낸다 |
+| 2 | `EXIT_INPUT` | 입력값이 값 규칙이나 레코드 형식에 맞지 않거나, 임시 경로에 공백류, `%`, 작은따옴표, 큰따옴표 또는 경로 구분자가 아닌 역슬래시가 있다. 필수 인자가 빠진 경우와 `--reissue` 에 `--reason` 이 없는 경우도 argparse 가 2 로 끝낸다 |
 | 3 | `EXIT_LEDGER` | 원장이나 잠금 파일을 쓸 수 없거나, 잠금 파일이 이미 있거나, 원장을 읽을 수 없거나 내용이 맞지 않거나, `--reissue` 없이 이미 쓴 시리얼·UID 로 다른 레코드를 만들려 했다 |
-| 4 | `EXIT_KEY` | 개인키를 읽지 못했거나, 장치가 믿는 공개키의 짝이 아니거나, 만든 레코드가 스스로 판정에서 유효하지 않다 |
-| 5 | `EXIT_DEVICE` | ssh 실행·연결, UID 읽기, 장치 기록 가운데 하나가 실패했다. 기록 도구의 종료 코드는 원장의 `device_rc` 에 남는다 |
-| 6 | `EXIT_VERIFY` | `device_info.json` 이나 GetDeviceInfo 응답이 레코드 값과 다르거나, 대조하지 못했다 |
-| 7 | `EXIT_ABORTED` | 확인 질문에 아니라고 답했다 |
+| 4 | `EXIT_KEY` | 개인키를 읽지 못했거나(암호 입력 종료·미지원 알고리즘 포함), 장치가 믿는 공개키의 짝이 아니거나, 만든 레코드가 스스로 판정에서 유효하지 않다 |
+| 5 | `EXIT_DEVICE` | UID 조회 또는 장치 기록 단계에서 SSH가 실패했거나, UID 형식이 잘못됐거나, 장치 기록이 실패했다. 기록 도구가 반환한 종료 코드는 `device_rc`에 남는다 |
+| 6 | `EXIT_VERIFY` | 기록 후 대조에 실패했다. 대조용 SSH 실행 오류와 시간 초과도 포함한다 |
+| 7 | `EXIT_ABORTED` | 확인 질문에 동의하지 않았거나 확인 입력이 종료됐다 |
 
 Windows 에서 쓸 때:
 
 - Windows 10·11 의 기본 OpenSSH 클라이언트(`ssh.exe`)를 쓴다. PATH 에 없으면 `--ssh` 로 경로를 준다.
-- 임시 디렉터리 경로에 공백이나 `%` 가 있으면 멈춘다. ssh 의 `-o` 값이 공백에서 잘리고 `%` 가 토큰으로 펼쳐지기 때문이다. Windows 사용자 이름에 공백이 있으면 기본 임시 경로에도 공백이 생기므로, `TMP`·`TEMP` 를 공백 없는 경로로 바꾸고 실행한다.
+- SSH가 `-o`의 호스트 키 파일 경로를 다르게 해석할 수 있으므로 공백류, `%`, 작은따옴표, 큰따옴표가 있는 임시 경로는 첫 연결 전에 거부한다. Windows 경로 구분자는 `/`로 변환한다. 경로 오류가 나면 `TMP`·`TEMP`를 해당 문자가 없는 경로로 바꾸고 실행한다.
 - `--identity` 키 파일은 작업자 계정만 읽을 수 있게 ACL 을 둔다. 다른 사용자도 읽을 수 있으면 Windows OpenSSH 가 그 키를 쓰지 않는다.
 - 원장 잠금은 파일 생성(`O_EXCL`) 방식이라 Windows 에서도 같게 동작한다. 비정상 종료로 `<원장>.lock` 이 남으면, 다른 발급이 진행 중이 아닌지 확인한 뒤 지운다.
 - 발급 중에 원장을 Excel 로 열어 두면 Excel 이 파일을 잠가 행을 쓰지 못한다(종료 코드 3). 원장을 닫고 같은 값으로 다시 실행하면 이어서 처리한다.
