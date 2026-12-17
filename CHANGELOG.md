@@ -5,6 +5,9 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+- **SSH·콘솔 로그인 셸에서 직접 실행한 `reboot`와 `systemctl reboot`의 요청을 기록한다** (#586, SemVer patch)
+  - 인자 없이 실행할 때 명령, 실행 계정, 접속 유형, 가동 시간을 `local0.notice`로 보낸다. 기록에 실패해도 원래 명령을 실행한다. 기존 세션에서는 다시 로그인해야 적용된다.
+
 - **`wifi <iface> mon c` 한 화면에서 브리지 업스트림(유선 입력 → 브리지 → 무선 송신 큐 → FW 송신)을 단계별로 대조한다**(#577, SemVer patch)
   - compact 화면에 `[Upstream]` 줄을 더한다. 유선 RX(pkt/s, Mbps, 유선 인터페이스는 `wbridge.moal.peer`, 기본 eth0), 브리지 p2w fwd·err·drop 초당 변화, 무선 qdisc 의 현재 backlog(패킷)와 dropped 초당 변화(`tc -s qdisc` root 항목), 최근 60초 qdisc 드롭 합계와 마지막 드롭 시각·건수, FW TX·RETRY·FAIL 초당 변화(link.json `mwlan_log`)다.
   - 초당 값은 표본 사이의 실제 경과 시간으로 나눈다. FW 값은 link.json 을 연 파일의 mtime 을 표본 시각으로 쓰고, 로거가 다시 쓰기 전에는 직전 값을 유지한다. 첫 표본은 `wait`, 카운터 감소는 `reset`, link.json 이 5초 넘게 갱신되지 않으면 `stale`, 읽기 실패는 `n/a` 로 보여 유효한 0 과 구별한다.
