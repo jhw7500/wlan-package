@@ -954,8 +954,19 @@ wifi 0 txpwr auto              # 펌웨어 자동 출력 복원
 
 - 대상을 생략하면 `--current`를 사용한다. 실행 시점의 링크에서 그룹을 한 번 선택하며, 이후 로밍이나 대역폭 변경으로 그룹이 바뀌어도 새 그룹에 자동으로 적용하지 않는다.
 - `set`은 대상을 확인한 뒤 해당 인터페이스의 기존 수동 출력을 자동으로 초기화하고 선택한 그룹에 적용한다. `--current`에서 링크를 식별할 수 없으면 초기화 전에 실패한다.
-- `status`는 스크립트가 기록한 설정이나 펌웨어 제한표를 표시한다. 실제 방사 출력 측정값과 구분한다.
+- `status`의 `value source`에서 현재 그룹의 값이 어디서 왔는지 확인한다. `script state`가 `manual`이면 스크립트가 성공으로 기록한 요청값을, 그 외에는 펌웨어 제한표의 최대값을 표시한다. 두 값 모두 실제 방사 출력 측정값과 구분한다.
 - `set`과 `auto`는 `TXPWRLIMIT_PATH`를 변경하지 않는다. 예를 들어 `wifi 0 txpwr 2`는 기존 `low` 프로파일을 저장하고, `wifi 0 txpwr set 2`는 현재 링크의 PHY 그룹에 2 dBm을 일시적으로 요청한다.
+
+**다른 PHY의 출력 한도 확인**
+
+`--current`는 요청할 그룹을 선택한다. HT 20 MHz 링크에서는 현재 전송 중인 MCS와 관계없이 HT MCS 0–15 전체에 요청한다. 이때 VHT·HE의 출력 한도도 함께 바뀔 수 있다. 다른 PHY에 미치는 영향을 확인하려면 설정 전후와 `wifi 0 txpwr auto` 실행 후에 `mlanutl mlan0 txpowercfg`로 전체 표의 `maximum power`를 비교한다.
+
+88W9098 보드에서 5240 MHz, HT 20 MHz로 연결한 뒤 드라이버에 HT MCS 하나만 10 dBm으로 직접 요청해도 다음 항목이 함께 바뀌었다([#590](https://github.com/jhw7500/wlan-package/issues/590)). 표의 HT MCS 번호는 `txpowercfg`의 HT 20 MHz 표시 인덱스에서 12를 뺀 값이다.
+
+| 요청한 HT MCS | 변경된 HT MCS | 변경된 VHT·HE MCS (각각) | 조회된 최대값 |
+|---|---|---|---|
+| 0 | 0–2 | NSS 1, MCS 0–2 | 17 → 10 dBm |
+| 8 | 8–10 | NSS 2, MCS 0–2 | 13 → 10 dBm |
 
 #### 공장 초기화 예외 — MOD_PARA / CAL_DATA_CFG / TXPWRLIMIT_PATH / mac.base
 
