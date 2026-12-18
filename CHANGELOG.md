@@ -5,6 +5,12 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+- **`wifi {0|1} br peer [초]` 로 지금 eth0 에 보이는 유선 장치 MAC 후보를 읽기 전용으로 출력한다** (#600, SemVer patch)
+  - 웹 UI 의 "현재 유선 장치 MAC 읽기" 버튼용이다. 새 헬퍼 `wired_peer_mac.py` 가 정해진 시간(기본 3초, 1..10초) 동안 eth0 로 들어오는 프레임의 출발지 MAC 을 모아, 관찰한 프레임 수가 많은 순으로 한 줄에 하나씩 낸다. 종료 코드는 0=후보 있음, 1=없음(stdout 비어 있음), 2=인자 오류, 3=eth0 링크 down, 4=오류다.
+  - 보드가 eth0 로 내보낸 프레임(브리지가 무선 쪽에서 넘긴 프레임), eth0 자신의 MAC, zero·그룹 출발지, 목적지가 IEEE 802.1 link-local(STP·LLDP 등)인 프레임은 뺀다. mlan0·mlan1 MAC 과 target MAC 은 빼지 않는다(dynamic 은 유선 장치 MAC 을 브리지 인터페이스에 복제한다).
+  - eth0 링크·promisc·라우트·neigh·`/tmp` 파일·설정은 바꾸지 않고, 설정 변경 잠금도 잡지 않는다. 부팅 때 도는 `wired_mac_ip_get.py` 와 `/tmp/eth0_client_mac` 은 그대로다.
+  - 계약(출력 검사 규칙, 옛 패키지 구분, 한계, 웹 UI 쪽과 맞출 권한·제한 시간)은 `docs/wifi_init_conf_webui_handoff.md` §6 에 적었다. `dist/wlan/usr/local/scripts/tests/test_wired_peer_mac.py` 가 가짜 소켓으로 후보 거르기·종료 코드·관찰 시간 상한·소켓 옵션을 보고, `test_wifi_br_peer.py` 가 `wifi.sh` 위임·종료 코드 전달·설정 변경 잠금 면제를 본다. 타겟 보드에서는 아직 시험하지 않았다.
+
 - **`wifi <iface> spoof static|dynamic` 이 출력한 대로 부팅 때 MAC 결정 방식(`wbridge.mac_mode`)까지 바꾼다** (#597, SemVer patch)
   - 예전에는 `mac.<iface>.target` 만 고쳐, 기본값(`mac_mode=dynamic`)에서 `spoof static` 을 해도 부팅 때 계속 동적 복제를 했고, `mac_mode=static` 에서 `spoof dynamic` 을 하면 동적 복제가 아니라 base MAC 을 썼다.
   - 브리지 iface(`wbridge.bridge_iface`, 빈 값·알 수 없는 값은 `wifi_init.sh` 처럼 mlan0)에서는 target 과 `wbridge.mac_mode` 를 jq 한 번으로 함께 쓴다. 기록에 실패하면 설정은 바뀌지 않고 0 이 아닌 코드로 끝난다. 다른 iface 에서는 target 만 쓰고 부팅 때 쓰이지 않는다고 안내한다.

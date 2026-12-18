@@ -2601,6 +2601,7 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} br profile {mlan0-ip|hairpin|dual|peer-route|eth0-ip} [apply] : 연계 설정 묶음 조회/적용 (dry-run 기본)"
     echo "       wifi {0|1|mlan0|mlan1} br factory-profile [show|eth0-ip|peer-route] [apply] : 공장 초기화 토폴로지 조회/설정 (dry-run 기본)"
     echo "       wifi {0|1|mlan0|mlan1} br route {find [<subnet>]|set <ip>|auto [<subnet>]} : eth 지연연결 후 peer host route 탐색/등록"
+    echo "       wifi {0|1|mlan0|mlan1} br peer [1..10] : 지금 eth0 에 보이는 유선 장치 MAC 후보 출력 (읽기 전용, 기본 3초 관찰, 0=있음 1=없음 2=인자 오류 3=링크 down 4=오류)"
     echo "       wifi {0|1|mlan0|mlan1} br {moal|pcap|tpacket} : wbridge engine+bridge_iface persist"
     echo "       wifi {0|1|mlan0|mlan1} br txq [64..10000] : moal STA 브리지 무선 송신 큐 길이 조회/설정 (persist+runtime)"
     echo "       wifi {0|1|mlan0|mlan1} txpwr {0|1|2|3|no|default|low|test|*.conf} : persist+runtime"
@@ -3757,6 +3758,28 @@ _bridge_route() {
     esac
 }
 
+# wifi <0|1|mlan0|mlan1> br peer [초] (#600): 지금 eth0 에 보이는 유선 장치 MAC 후보를 읽기 전용으로 출력한다.
+# 헬퍼(wired_peer_mac.py)가 eth0 수신 프레임만 관찰하며 링크·라우트·/tmp 파일을 바꾸지 않는다.
+# iface 는 결과에 영향이 없다(항상 eth0). 종료 코드는 헬퍼 것을 그대로 돌려준다:
+#   0=후보 있음(stdout 한 줄 한 MAC), 1=없음(stdout 비어 있음), 2=사용법, 3=eth0 링크 down, 4=오류
+_bridge_peer() {
+    local helper="${WIFI_PEER_SCRIPT_DIR:-/usr/local/scripts}/wired_peer_mac.py"
+    # 인자는 받은 그대로(빈 문자열 포함) 헬퍼에 넘겨 헬퍼가 판정하게 한다. 개수만 여기서 본다.
+    if [ "$#" -gt 1 ]; then
+        echo "Usage: wifi {0|1|mlan0|mlan1} br peer [1..10]" >&2
+        return 2
+    fi
+    if [ ! -r "$helper" ]; then
+        echo "Error: $helper not found" >&2
+        return 4
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "Error: python3 not installed" >&2
+        return 4
+    fi
+    python3 "$helper" "$@"
+}
+
 # `wifi <iface> mon c help` (#577): 현장용 한국어 사용법. curses·장치 조회 없이 출력만 한다.
 mon_compact_help() {
     cat <<'EOF'
@@ -4224,7 +4247,7 @@ if [ "$IFACE" = mlan0 ] || [ "$IFACE" = mlan1 ]; then
             esac ;;
         br)
             case "${3:-}" in
-                status) CHANGE_GUARD=0 ;;
+                status|peer) CHANGE_GUARD=0 ;;
                 txq) [ -n "${4:-}" ] || CHANGE_GUARD=0 ;;
                 profile|factory-profile)
                     [ "${5:-}" = apply ] || CHANGE_GUARD=0 ;;
@@ -4328,6 +4351,8 @@ case "$2" in
         _factory_profile "${4:-}" "${5:-}" "${6:-}"
     elif [ "$3" == "route" ]; then
         _bridge_route "${4:-}" "${5:-}" "$IFACE"
+    elif [ "$3" == "peer" ]; then
+        _bridge_peer "${@:4}"
     elif [ "$3" == "txq" ]; then
         # wifi 0 br txq     → 설정값(wbridge.optimize.wlan_txqueuelen)과 현재 큐 길이 표시
         # wifi 0 br txq 512 → persist + 조건이 맞으면 무재시작 runtime 적용
