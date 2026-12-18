@@ -5,6 +5,15 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+- **`wifi <iface> spoof static|dynamic` 이 출력한 대로 부팅 때 MAC 결정 방식(`wbridge.mac_mode`)까지 바꾼다** (#597, SemVer patch)
+  - 예전에는 `mac.<iface>.target` 만 고쳐, 기본값(`mac_mode=dynamic`)에서 `spoof static` 을 해도 부팅 때 계속 동적 복제를 했고, `mac_mode=static` 에서 `spoof dynamic` 을 하면 동적 복제가 아니라 base MAC 을 썼다.
+  - 브리지 iface(`wbridge.bridge_iface`, 빈 값·알 수 없는 값은 `wifi_init.sh` 처럼 mlan0)에서는 target 과 `wbridge.mac_mode` 를 jq 한 번으로 함께 쓴다. 기록에 실패하면 설정은 바뀌지 않고 0 이 아닌 코드로 끝난다. 다른 iface 에서는 target 만 쓰고 부팅 때 쓰이지 않는다고 안내한다.
+  - `spoof static` 은 유선 peer MAC 파일(`/tmp/eth0_client_mac`)이 비었거나 유니캐스트 MAC 이 아니면 설정을 바꾸지 않고 실패한다.
+  - `wifi <iface> mac target <MAC>` 은 지금처럼 target 만 저장한다. `mac_mode` 가 static 이 아니거나 브리지 iface 가 아니면 부팅 때 쓰이지 않는다는 안내를 stderr 로 낸다. 성공 출력과 종료 코드는 그대로다.
+  - 브리지가 꺼져 있으면(`wbridge.enabled` 또는 브리지 iface 의 `enabled` 가 true 가 아님) `spoof`·`mac target` 은 설정을 저장하되 부팅 때 base MAC 을 쓴다고 stderr 로 안내한다.
+  - 적용 시점은 지금처럼 다음 부팅이다. 이미 `spoof static` 을 했지만 `mac_mode` 가 dynamic 인 장치는 업그레이드로 바뀌지 않으므로 다시 실행해야 한다.
+  - `dist/wlan/usr/local/scripts/tests/test_wifi_spoof_mac_mode.py` 가 기록된 설정을 `wifi_init.sh` 원문의 설정 읽기·브리지 활성 게이트·`resolve_mac` 에 넣어 부팅 때 고를 MAC 과 출처까지 본다. 타겟 보드에서는 아직 시험하지 않았다.
+
 - **양산 발급 도구가 opcd의 실제 제어 포트로 대조하고 기록 후 SSH 실패를 원장에 남긴다** (#592, #593, #594, #595, SemVer patch)
   - 대조용 SSH 실행 실패와 시간 초과는 종료 코드 6으로 구분해 기록한다. SSH가 잘못 해석할 임시 경로는 첫 연결 전에 거부한다. 확인·암호 입력 종료, 미지원 키 알고리즘과 잘못된 UID를 기존 종료 코드로 처리한다.
 

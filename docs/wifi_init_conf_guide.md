@@ -110,7 +110,7 @@ wifi_init_conf.json
 | 키 | 설명 |
 |----|------|
 | `base` | 인터페이스 기본(baseline) MAC. **`enabled` 여부와 무관하게 `.link`에 기록**한다. 실제 적용은 netdev 생성 시 이루어지며 활성 무선 인터페이스만 기동 중 검증한다. 빈 문자열이면 생략 |
-| `target` | `mac_mode=static`일 때 bridge 인터페이스의 MAC 소스. 빈 문자열이면 base로 폴백. `wifi <iface> mac target <MAC>`은 target만 저장하며 mac_mode는 별도로 설정해야 한다 |
+| `target` | `mac_mode=static`일 때 bridge 인터페이스의 MAC 소스. 빈 문자열이면 base로 폴백. `wifi <iface> mac target <MAC>`은 target만 저장하며 mac_mode는 별도로 설정해야 한다(mac_mode가 static이 아니거나, bridge 인터페이스가 아니거나, bridge가 꺼져 있으면 안내를 출력한다). `wifi <iface> spoof static`은 부팅 때 찾은 유선 peer MAC(`/tmp/eth0_client_mac`)을 target에 쓰고, `spoof dynamic`은 target을 비운다. 둘 다 bridge 인터페이스에서는 `wbridge.mac_mode`를 같은 값(static/dynamic)으로 함께 바꾸며, 다른 인터페이스에서는 target만 쓰고 안내를 출력한다. bridge가 꺼져 있으면(아래 override 조건) 설정은 저장하되 부팅 때 base를 쓴다고 안내한다(#597) |
 
 > **적용 규칙 (#110~)**
 > - mlan0/mlan1 모두 `enabled` 여부와 무관하게 `base`를 먼저 반영(baseline). (기존: iface `enabled=false`면 MAC 설정 전체 skip → mlan1 비활성 시 base 미반영)

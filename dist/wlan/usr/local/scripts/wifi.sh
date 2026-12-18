@@ -502,6 +502,8 @@ WIFI_INIT_CONF_JSON="${WIFI_INIT_CONF_JSON:-/usr/local/etc/wifi_init_conf.json}"
 WIFI_CAL_BACKUP_SH="${WIFI_CAL_BACKUP_SH:-/usr/local/scripts/wifi_cal_backup.sh}"
 WIFI_CTS_DIR="${WIFI_CTS_DIR:-/lib/firmware/cts}"
 WIFI_LOGGER_CONTROL_SH="${WIFI_LOGGER_CONTROL_SH:-/usr/local/scripts/wifi_logger_control.sh}"
+# 부팅 때 wired_mac_ip_get.py 가 찾아 둔 유선 peer MAC — `spoof static` 이 target 으로 쓴다(#597).
+WIFI_ETH_CLIENT_MAC_FILE="${WIFI_ETH_CLIENT_MAC_FILE:-/tmp/eth0_client_mac}"
 
 # wpa assoc 완료(wpa_state=COMPLETED) 대기 상한(초) — connect / radio-apply 공통 기본값.
 # radio-apply는 인자($3)로 케이스별 override 가능하며, 미지정 시 이 값을 따른다.
@@ -536,6 +538,89 @@ update_json_mac() {
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
         echo "Error: JSON update failed for ${iface}.${key}" >&2
+        return 1
+    fi
+}
+
+# 부팅 때 MAC override 를 받는 브리지 iface. wifi_init.sh 의 BRIDGE_IFACE 판정(91·261~273행)과
+# 같게 빈 값·알 수 없는 값은 mlan0, none 은 브리지 없음으로 본다. 설정을 읽지 못하면 1.
+wifi_mac_bridge_iface() {
+    local raw
+    raw=$(jq -r '.wbridge.bridge_iface // .global.BRIDGE_IFACE // "mlan0"' "$WIFI_INIT_CONF_JSON" 2>/dev/null) || return 1
+    case "$raw" in
+        none|mlan0|mlan1) echo "$raw" ;;
+        *) echo "mlan0" ;;
+    esac
+}
+
+# 부팅 때 쓰이는 MAC 결정 방식. wifi_init.sh 93·275~278행과 같게 알 수 없는 값은 default.
+wifi_mac_mode() {
+    local raw
+    raw=$(jq -r '.wbridge.mac_mode // .global.MAC_MODE // "default"' "$WIFI_INIT_CONF_JSON" 2>/dev/null) || return 1
+    case "$raw" in
+        default|dynamic|static) echo "$raw" ;;
+        *) echo "default" ;;
+    esac
+}
+
+# 부팅 때 브리지 MAC override 가 실제로 도는지. wifi_init.sh 와 같게 wbridge.enabled(92·262·264행)와
+# 브리지 iface 의 enabled(250~254·1154행: 설정을 읽을 수 있는데 키가 없으면 false)를 본다.
+wifi_mac_bridge_active() {
+    local iface="$1" enabled default=false
+    enabled=$(jq -r 'if .wbridge.enabled then "true" else "false" end' "$WIFI_INIT_CONF_JSON" 2>/dev/null) || enabled=true
+    [ "${enabled:-true}" != "false" ] || return 1
+    wifi_init_conf_status "$WIFI_INIT_CONF_JSON" || default=true
+    wifi_init_iface_is_enabled "$iface" "$default"
+}
+
+# 저장한 MAC 설정이 부팅 때 쓰이지 않으면 알린다(#597). 저장 동작과 종료 코드는 바꾸지 않는다.
+# $1=iface $2=브리지 iface(wifi_mac_bridge_iface) $3=mac_mode(wifi_mac_mode, 비우면 보지 않는다)
+wifi_mac_target_notice() {
+    local iface="$1" bridge="$2" mode="$3"
+    if [ "$bridge" != "$iface" ]; then
+        echo "Note: $iface 는 브리지 인터페이스가 아니어서(wbridge.bridge_iface=$bridge) mac.$iface.target 은 부팅 때 쓰이지 않는다" >&2
+        return 0
+    fi
+    if [ -n "$mode" ] && [ "$mode" != "static" ]; then
+        echo "Note: wbridge.mac_mode=$mode 라서 target 은 부팅 때 쓰이지 않는다. target 은 mac_mode=static 일 때만 쓰인다(Web UI 또는 설정 파일에서 바꾼다)" >&2
+    fi
+    if ! wifi_mac_bridge_active "$iface"; then
+        echo "Note: 브리지가 꺼져 있어(wbridge.enabled 또는 $iface.enabled 가 true 가 아님) 부팅 때 $iface MAC 을 바꾸지 않고 base 를 쓴다. 설정은 저장했고 브리지를 켜면 적용된다" >&2
+    fi
+}
+
+# spoof 기록(#597): mac.<iface>.target 과, iface 가 브리지 iface 면 wbridge.mac_mode 까지 jq 한 번으로
+# 쓴다. 둘 다 바뀌거나 하나도 바뀌지 않는다. 브리지 iface 가 아니면 target 만 쓴다.
+# 판정한 브리지 iface 는 SPOOF_BRIDGE_IFACE 에 남긴다.
+update_json_spoof() {
+    local iface="$1" target="$2" mode="$3"
+
+    if [ ! -f "$WIFI_INIT_CONF_JSON" ]; then
+        echo "Error: $WIFI_INIT_CONF_JSON not found" >&2
+        return 1
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "Error: jq not installed" >&2
+        return 1
+    fi
+    if ! SPOOF_BRIDGE_IFACE=$(wifi_mac_bridge_iface); then
+        echo "Error: cannot read wbridge.bridge_iface; $WIFI_INIT_CONF_JSON left unchanged" >&2
+        return 1
+    fi
+    [ "$SPOOF_BRIDGE_IFACE" = "$iface" ] || mode=""
+
+    if jq --arg i "$iface" --arg t "$target" --arg m "$mode" \
+        '.mac[$i].target = $t | if $m == "" then . else .wbridge.mac_mode = $m end' \
+        "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
+        if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
+            rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+            echo "Error: mac.${iface}.target not updated: jq output is not a single JSON object; $WIFI_INIT_CONF_JSON left unchanged" >&2
+            return 1
+        fi
+        mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+    else
+        rm -f "${WIFI_INIT_CONF_JSON}.tmp"
+        echo "Error: JSON update failed for ${iface}.target" >&2
         return 1
     fi
 }
@@ -2521,7 +2606,7 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} txpwr {0|1|2|3|no|default|low|test|*.conf} : persist+runtime"
     txpwr_runtime_usage
     echo "       wifi {0|1|mlan0|mlan1} config {conf} {value} : persist"
-    echo "       wifi {0|1|mlan0|mlan1} spoof {0|1|dynamic|static} : persist"
+    echo "       wifi {0|1|mlan0|mlan1} spoof {0|1|dynamic|static} : persist (브리지 iface 면 wbridge.mac_mode 도 함께, static=부팅 때 찾은 유선 peer MAC 고정, 다음 부팅 적용)"
     echo "       wifi {0|1|mlan0|mlan1} standard {n|ac|ax|4|5|6} : persist (mlan1은 ax 불가)"
     echo "       wifi {0|1|mlan0|mlan1} cal {0|1|2|none|WlanCalData_ext.conf|*} : persist (인터페이스별)"
     echo "       wifi {0|1|mlan0|mlan1} log {cp [dir]|compress} : 로그 복사/압축(현재 디렉터리)"
@@ -4697,11 +4782,15 @@ case "$2" in
         # 버리고 base 로 폴백한다).
         if ! is_valid_mac "${4:-}"; then
             echo "Error: invalid MAC address '${4:-}' (expected unicast XX:XX:XX:XX:XX:XX)" >&2
-            echo "       동적 spoofing으로 되돌리려면: wifi $1 spoof dynamic" >&2
+            echo "       target 을 비우고 동적 복제(mac_mode=dynamic)로 되돌리려면: wifi $1 spoof dynamic" >&2
             exit 1
         fi
         update_json_mac "$IFACE" "target" "$4" || exit 1
         echo "target mac set to $4 for $IFACE"
+        # target 만 저장한다. 부팅 때 쓰이지 않는 설정이면 알린다(#597).
+        if MAC_NOTE_BRIDGE=$(wifi_mac_bridge_iface) && MAC_NOTE_MODE=$(wifi_mac_mode); then
+            wifi_mac_target_notice "$IFACE" "$MAC_NOTE_BRIDGE" "$MAC_NOTE_MODE"
+        fi
     else
         usage
     fi
@@ -4742,20 +4831,28 @@ case "$2" in
     fi
     ;;
   spoof)
+    # 부팅 때 MAC 결정 방식은 wbridge.mac_mode 가 정한다. target 만 바꾸면 출력과 달리 방식은
+    # 그대로였다(#597). 브리지 iface 면 둘을 함께 쓴다.
     if [ "$3" == "dynamic" ] || [ "$3" == "0" ]; then
-        update_json_mac "$IFACE" "target" "" || exit 1
+        update_json_spoof "$IFACE" "" "dynamic" || exit 1
         echo "spoofing mode set to dynamic for $IFACE"
     elif [ "$3" == "static" ] || [ "$3" == "1" ]; then
-        if [ ! -f /tmp/eth0_client_mac ]; then
-            echo "Error: /tmp/eth0_client_mac not found"
+        if [ ! -f "$WIFI_ETH_CLIENT_MAC_FILE" ]; then
+            echo "Error: $WIFI_ETH_CLIENT_MAC_FILE not found"
             exit 1
         fi
-        SPOOF_MAC=$(cat /tmp/eth0_client_mac)
-        update_json_mac "$IFACE" "target" "$SPOOF_MAC" || exit 1
+        SPOOF_MAC=$(cat "$WIFI_ETH_CLIENT_MAC_FILE")
+        # 빈·깨진 값을 static 으로 기록하면 부팅 때 형식 검사에서 버려져 base 로 폴백한다.
+        if ! is_valid_mac "$SPOOF_MAC"; then
+            echo "Error: invalid MAC '$SPOOF_MAC' in $WIFI_ETH_CLIENT_MAC_FILE (expected unicast XX:XX:XX:XX:XX:XX)" >&2
+            exit 1
+        fi
+        update_json_spoof "$IFACE" "$SPOOF_MAC" "static" || exit 1
         echo "spoofing mode set to static for $IFACE (mac=$SPOOF_MAC)"
     else
         usage
     fi
+    wifi_mac_target_notice "$IFACE" "$SPOOF_BRIDGE_IFACE" ""
     ;;
   freq)
     set -euo pipefail
