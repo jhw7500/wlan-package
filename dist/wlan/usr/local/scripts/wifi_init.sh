@@ -96,6 +96,14 @@ if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
     # jq의 `//`는 false도 alternative 대상이라(`false // true` → true) false를 명시 비교한다(#452).
     MAC_CLONE_REQUIRE_PEER=$(jq -r 'if .wbridge.mac_clone_require_peer == false then "false" else "true" end' \
         "$WIFI_INIT_CONF_JSON" 2>/dev/null || echo "true")
+    # ip_discovery: 유선 peer IP 탐색(peer host route용). mac_mode 와 별개로 부팅 탐색 게이트에 쓴다(#597).
+    # 판정은 소비자 wired_mac_ip_get.py 와 같다: 양 끝 공백 제거·소문자로 1|true|yes|on 만 true, 그 밖은 false.
+    _disc=$(jq -r '.wbridge.ip_discovery // false' "$WIFI_INIT_CONF_JSON" 2>/dev/null) || _disc=false
+    case "$(printf '%s' "$_disc" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes|on) WBRIDGE_IP_DISCOVERY=true ;;
+        *)             WBRIDGE_IP_DISCOVERY=false ;;
+    esac
+    unset _disc
     WBRIDGE_ENGINE=$(jq -r '.wbridge.engine // "pcap"' "$WIFI_INIT_CONF_JSON")
     # moal keepalive: 발열↔레이턴시 노브 (engine=moal 전용 insmod 인자).
     # 음이 아닌 정수만 수용 — 그 외(키 없음/잘못된 값)는 스크립트 기본값(1) 유지.
@@ -1152,13 +1160,22 @@ BRIDGE_MAC="$BRIDGE_BASE_MAC"
 BRIDGE_MAC_SOURCE="base"
 
 if [ "$BRIDGE_NONE" != "true" ] && wifi_init_iface_is_enabled "$BRIDGE_IFACE" "$IFACE_ENABLED_DEFAULT"; then
-    # dynamic 모드면 유선 peer MAC/IP 확보 먼저 (resolve_mac의 try_dynamic_mac가 /tmp/eth0_client_mac를 읽음)
-    if [ "$MAC_MODE" = "dynamic" ]; then
+    # 유선 peer MAC/IP 확보 먼저: dynamic 은 클론할 MAC 을(resolve_mac의 try_dynamic_mac가
+    # /tmp/eth0_client_mac를 읽음), ip_discovery 는 peer host route 용 IP 를 얻는다. static·default 도
+    # ip_discovery 면 탐색해야 peer_route 구성에서 BD↔유선 peer 통신이 산다(#597).
+    if [ "$MAC_MODE" = "dynamic" ] || [ "${WBRIDGE_IP_DISCOVERY:-false}" = "true" ]; then
         # wired_mac_ip_get.py는 peer를 찾았을 때만 파일을 쓰고 실패 시 기존 파일을 지우지 않는다.
         # 부팅 직후엔 tmpfs라 비어 있지만 wifi_init 재실행에서는 유선을 뽑아도 직전 실행이 남긴
-        # peer MAC이 그대로 읽혀 클론이 유지된다. require_peer면 매 탐색을 빈 상태에서 시작한다.
-        if [ "${MAC_CLONE_REQUIRE_PEER:-true}" = "true" ]; then
-            rm -f /tmp/eth0_client_mac
+        # peer 파일이 그대로 남는다.
+        if [ "$MAC_MODE" = "dynamic" ]; then
+            # require_peer면 매 탐색을 빈 상태에서 시작해 이전 클론이 유지되지 않게 한다.
+            if [ "${MAC_CLONE_REQUIRE_PEER:-true}" = "true" ]; then
+                rm -f /tmp/eth0_client_mac
+            fi
+        else
+            # static·default 는 MAC 선택에 이 파일들을 쓰지 않는다. 탐색이 실패해도 직전 peer 로
+            # host route·permanent neigh 가 다시 걸리지 않게(wifi_peer_net_reapply.sh) 비운다.
+            rm -f /tmp/eth0_client_ip /tmp/eth0_client_mac
         fi
         #logger -p local0.info "[$tag:$LINENO] [$BRIDGE_IFACE] running wired_mac_ip_get.py"
         python3 /usr/local/logger/wired_mac_ip_get.py || true

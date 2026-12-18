@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 
 import pytest
 
@@ -24,12 +25,16 @@ PEER = "00:e0:4c:68:2b:1f"
 
 def run_mac_phase(tmp_path, *, mode="static", override=None, reload_rc=0,
                   wait_rc=0, secondary_enabled=False, secondary_mac="",
-                  mfg=False, blocked_write=False, help_rc=0):
+                  mfg=False, blocked_write=False, help_rc=0, ip_discovery=None):
     network = tmp_path / "network"
     sysfs = tmp_path / "net"
     bin_dir = tmp_path / "bin"
-    for directory in (network, sysfs, bin_dir):
+    peer_dir = tmp_path / "peer"
+    for directory in (network, sysfs, bin_dir, peer_dir):
         directory.mkdir()
+    # A previous wifi_init run in the same boot left these behind (tmpfs survives a rerun).
+    (peer_dir / "eth0_client_ip").write_text("192.168.0.20\n")
+    (peer_dir / "eth0_client_mac").write_text("02:11:22:33:44:55\n")
     calls = tmp_path / "calls"
     calls.write_text("")
     config = tmp_path / "config.json"
@@ -86,6 +91,18 @@ esac
     board.write_text('#!/bin/bash\nexit 0\n')
     ip = bin_dir / "ip"
     ip.write_text('#!/bin/bash\nprintf "ip %s\\n" "$*" >> "$CALLS"\n')
+    # Wired-peer discovery boundary: record the call and which peer files exist at that moment.
+    python = bin_dir / "python3"
+    python.write_text(f"""#!/bin/bash
+case "$1" in
+    */wired_mac_ip_get.py)
+        state() {{ if [ -e "$PEER_DIR/$1" ]; then echo present; else echo absent; fi; }}
+        printf 'discover client_ip=%s client_mac=%s\\n' "$(state eth0_client_ip)" \\
+            "$(state eth0_client_mac)" >> "$CALLS"
+        exit 0 ;;
+esac
+exec {shlex.quote(sys.executable)} "$@"
+""")
     for executable in bin_dir.iterdir():
         executable.chmod(0o755)
     block = tmp_path / "wifi/mac-contract-blocked"
@@ -101,7 +118,8 @@ esac
                      source.index("# 이미 로드된 모듈이 있으면")]
     body = (prepare + functions + phase).replace(
         "/usr/local/scripts/update_mac.sh", str(SCRIPTS / "update_mac.sh")
-    ).replace("/sys/class/net", str(sysfs)).replace("/run/wifi", str(tmp_path / "wifi"))
+    ).replace("/sys/class/net", str(sysfs)).replace("/run/wifi", str(tmp_path / "wifi")
+    ).replace("/tmp/eth0_client_", str(peer_dir / "eth0_client_"))
     library = tmp_path / "mac_link_lib.sh"
     library.write_text((SCRIPTS / library.name).read_text().replace("/sys/class/net", str(sysfs)))
     harness = f"""set -euo pipefail
@@ -111,6 +129,7 @@ BRIDGE_IFACE=mlan0
 BRIDGE_NONE=false
 MAC_MODE={shlex.quote(mode)}
 MAC_CLONE_REQUIRE_PEER=true
+{"" if ip_discovery is None else "WBRIDGE_IP_DISCOVERY=" + shlex.quote(ip_discovery)}
 IFACE_ENABLED_DEFAULT=false
 MLAN0_ENABLED=true
 MLAN1_ENABLED={str(secondary_enabled).lower()}
@@ -130,6 +149,7 @@ printf 'association-ready\\n' >> "$CALLS"
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
            "WIFI_INIT_CONF_JSON": str(config), "SYSTEMD_NETWORK_DIR": str(network),
            "SYSFS": str(sysfs), "CALLS": str(calls), "OVERRIDE": override or "",
+           "PEER_DIR": str(peer_dir),
            "RELOAD_RC": str(reload_rc), "WAIT_RC": str(wait_rc), "HELP_RC": str(help_rc)}
     result = subprocess.run(["bash", "-c", harness], env=env, text=True,
                             capture_output=True, timeout=10)
@@ -176,6 +196,62 @@ def test_empty_mac_plan_needs_no_live_address_override(tmp_path):
     result, calls, _ = run_mac_phase(tmp_path, mode="default")
     assert result.returncode == 0, result.stderr
     assert "udev wait --timeout=5" not in calls
+
+
+@pytest.mark.parametrize("mode", ["static", "default"])
+def test_ip_discovery_runs_wired_peer_discovery_without_dynamic_mac(tmp_path, mode):
+    """#597: peer-route needs the peer IP at boot even when the bridge MAC is not cloned."""
+    result, calls, sysfs = run_mac_phase(tmp_path, mode=mode, ip_discovery="true")
+    assert result.returncode == 0, result.stderr
+    # Stale files from an earlier run are cleared first, so a failed discovery cannot
+    # make wifi_peer_net_reapply.sh pin the old peer's route and permanent neigh again.
+    assert "discover client_ip=absent client_mac=absent" in calls, calls
+    if mode == "static":
+        assert (sysfs / "mlan0/address").read_text().strip() == PEER
+
+
+@pytest.mark.parametrize("ip_discovery", [None, "false"])
+def test_static_without_ip_discovery_skips_wired_peer_discovery(tmp_path, ip_discovery):
+    result, calls, _ = run_mac_phase(tmp_path, ip_discovery=ip_discovery)
+    assert result.returncode == 0, result.stderr
+    assert "discover " not in calls
+    assert (tmp_path / "peer/eth0_client_ip").read_text() == "192.168.0.20\n"
+
+
+def test_dynamic_discovery_keeps_existing_peer_file_handling(tmp_path):
+    result, calls, _ = run_mac_phase(tmp_path, mode="dynamic", ip_discovery="false")
+    assert result.returncode == 0, result.stderr
+    assert "discover client_ip=present client_mac=absent" in calls, calls
+
+
+def run_ip_discovery_read(tmp_path, conf_text):
+    """Run wifi_init.sh's own wbridge.ip_discovery read against one config file."""
+    source = (SCRIPTS / "wifi_init.sh").read_text()
+    read = source[source.index("    _disc=$(jq"):source.index("    unset _disc\n")]
+    conf = tmp_path / "conf.json"
+    conf.write_text(conf_text)
+    script = f"""set -euo pipefail
+{read}
+printf '%s\\n' "$WBRIDGE_IP_DISCOVERY"
+"""
+    cp = subprocess.run(["bash", "-c", script], env={**os.environ, "WIFI_INIT_CONF_JSON": str(conf)},
+                        text=True, capture_output=True, timeout=5)
+    assert cp.returncode == 0, cp.stderr
+    return cp.stdout.strip()
+
+
+@pytest.mark.parametrize("value", [True, False, None, "true", "True", "1", 1, "on", "yes",
+                                   "false", "0", 0, "off", "", " true ", "t rue"])
+def test_ip_discovery_read_matches_discovery_script(tmp_path, value):
+    # Oracle: the rule wired_mac_ip_get.py applies to the same key.
+    expected = str(value).strip().lower() in ("1", "true", "yes", "on")
+    conf = json.dumps({"wbridge": {"ip_discovery": value}})
+    assert run_ip_discovery_read(tmp_path, conf) == ("true" if expected else "false")
+
+
+@pytest.mark.parametrize("conf_text", ['{"wbridge": {}}', "{}", "not json"])
+def test_ip_discovery_read_defaults_to_false(tmp_path, conf_text):
+    assert run_ip_discovery_read(tmp_path, conf_text) == "false"
 
 
 def run_unit_condition(tmp_path, unit, status, *, blocked=False, actual=PEER):
