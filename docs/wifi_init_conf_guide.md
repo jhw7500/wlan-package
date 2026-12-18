@@ -110,7 +110,7 @@ wifi_init_conf.json
 | 키 | 설명 |
 |----|------|
 | `base` | 인터페이스 기본(baseline) MAC. **`enabled` 여부와 무관하게 `.link`에 기록**한다. 실제 적용은 netdev 생성 시 이루어지며 활성 무선 인터페이스만 기동 중 검증한다. 빈 문자열이면 생략 |
-| `target` | `mac_mode=static`일 때 bridge 인터페이스의 MAC 소스. 빈 문자열이면 base로 폴백. `wifi <iface> mac target <MAC>`은 target만 저장하며 mac_mode는 별도로 설정해야 한다 |
+| `target` | `mac_mode=static`일 때 bridge 인터페이스의 MAC 소스. 빈 문자열이면 base로 폴백. `wifi <iface> mac target <MAC>`은 target만 저장하며 mac_mode는 별도로 설정해야 한다(mac_mode가 static이 아니거나, bridge 인터페이스가 아니거나, bridge가 꺼져 있으면 안내를 출력한다). `wifi <iface> spoof static`은 부팅 때 찾은 유선 peer MAC(`/tmp/eth0_client_mac`)을 target에 쓰고, `spoof dynamic`은 target을 비운다. 둘 다 bridge 인터페이스에서는 `wbridge.mac_mode`를 같은 값(static/dynamic)으로 함께 바꾸며, 다른 인터페이스에서는 target만 쓰고 안내를 출력한다. bridge가 꺼져 있으면(아래 override 조건) 설정은 저장하되 부팅 때 base를 쓴다고 안내한다(#597) |
 
 > **적용 규칙 (#110~)**
 > - mlan0/mlan1 모두 `enabled` 여부와 무관하게 `base`를 먼저 반영(baseline). (기존: iface `enabled=false`면 MAC 설정 전체 skip → mlan1 비활성 시 base 미반영)
@@ -140,9 +140,9 @@ wifi_init_conf.json
 | `bridge_iface` | string | `"mlan0"` | bridge에 사용할 인터페이스. `"mlan0"` 또는 `"mlan1"`. `mlan1`이면 moal insmod `bridge_wlan_idx=1`로 전달(engine=moal 시). pcap 트랙은 `wifi_bridge@mlan0`에 하드코딩 |
 | `mac_mode` | string | `"dynamic"` | MAC 주소 모드. `"default"` (base만), `"dynamic"` (유선측 MAC 동적 획득→base), `"static"` (target→base) |
 | `mac_clone_require_peer` | bool | `true` | `mac_mode=dynamic` 전용. 클론 MAC을 **유선 peer를 실제로 찾은 부팅에서만** 유지한다. 아래 [클론 MAC 잔재](#클론-mac-잔재--mac_clone_require_peer) 참고 |
-| `ip_discovery` | bool | `false` | dynamic MAC 모드에서 MAC 확보 후 클라이언트 IP까지 탐색할지. `false`면 MAC만 확보 후 즉시 종료(부팅 가속, host route 미등록). `true`면 IP 탐색(passive→unicast→sweep) + host route(`/32 dev eth0` src=무선IP) + peer neigh(permanent) 자동 등록. 양방향 라우팅 완성에는 `peer_route.enabled=true` **또는 `moal.local_hairpin=1`** 필요 (등록 게이트가 둘 중 하나면 열림) |
+| `ip_discovery` | bool | `false` | 부팅 유선 peer 탐색(`wired_mac_ip_get.py`)에서 클라이언트 IP까지 탐색할지. `true`면 `mac_mode`와 관계없이(static·default 포함) 부팅마다 탐색하며, dynamic이 아니면 탐색 전 `/tmp/eth0_client_ip`·`/tmp/eth0_client_mac`을 비운다(#597). `false`면 dynamic 모드에서만 탐색하고 MAC만 확보 후 즉시 종료(부팅 가속, host route 미등록). `true`면 IP 탐색(passive→unicast→sweep) + host route(`/32 dev eth0` src=무선IP) + peer neigh(permanent) 자동 등록. 양방향 라우팅 완성에는 `peer_route.enabled=true` **또는 `moal.local_hairpin=1`** 필요 (등록 게이트가 둘 중 하나면 열림). 유선 peer가 보드보다 늦게 켜지면 부팅 탐색이 놓치므로 `wifi {0\|1} br route auto`로 사후 등록 |
 | `eth_client_ip` | string | `""` | 유선 클라이언트 고정 IP. 빈 문자열이면 quick ARP probe 비활성. 네트워크 토폴로지 종속. 유선 호스트가 동일·상이 서브넷을 포함해 여러 IP 주소를 쓰면 의도한 peer 주소를 이 값으로 명시한다. |
-| `eth_link_wait_sec` | int | `5` | dynamic MAC 모드에서 유선 링크 준비 대기 시간 (초). `wired_mac_ip_get.py`에서 사용 (구 기본값 3 → **5**) |
+| `eth_link_wait_sec` | int | `5` | 부팅 유선 peer 탐색(dynamic MAC 모드 또는 `ip_discovery=true`)에서 유선 링크 준비 대기 시간 (초). `wired_mac_ip_get.py`에서 사용 (구 기본값 3 → **5**) |
 | `eth_sweep_subnet` | string | `""` | peer 발견 최후 sweep 대역 (CIDR). sweep는 eth0로 전송되지만 **peer는 mlan0-IP 토폴로지에서 mlan0와 같은 대역**에 있다. 빈값이면 `mlanN.network의 Address 설정값 → mlanN 런타임 inet → eth0 런타임 inet` 순 폴백 — **설정값을 우선 읽어 부팅 race(mlanN IP 미부여 시점에 eth0 관리대역으로 오판)를 차단**한다. ⚠️ 순수 eth0-IP 토폴로지에서 `mlanN.network`에 이전 구성의 `Address`가 남아 있으면 mlanN 대역이 잡히므로, 그 구성에서는 이 값을 명시해 우회, 예: `"192.168.0.0/24"` |
 | `peer_route.enabled` | bool | `false` | 양방향 BD↔유선peer 라우팅(eth0 host scope IP/table 100 + host route + ARP/RPF sysctl) **마스터 스위치**(옵션 X). `false`면 부팅 시 모든 변경을 revert(기본 투명 브릿지 — 토폴로지 무관 안전). BD가 유선 peer와 **직접** 통신해야 하는 mlan0-IP 토폴로지에서만 `true`(+ `ip_discovery=true`, `arp_ignore_always.enabled=false` 권장). **토폴로지(IP 배치)는 이 JSON이 아니라 `wifi <iface> ip`/webui로 결정.** invalid/missing이면 factory default=`true` |
 | `arp_ignore_always.enabled` | bool | `true` | `peer_route`와 **독립**으로 `arp_ignore=1`/`arp_announce=2`를 적용해 클론 MAC 이중 ARP 응답 레이스를 차단. **IP 배치에 종속**: eth0-IP(또는 eth0/mlan0 동일 서브넷) 구성에서 `true`, 순수 mlan0-IP에서 `false`. ⚠️ 아래 주의 박스 참고 |

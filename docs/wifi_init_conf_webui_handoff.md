@@ -229,9 +229,9 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 | `wbridge.bridge_iface` | 브릿지 무선 인터페이스 | enum | `mlan0` | `mlan0`\|`mlan1` | caution | boot | mlan1이면 moal `bridge_wlan_idx=1`. pcap 트랙은 mlan0 하드코딩 |
 | `wbridge.mac_mode` | 브릿지 MAC 결정 방식 | enum | `dynamic` | `default`\|`dynamic`\|`static` | caution | boot | dynamic=유선측 MAC 동적 획득 |
 | `wbridge.mac_clone_require_peer` | 클론 MAC 유선 peer 필수 | bool | `true` | true\|false | caution | boot | `mac_mode=dynamic` 전용. true=유선 peer를 찾은 부팅에서만 클론 유지(없으면 `mac.<iface>.base` → base도 없으면 `.link` MACAddress 제거 → 드라이버 기본 MAC). false=직전 클론이 `.link`에 남아 다음 부팅에도 재적용(같은 PC로 여러 기기 설정 시 MAC 중복) |
-| `wbridge.ip_discovery` | 클라이언트 IP 탐색 | bool | `false` | true\|false | yes | boot | dynamic MAC 확보 후 클라이언트 IP 탐색+host route(/32 dev eth0) 등록. false=MAC만 확보(부팅 가속) |
+| `wbridge.ip_discovery` | 클라이언트 IP 탐색 | bool | `false` | true\|false | yes | boot | 부팅 유선 peer 탐색에서 클라이언트 IP 탐색+host route(/32 dev eth0) 등록. true=mac_mode와 관계없이(static·default 포함) 탐색, false=dynamic에서만 MAC만 확보(부팅 가속) |
 | `wbridge.eth_client_ip` | 유선 클라이언트 고정 IP | string | `""` | IPv4 또는 `""`(=비활성) | caution | boot | 빈값이면 quick ARP probe 비활성 |
-| `wbridge.eth_link_wait_sec` | 유선 링크 대기(초) | int | `5` | 양의 정수 | yes | boot | dynamic MAC 모드에서 유선 링크 up 대기 |
+| `wbridge.eth_link_wait_sec` | 유선 링크 대기(초) | int | `5` | 양의 정수 | yes | boot | 부팅 유선 peer 탐색(dynamic MAC 모드 또는 ip_discovery=true)에서 유선 링크 up 대기 |
 | `wbridge.eth_sweep_subnet` | peer sweep 대역(CIDR) | string | `""` | CIDR(예: `192.168.1.0/24`) 또는 `""` | caution | boot | 빈값이면 eth0→mlan0 inet 순 폴백. 정적 CIDR 권장 |
 | `wbridge.peer_route.enabled` | 양방향 peer 라우팅 마스터 | bool | `false` | true\|false | caution | boot | 옵션 X. false=기본 투명 브릿지(토폴로지 무관 안전). BD가 유선 peer와 직접 통신하는 mlan0-IP 토폴로지에서만 true(+ip_discovery=true, arp_ignore_always=false). **토폴로지=IP 배치는 `wifi <iface> ip`/webui로 별도 결정** |
 | `wbridge.arp_ignore_always.enabled` | ARP 정책(토폴로지 종속) | bool | `true` | true\|false | caution | boot | `peer_route`와 독립. 클론 MAC 이중 ARP 레이스 차단(`arp_ignore=1`/`arp_announce=2`). eth0-IP/동일서브넷=true, 순수 mlan0-IP=false. **아래 주의** |

@@ -395,10 +395,10 @@
         "ip_discovery": {
           "type": "boolean",
           "default": false,
-          "description": "dynamic MAC 확보 후 클라이언트 IP 탐색 + host route(/32 dev eth0) 등록 여부. false면 MAC만 확보 후 종료",
+          "description": "부팅 유선 peer 탐색에서 클라이언트 IP 탐색 + host route(/32 dev eth0) 등록 여부. true면 mac_mode와 관계없이(static·default 포함) 부팅마다 탐색. false면 dynamic 모드에서만 MAC만 확보 후 종료",
           "x-ui-editable": "yes",
           "x-apply-timing": "boot",
-          "x-consumer": "wired_mac_ip_get.py"
+          "x-consumer": "wifi_init.sh, wired_mac_ip_get.py"
         },
         "eth_client_ip": {
           "type": "string",
@@ -412,7 +412,7 @@
           "type": "integer",
           "default": 5,
           "minimum": 1,
-          "description": "dynamic MAC 모드에서 유선 링크 up 대기 시간(초)",
+          "description": "부팅 유선 peer 탐색(dynamic MAC 모드 또는 ip_discovery=true)에서 유선 링크 up 대기 시간(초)",
           "x-ui-editable": "yes",
           "x-apply-timing": "boot",
           "x-consumer": "wired_mac_ip_get.py"
