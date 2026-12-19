@@ -11,8 +11,10 @@ wifi.sh 를 실제로 실행한다. logger·sync·systemctl 은 PATH 스텁이�
 wifi_radio_test.sh 의 T76~T78 이 본다.
 """
 import copy
+import fcntl
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -326,3 +328,132 @@ def test_bench_set_engine_leaves_a_bad_config_unchanged(tmp_path, bad):
     assert "[ERROR]" in cp.stderr
     assert "engine set in JSON" not in cp.stdout
     assert not calls.exists()
+
+
+def _hold_radio_json_lock(run_dir):
+    """radio-apply·OPC 처럼 다른 프로세스가 radio-json.lock(wifi_radio_json_lock_acquire 의 FD8 잠금)을
+    쥔 상태를 만든다. 돌려준 fd 를 닫으면 풀린다."""
+    run_dir.mkdir(exist_ok=True)
+    fd = os.open(run_dir / "radio-json.lock", os.O_WRONLY | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
+
+
+# 설정 파일을 읽고 고쳐 쓰는 CLI 경로는 라디오 쓰기·OPC 와 같은 radio-json 잠금을 잡는다(#604). 잠금이 차
+# 있으면 읽기~기록 구간이 겹쳐 한쪽 변경이 사라지므로 설정을 그대로 두고 라디오 쓰기와 같은 문구로 실패한다.
+# 잠금이 비어 있을 때의 기록은 test_valid_config_is_written 이 본다. nss-off 는 전부터 잠그던
+# fwcfg_update 경로라 대조군이다.
+@pytest.mark.parametrize("name, argv, keys, old, new, marker", CASES, ids=[c[0] for c in CASES])
+def test_busy_radio_json_lock_leaves_config_unchanged(tmp_path, name, argv, keys, old, new, marker):
+    wifi = Wifi(tmp_path)
+    doc = copy.deepcopy(BASE)
+    _set(doc, keys, old)
+    wifi.conf.write_text(json.dumps(doc, indent=2) + "\n")
+    before = wifi.conf.read_bytes()
+    fd = _hold_radio_json_lock(tmp_path / "run")
+    try:
+        cp = wifi.run(argv)
+    finally:
+        os.close(fd)
+
+    assert cp.returncode != 0, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert wifi.temps() == []
+    assert "radio JSON transaction busy" in cp.stderr, cp.stderr
+    assert marker not in cp.stdout
+
+
+# 잠금을 푸는 코드를 mv 뒤에 넣어도 mv 실패의 종료 코드를 잃지 않는다(#604). update_json_* 7개 함수는
+# 마지막 mv 의 결과를 돌려주고 호출부는 `|| exit 1` 로 끝난다. mv 대역은 설정 파일로 옮기는 호출만 실패한다.
+MV_FAIL_CASES = ["br-txq", "roam-diff", "roam-gate", "stand", "set-fem", "iface-standard",
+                 "txpwrlimit", "cal", "mac-target", "spoof-dynamic"]
+REAL_MV = shutil.which("mv")
+
+
+@pytest.mark.parametrize("name", MV_FAIL_CASES)
+def test_failed_mv_into_the_config_still_fails_the_command(tmp_path, name):
+    _, argv, keys, old, _, marker = next(c for c in CASES if c[0] == name)
+    wifi = Wifi(tmp_path)
+    doc = copy.deepcopy(BASE)
+    _set(doc, keys, old)
+    wifi.conf.write_text(json.dumps(doc, indent=2) + "\n")
+    before = wifi.conf.read_bytes()
+    _exe(tmp_path / "bin" / "mv",
+         f'#!/bin/bash\n[ "${{@: -1}}" = {shlex.quote(str(wifi.conf))} ] && exit 1\n'
+         f'exec {shlex.quote(REAL_MV)} "$@"\n')
+
+    cp = wifi.run(argv)
+
+    assert cp.returncode != 0, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert marker not in cp.stdout
+
+
+# 잠금이 차 있어 설정을 바꾸지 못할 때는 그 앞의 부작용도 일어나면 안 된다(#604 리뷰). FW 송신출력 적용
+# (mlanutl hostcmd)·보정 파일 반입·`Updated:` 출력보다 잠금을 먼저 잡는다. 잠금이 비었을 때 같은 부작용이
+# 실제로 일어나는 것을 함께 확인해, 스텁이 호출을 기록할 수 있는 상태에서의 "호출 없음"임을 보인다.
+def _busy_run(wifi, tmp_path, argv):
+    wifi.conf.write_text(json.dumps(BASE, indent=2) + "\n")
+    before = wifi.conf.read_bytes()
+    fd = _hold_radio_json_lock(tmp_path / "run")
+    try:
+        cp = wifi.run(argv)
+    finally:
+        os.close(fd)
+    assert cp.returncode != 0, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert "radio JSON transaction busy" in cp.stderr, cp.stderr
+    return cp
+
+
+def _stub_mlanutl(tmp_path):
+    calls = tmp_path / "mlanutl.calls"
+    _exe(tmp_path / "bin" / "mlanutl", f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit 0\n')
+    return calls
+
+
+@pytest.mark.parametrize("busy", [False, True], ids=["free", "busy"])
+def test_iface_txpwrlimit_applies_fw_only_when_it_can_persist(tmp_path, busy):
+    wifi = Wifi(tmp_path)
+    calls = _stub_mlanutl(tmp_path)
+    if busy:
+        _busy_run(wifi, tmp_path, ["mlan0", "txpwrlimit", "low"])
+        assert not calls.exists(), calls.read_text()
+    else:
+        wifi.conf.write_text(json.dumps(BASE, indent=2) + "\n")
+        cp = wifi.run(["mlan0", "txpwrlimit", "low"])
+        assert cp.returncode == 0, cp.stdout + cp.stderr
+        assert len(calls.read_text().splitlines()) == 5
+        assert json.loads(wifi.conf.read_text())["mlan0"]["TXPWRLIMIT_PATH"] == \
+            "/lib/firmware/cts/txpwrlimit_cfg_9098_low.conf"
+
+
+@pytest.mark.parametrize("busy", [False, True], ids=["free", "busy"])
+@pytest.mark.parametrize("prefix", [[], ["mlan0"]], ids=["global", "mlan0"])
+def test_cal_conf_stages_the_file_only_when_it_can_persist(tmp_path, prefix, busy):
+    wifi = Wifi(tmp_path)
+    cts = tmp_path / "cts"
+    cts.mkdir()
+    helper_calls = tmp_path / "calbk.calls"
+    helper = tmp_path / "bin" / "calbk"
+    _exe(helper, f'#!/bin/sh\nprintf "%s\\n" "$1" >> "{helper_calls}"\nexit 0\n')
+    wifi.env |= {"WIFI_CTS_DIR": str(cts), "WIFI_CAL_BACKUP_SH": str(helper)}
+    src = tmp_path / "MyCal.conf"
+    src.write_text("01 00 0F 00 08 00\n")
+    argv = [*prefix, "cal", str(src)]
+    if busy:
+        cp = _busy_run(wifi, tmp_path, argv)
+        assert sorted(p.name for p in cts.iterdir()) == []
+        assert not helper_calls.exists(), helper_calls.read_text()
+        assert "Updated:" not in cp.stdout
+    else:
+        wifi.conf.write_text(json.dumps(BASE, indent=2) + "\n")
+        cp = wifi.run(argv)
+        assert cp.returncode == 0, cp.stdout + cp.stderr
+        assert (cts / "MyCal.conf").read_text() == src.read_text()
+        assert helper_calls.read_text().split() == ["check", "mark"]
+
+
+def test_global_txpwrlimit_reports_nothing_updated_when_busy(tmp_path):
+    cp = _busy_run(Wifi(tmp_path), tmp_path, ["txpwrlimit", "low"])
+    assert "Updated:" not in cp.stdout, cp.stdout

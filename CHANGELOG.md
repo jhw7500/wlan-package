@@ -12,6 +12,16 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 실행 시간이 3초 늘고, 그동안 같은 인터페이스의 설정 변경 잠금(shared)을 쥔다. 그 사이 psk·key·stage-psk, `connect --no-save` 같은 독점 명령은 busy(종료 코드 6)로 끝날 수 있다.
   - `spoof dynamic`·`mac target`·부팅 탐색·`br peer` 는 그대로다. 적용 시점도 지금처럼 다음 부팅이다.
   - `dist/wlan/usr/local/scripts/tests/test_wifi_spoof_mac_mode.py` 가 가짜 관찰 헬퍼로 고정하는 것: 후보 하나인 경우(부팅 파일 없음·깨짐·같음·다름), 거부하는 경우(0개·여럿·링크 down·오류·사용법·형식 오류, 부팅 파일 있음·없음, 브리지 iface 가 아닐 때의 안내), 링크·라우트·neigh 명령을 부르지 않고 부팅 파일을 바꾸지 않는 것.
+- **설정 파일을 고쳐 쓰는 CLI 명령이 라디오 쓰기와 같은 잠금을 잡고, MAC·브리지 안내를 실제 동작에 맞춘다** (#604, SemVer patch)
+  - 설정 기록 잠금: `wifi_init_conf.json` 을 읽고 고쳐 쓰는 CLI 경로가 라디오 쓰기·OPC 와 같은 `radio-json.lock`(비차단)을 잡는다. 대상은 `set`·`cal`·`txpwrlimit`·`stand`, `<iface>`(eth0 포함) 의 `standard`·`txpwrlimit`·`cal`·`roam`·`mac target`·`spoof`·`br txq`·`br <engine>`·`br profile … apply`·`stat interval`·`rate`·`mcs` 다. FW 송신출력 적용(`<iface> txpwrlimit`)이나 보정·송신출력 파일 반입(`cal`·`txpwrlimit` 의 `*.conf`)이 있는 명령은 그보다 먼저 잠금을 잡는다. 예전에는 라디오 쓰기(radio-apply·nss·antcfg·OPC)와 읽기~기록 구간이 겹치면 한쪽 변경이 사라질 수 있었다.
+  - 동작 변경: 다른 프로세스가 잠금을 쥐고 있으면 설정을 바꾸지 않고 `Error: radio JSON transaction busy; <키> not changed` 와 종료 코드 1 로 끝난다. 라디오·OPC 트랜잭션과 겹칠 때뿐 아니라 위 명령끼리 동시에 돌 때, nss·antcfg 가 도는 동안에도 그렇다. 이때 FW 송신출력과 반입할 파일도 바꾸지 않는다. 다시 실행하면 된다. 전역 명령(`set`·`cal`·`txpwrlimit`·`stand`)과 eth0 대상 명령(`wifi eth0 cal`·`standard` 등)도 이제 잠금 디렉터리(`/run/wifi`)를 만들 수 있어야 한다.
+  - `br status` 의 `eth_sweep_subnet` 안내를 `ip_discovery=true` 이면 `mac_mode` 와 상관없이 낸다. #597 부터 부팅 탐색이 도는 조건과 같다.
+  - 브리지 iface 가 아닌 iface 에서 `mac target` 의 MAC 오류 안내가 `mac_mode=dynamic` 으로 되돌린다고 하지 않고, 그 iface 는 부팅 때 target 대신 base MAC 을 쓴다고 알린다. 브리지 iface 의 안내는 그대로다.
+  - `wifi eth0 spoof static|dynamic` 을 `mac target` 처럼 거부한다(설정 그대로, 종료 코드 1, 유선 관찰도 하지 않음). eth0 는 부팅 때 base MAC 만 써서 기록한 target 이 쓰이지 않았다.
+  - 부르는 곳이 없던 `usr/local/logger/wifi_mac_get.py` 를 패키지에서 뺐다. 업그레이드하면 dpkg 가 기존 파일을 지운다.
+  - 인계 문서(`docs/wifi_init_conf_webui_handoff.md`) 6절의 "타겟 보드에서는 아직 시험하지 않았다" 를 #600 보드 시험 결과로 바꿨다.
+  - 이번에 고치지 않은 같은 부류(잠금 없이 설정 파일을 쓰는 경로): `mac base`(`write_mac.sh`, 자체 MAC 잠금만 잡음), `wifi log`(`wifi_logger_control.sh`), FTP `wconfig apply`.
+  - `test_wifi_conf_json_guard.py` 가 위 경로마다 잠금이 차 있으면 설정을 그대로 두는 것, 그때 FW 적용·파일 반입·`Updated:` 출력도 없는 것, mv 실패가 실패로 끝나는 것을, `test_wifi_spoof_mac_mode.py` 가 `spoof static` 의 잠금, eth0 거부, `mac target` 안내, `br status` 안내를 고정한다. `wifi_cal_backup_test.sh` 는 잠금 디렉터리를 작업 디렉터리로 옮긴다.
 
 ## 0.8.15 (2026-12-19)
 

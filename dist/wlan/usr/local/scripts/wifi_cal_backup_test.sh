@@ -47,7 +47,10 @@ run_cal() {
         "$SCRIPT" "$@"
 }
 
+# wifi.sh cal 은 설정을 쓰기 전에 radio-json 잠금을 잡는다(#604). 잠금 디렉터리를 WORK 로 옮겨
+# 비루트에서도 /run/wifi 없이 돈다.
 run_wifi_cal() {
+    WIFI_RUN_DIR="$WORK/run" \
     WIFI_INIT_CONF_JSON="$JSON" \
     WIFI_CAL_BACKUP_SH="$SCRIPT" \
     WIFI_CTS_DIR="$CTS" \
