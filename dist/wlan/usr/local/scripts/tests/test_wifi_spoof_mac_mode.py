@@ -7,6 +7,11 @@ wifi_init.sh 원문에서 잘라 낸 설정 읽기·정규화·브리지 활성 
 부팅 때 고를 MAC 과 출처까지 본다(소비자 대조). wifi.sh 하네스는 test_wifi_conf_json_guard.py 와
 같다(logger·sync·systemctl 스텁, 잠금은 WIFI_RUN_DIR). 유선 peer MAC 파일은
 WIFI_ETH_CLIENT_MAC_FILE 로 옮긴다.
+
+#603 부터 `spoof static` 은 부팅 파일이 아니라 지금 eth0 에 보이는 유선 장치를 `br peer` 헬퍼
+(wired_peer_mac.py)로 관찰해 정한다. 헬퍼는 WIFI_PEER_SCRIPT_DIR 의 가짜 wired_peer_mac.py 로 바꿔
+출력·종료 코드를 정하고 호출 인자를 기록한다. 헬퍼가 eth0·라우트·neigh·/tmp 를 바꾸지 않는다는 것은
+test_wired_peer_mac.py 가 고정한다.
 """
 import copy
 import json
@@ -68,6 +73,18 @@ def _exe(path, text):
     path.chmod(0o755)
 
 
+# 가짜 wired_peer_mac.py: 설정 JSON 의 out(한 줄 한 MAC)·err·rc 를 그대로 내고, 받은 인자를 기록한다.
+FAKE_PEER = """import json, sys
+cfg = json.load(open({cfg!r}))
+with open({log!r}, "a") as handle:
+    handle.write(json.dumps(sys.argv[1:]) + "\\n")
+sys.stdout.write("".join(mac + "\\n" for mac in cfg["out"]))
+if cfg["err"]:
+    sys.stderr.write(cfg["err"] + "\\n")
+sys.exit(cfg["rc"])
+"""
+
+
 class Wifi:
     def __init__(self, tmp_path, doc=None, client_mac: "str | None" = PEER):
         self.dir = tmp_path / "etc"
@@ -82,12 +99,30 @@ class Wifi:
         self.bin.mkdir()
         for name in ("logger", "sync", "systemctl"):
             _exe(self.bin / name, "#!/bin/sh\nexit 0\n")
+        peer_dir = tmp_path / "peer"
+        peer_dir.mkdir()
+        self.peer_cfg = tmp_path / "peer.json"
+        self.peer_log = tmp_path / "peer.log"
+        (peer_dir / "wired_peer_mac.py").write_text(
+            FAKE_PEER.format(cfg=str(self.peer_cfg), log=str(self.peer_log)))
+        # 기본: 지금 eth0 에 부팅 때와 같은 유선 장치 하나가 보인다.
+        self.set_peers([PEER])
         self.env = os.environ | {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "WIFI_RUN_DIR": str(tmp_path / "run"),
             "WIFI_INIT_CONF_JSON": str(self.conf),
             "WIFI_ETH_CLIENT_MAC_FILE": str(self.client),
+            "WIFI_PEER_SCRIPT_DIR": str(peer_dir),
         }
+
+    def set_peers(self, out, rc=0, err=""):
+        self.peer_cfg.write_text(json.dumps({"out": out, "rc": rc, "err": err}))
+
+    def peer_calls(self):
+        """관찰 헬퍼가 받은 인자 목록(호출마다 하나). 부르지 않았으면 []."""
+        if not self.peer_log.exists():
+            return []
+        return [json.loads(line) for line in self.peer_log.read_text().splitlines()]
 
     def run(self, *argv):
         return subprocess.run(["bash", str(WIFI), *argv], env=self.env, cwd=self.dir,
@@ -178,6 +213,8 @@ def test_spoof_static_fixes_the_boot_mac_to_the_wired_peer(tmp_path, arg):
     assert wifi.temps() == []
     # 다음 부팅에서 다른 peer 를 찾아도 고정한 MAC 을 쓴다.
     assert boot_mac(tmp_path, wifi.conf, OTHER_PEER) == f"mlan0 {PEER} target"
+    # 지금 eth0 를 한 번, 기본 관찰 시간(인자 없음)으로 본다(#603).
+    assert wifi.peer_calls() == [[]]
 
 
 @pytest.mark.parametrize("arg", ["dynamic", "0"])
@@ -198,6 +235,8 @@ def test_spoof_dynamic_returns_the_boot_mac_to_the_wired_peer(tmp_path, arg):
     assert wifi.read() == expected
     assert wifi.temps() == []
     assert boot_mac(tmp_path, wifi.conf, OTHER_PEER) == f"mlan0 {OTHER_PEER} dynamic"
+    # dynamic 은 MAC 을 고르지 않으므로 eth0 를 관찰하지 않는다(3초를 쓰지 않는다).
+    assert wifi.peer_calls() == []
 
 
 @pytest.mark.parametrize("bridge, iface", [("mlan0", "mlan1"), ("mlan1", "mlan0"), ("none", "mlan0")])
@@ -250,19 +289,156 @@ def test_spoof_finds_the_bridge_iface_the_way_wifi_init_does(
 @pytest.mark.parametrize("content", [
     None, "", "\n", "garbage\n", "01:00:5e:00:00:01\n", "00:00:00:00:00:00\n", "ff:ff:ff:ff:ff:ff\n",
 ], ids=["missing", "empty", "newline", "garbage", "multicast", "zero", "broadcast"])
-def test_spoof_static_without_a_usable_wired_peer_mac_changes_nothing(tmp_path, content):
+def test_spoof_static_does_not_need_a_usable_boot_file(tmp_path, content):
+    """부팅 탐색을 하지 않은 장치(파일 없음)나 깨진 파일이어도 지금 보이는 장치 하나로 고정한다(#603)."""
     wifi = Wifi(tmp_path, BASE, client_mac=None)
     if content is not None:
         wifi.client.write_text(content)
+
+    cp = wifi.run("mlan0", "spoof", "static")
+
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert cp.stdout == f"spoofing mode set to static for mlan0 (mac={PEER})\n"
+    # 쓸 수 없는 부팅 값은 비교·안내에 쓰지 않는다.
+    assert cp.stderr == ""
+    expected = copy.deepcopy(BASE)
+    expected["mac"]["mlan0"]["target"] = PEER
+    expected["wbridge"]["mac_mode"] = "static"
+    assert wifi.read() == expected
+    assert wifi.temps() == []
+    assert boot_mac(tmp_path, wifi.conf, OTHER_PEER) == f"mlan0 {PEER} target"
+
+
+def test_spoof_static_uses_the_wired_peer_seen_now_and_notes_a_different_boot_value(tmp_path):
+    """부팅 파일과 관찰이 다르면 관찰을 기록하고 두 값을 알린다(#603 우선순위 규칙)."""
+    wifi = Wifi(tmp_path, BASE)  # 부팅 때 찾은 값은 PEER
+    wifi.set_peers([OTHER_PEER])  # 부팅 뒤 장치를 바꿨다
+
+    cp = wifi.run("mlan0", "spoof", "static")
+
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert cp.stdout == f"spoofing mode set to static for mlan0 (mac={OTHER_PEER})\n"
+    assert cp.stderr.startswith("Note:"), cp.stderr
+    assert PEER in cp.stderr and OTHER_PEER in cp.stderr
+    expected = copy.deepcopy(BASE)
+    expected["mac"]["mlan0"]["target"] = OTHER_PEER
+    expected["wbridge"]["mac_mode"] = "static"
+    assert wifi.read() == expected
+    assert boot_mac(tmp_path, wifi.conf, PEER) == f"mlan0 {OTHER_PEER} target"
+    assert wifi.peer_calls() == [[]]
+
+
+# 후보를 하나로 정할 수 없는 관찰 결과: (헬퍼 stdout 줄, 종료 코드, 헬퍼 stderr)
+REFUSALS = {
+    "none": ([], 1, "no wired device MAC seen on eth0 in 3s"),
+    "many": ([PEER, OTHER_PEER], 0, ""),
+    "link-down": ([], 3, "eth0 link down (no carrier)"),
+    "error": ([], 4, "Error: raw socket not permitted (root/CAP_NET_RAW required)"),
+    "usage": ([], 2, "Usage: wired_peer_mac.py [1..10]"),
+    "bad-output": (["garbage"], 0, ""),
+    "multicast-output": (["01:00:5e:00:00:01"], 0, ""),
+    "empty-output": ([], 0, ""),
+}
+
+
+@pytest.mark.parametrize("boot", [PEER, None], ids=["boot-file", "no-boot-file"])
+@pytest.mark.parametrize("case", list(REFUSALS))
+def test_spoof_static_refuses_unless_exactly_one_wired_peer_is_seen(tmp_path, case, boot):
+    """0개·여럿·링크 down·오류면 부팅 파일이 있어도 설정을 그대로 두고 이유와 고정 방법을 알린다(#603)."""
+    wifi = Wifi(tmp_path, BASE, client_mac=boot)
+    wifi.set_peers(*REFUSALS[case])
     before = wifi.conf.read_bytes()
 
     cp = wifi.run("mlan0", "spoof", "static")
 
     assert cp.returncode != 0, cp.stdout + cp.stderr
     assert wifi.conf.read_bytes() == before
-    assert "Error" in cp.stdout + cp.stderr
-    assert "spoofing mode set" not in cp.stdout
     assert wifi.temps() == []
+    assert "spoofing mode set" not in cp.stdout
+    assert "Error:" in cp.stderr and "설정을 바꾸지 않았다" in cp.stderr, cp.stderr
+    # 특정 MAC 을 고르는 방법: mac_mode 가 static 이 아니면 두 키를 함께 저장해야 하고
+    # mac target 만으로는 고정되지 않는다.
+    assert "mac.mlan0.target" in cp.stderr and "wbridge.mac_mode=static" in cp.stderr
+    assert "그것만으로는 고정되지 않는다" in cp.stderr
+    # 부팅 때 찾은 값은 있을 때만 참고로 보인다.
+    assert ("부팅 때" in cp.stderr) == (boot is not None), cp.stderr
+    if case == "many":
+        assert PEER in cp.stderr and OTHER_PEER in cp.stderr
+    if case == "none":
+        # 조용한 장치의 한계와 대처(#603 완료 조건 5).
+        assert "트래픽" in cp.stderr
+    assert wifi.peer_calls() == [[]]
+
+
+def test_spoof_static_refusal_on_a_static_bridge_points_to_mac_target_and_it_works(tmp_path):
+    """이미 mac_mode=static 이면(재부팅 뒤 다시 고정하는 #603 의 주 시나리오) mac target 하나로 된다고 안내한다."""
+    doc = copy.deepcopy(BASE)
+    doc["mac"]["mlan0"]["target"] = PEER
+    doc["wbridge"]["mac_mode"] = "static"
+    wifi = Wifi(tmp_path, doc, client_mac=None)
+    wifi.set_peers(*REFUSALS["many"])
+    before = wifi.conf.read_bytes()
+
+    cp = wifi.run("mlan0", "spoof", "static")
+
+    assert cp.returncode != 0, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert "'wifi mlan0 mac target <MAC>' 을 실행한다" in cp.stderr, cp.stderr
+    assert "고정되지 않는다" not in cp.stderr
+    # 안내대로 하면 다음 부팅에 그 MAC 을 쓴다(소비자 대조).
+    cp = wifi.run("mlan0", "mac", "target", OTHER_PEER)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert boot_mac(tmp_path, wifi.conf, PEER) == f"mlan0 {OTHER_PEER} target"
+
+
+@pytest.mark.parametrize("bridge, iface", [("mlan0", "mlan1"), ("mlan1", "mlan0"), ("none", "mlan0")])
+@pytest.mark.parametrize("mode", ["dynamic", "static"])
+def test_spoof_static_refusal_on_a_non_bridge_iface_does_not_suggest_mac_mode(tmp_path, bridge, iface, mode):
+    """브리지 iface 가 아니면 target 이 부팅 때 쓰이지 않으므로 고정 방법 대신 그 사실을 알린다.
+
+    두 키를 함께 저장하라는 안내를 따르면 이 iface 는 고정되지 않고 브리지 iface 의 부팅 MAC 이
+    바뀐다(Tribunal A-R1-001).
+    """
+    doc = copy.deepcopy(BASE)
+    doc["wbridge"]["bridge_iface"] = bridge
+    doc["wbridge"]["mac_mode"] = mode
+    wifi = Wifi(tmp_path, doc, client_mac=None)
+    wifi.set_peers(*REFUSALS["many"])
+    before = wifi.conf.read_bytes()
+
+    cp = wifi.run(iface, "spoof", "static")
+
+    assert cp.returncode != 0, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert "설정을 바꾸지 않았다" in cp.stderr, cp.stderr
+    assert f"mac.{iface}.target 은 부팅 때 쓰이지 않는다" in cp.stderr, cp.stderr
+    assert f"wbridge.bridge_iface={bridge}" in cp.stderr, cp.stderr
+    assert "wbridge.mac_mode=static" not in cp.stderr, cp.stderr
+    assert "mac target" not in cp.stderr, cp.stderr
+
+
+@pytest.mark.parametrize("peers, rc", [([PEER], 0), ([], 1)], ids=["found", "none"])
+def test_spoof_static_does_not_touch_eth0_routes_neigh_or_the_boot_file(tmp_path, peers, rc):
+    """관찰은 헬퍼에 맡기고 wifi.sh 는 링크·라우트·neigh 명령이나 /tmp/eth0_* 파일을 건드리지 않는다(#603)."""
+    wifi = Wifi(tmp_path, BASE)
+    net_log = tmp_path / "net.log"
+    for name in ("ip", "arping", "ifconfig", "ethtool"):
+        _exe(wifi.bin / name,
+             f'#!/bin/sh\necho "{name} $*" >> {shlex.quote(str(net_log))}\nexit 0\n')
+    # 양성 대조: 스텁이 호출을 기록하는지 먼저 본다.
+    subprocess.run([str(wifi.bin / "ip"), "link", "show"], check=True, env=wifi.env)
+    assert net_log.read_text() == "ip link show\n"
+    net_log.unlink()
+    boot_before = wifi.client.read_bytes()
+    boot_mtime = wifi.client.stat().st_mtime_ns
+    wifi.set_peers(peers, rc)
+
+    wifi.run("mlan0", "spoof", "static")
+
+    assert not net_log.exists(), net_log.read_text()
+    assert wifi.client.read_bytes() == boot_before
+    assert wifi.client.stat().st_mtime_ns == boot_mtime
+    assert wifi.peer_calls() == [[]]
 
 
 @pytest.mark.parametrize("bad", list(BAD), ids=list(BAD))

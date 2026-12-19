@@ -5,6 +5,14 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+- **`wifi <iface> spoof static` 이 부팅 때 남은 파일 대신 지금 eth0 에 보이는 유선 장치 MAC 을 고정한다** (#603, SemVer patch)
+  - 예전에는 부팅 탐색이 남긴 `/tmp/eth0_client_mac` 만 읽었다. 부팅 탐색을 하지 않는 구성(브리지가 켜져 있어도 `mac_mode` 가 static·default 이고 `ip_discovery=false`)에서는 재부팅 뒤 파일이 없어 다시 고정할 수 없었다. 부팅 뒤 유선 장치를 바꾸면 지금 연결되지 않은 옛 MAC 을 성공으로 기록했다.
+  - 이제 `br peer` 와 같은 헬퍼(`wired_peer_mac.py`, 3초)로 그 자리에서 관찰해 후보가 정확히 하나일 때만 기록한다. 부팅 때 찾은 값과 다르면 두 값을 stderr Note 로 알린다.
+  - 동작 변경: 후보가 0개(3초 동안 아무것도 보내지 않는 장치)이거나 여럿(스위치 뒤 여러 장치)이거나, eth0 링크가 down 이거나 관찰에 실패하면 설정을 바꾸지 않고 종료 코드 1 로 끝난다. 예전에 파일로 성공하던 경우도 포함된다. stderr 에 이유·후보·부팅 때 찾은 값과 고정 방법을 적는다. 고정 방법은 이미 `wbridge.mac_mode=static` 인 브리지 iface 면 `wifi <iface> mac target <MAC>` 이고, static 이 아닌 브리지 iface 면 Web UI·설정 파일에서 `mac.<iface>.target` 과 `wbridge.mac_mode=static` 을 함께 저장하는 것이다(`mac target` 은 `mac_mode` 를 바꾸지 않는다). 브리지 iface 가 아니면 target 이 부팅 때 쓰이지 않는다는 것만 알린다.
+  - 실행 시간이 3초 늘고, 그동안 같은 인터페이스의 설정 변경 잠금(shared)을 쥔다. 그 사이 psk·key·stage-psk, `connect --no-save` 같은 독점 명령은 busy(종료 코드 6)로 끝날 수 있다.
+  - `spoof dynamic`·`mac target`·부팅 탐색·`br peer` 는 그대로다. 적용 시점도 지금처럼 다음 부팅이다.
+  - `dist/wlan/usr/local/scripts/tests/test_wifi_spoof_mac_mode.py` 가 가짜 관찰 헬퍼로 고정하는 것: 후보 하나인 경우(부팅 파일 없음·깨짐·같음·다름), 거부하는 경우(0개·여럿·링크 down·오류·사용법·형식 오류, 부팅 파일 있음·없음, 브리지 iface 가 아닐 때의 안내), 링크·라우트·neigh 명령을 부르지 않고 부팅 파일을 바꾸지 않는 것.
+
 ## 0.8.15 (2026-12-19)
 
 > SemVer **patch** — 0.8.14 이후 수정 묶음(#573·#574·#577·#580·#583·#586·#592~#595·#597·#600). `wifi br peer` 로 eth0 에 보이는 유선 장치 MAC 후보를 읽고, `spoof static|dynamic` 이 부팅 때 MAC 결정 방식(`wbridge.mac_mode`)까지 바꾸며, `txpwr` dBm 설정·`mon c` 업스트림 단계 대조·로그인 셸 `reboot` 기록을 더하고, bgscan 이 운용 주파수와 연결 SSID 를 스캔해 survey `[in use]` 행이 사라지지 않게 한다. 양산 발급 도구(패키지 밖 `scripts/factory`)는 opcd 의 실제 제어 포트로 대조한다. 드라이버는 0.8.14 와 같다.
