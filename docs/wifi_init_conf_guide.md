@@ -110,7 +110,7 @@ wifi_init_conf.json
 | 키 | 설명 |
 |----|------|
 | `base` | 인터페이스 기본(baseline) MAC. **`enabled` 여부와 무관하게 `.link`에 기록**한다. 실제 적용은 netdev 생성 시 이루어지며 활성 무선 인터페이스만 기동 중 검증한다. 빈 문자열이면 생략 |
-| `target` | `mac_mode=static`일 때 bridge 인터페이스의 MAC 소스. 빈 문자열이면 base로 폴백. `wifi <iface> mac target <MAC>`은 target만 저장하며 mac_mode는 별도로 설정해야 한다(mac_mode가 static이 아니거나, bridge 인터페이스가 아니거나, bridge가 꺼져 있으면 안내를 출력한다). `wifi <iface> spoof static`은 부팅 때 찾은 유선 peer MAC(`/tmp/eth0_client_mac`)을 target에 쓰고, `spoof dynamic`은 target을 비운다. 둘 다 bridge 인터페이스에서는 `wbridge.mac_mode`를 같은 값(static/dynamic)으로 함께 바꾸며, 다른 인터페이스에서는 target만 쓰고 안내를 출력한다. bridge가 꺼져 있으면(아래 override 조건) 설정은 저장하되 부팅 때 base를 쓴다고 안내한다(#597) |
+| `target` | `mac_mode=static`일 때 bridge 인터페이스의 MAC 소스. 빈 문자열이면 base로 폴백. `wifi <iface> mac target <MAC>`은 target만 저장하며 mac_mode는 별도로 설정해야 한다(mac_mode가 static이 아니거나, bridge 인터페이스가 아니거나, bridge가 꺼져 있으면 안내를 출력한다). `wifi <iface> spoof static`은 그 자리에서 eth0를 3초 동안 관찰해(`br peer`와 같은 헬퍼) 유선 장치 MAC 후보가 정확히 하나일 때만 그 MAC을 target에 쓴다. 부팅 때 찾은 값(`/tmp/eth0_client_mac`)은 출처로 쓰지 않고, 관찰과 다르면 두 값을 알린다. 후보가 없거나 여럿이거나 eth0 링크가 down이거나 관찰에 실패하면 설정을 바꾸지 않고 이유·후보·부팅 때 찾은 값을 stderr에 알린다. 관찰 시간 동안 아무것도 보내지 않는 장치는 찾지 못하므로 유선 장치에서 트래픽(예: ping)을 일으킨 뒤 다시 실행하거나, Web UI·설정 파일에서 target과 `mac_mode=static`을 함께 저장한다. 관찰하는 동안 같은 인터페이스의 설정 변경 잠금을 쥐므로 그 사이 psk·key 같은 독점 명령은 busy(종료 코드 6)로 끝날 수 있다(#603). `spoof dynamic`은 target을 비운다. 둘 다 bridge 인터페이스에서는 `wbridge.mac_mode`를 같은 값(static/dynamic)으로 함께 바꾸며, 다른 인터페이스에서는 target만 쓰고 안내를 출력한다. bridge가 꺼져 있으면(아래 override 조건) 설정은 저장하되 부팅 때 base를 쓴다고 안내한다(#597) |
 
 > **적용 규칙 (#110~)**
 > - mlan0/mlan1 모두 `enabled` 여부와 무관하게 `base`를 먼저 반영(baseline). (기존: iface `enabled=false`면 MAC 설정 전체 skip → mlan1 비활성 시 base 미반영)

@@ -502,7 +502,8 @@ WIFI_INIT_CONF_JSON="${WIFI_INIT_CONF_JSON:-/usr/local/etc/wifi_init_conf.json}"
 WIFI_CAL_BACKUP_SH="${WIFI_CAL_BACKUP_SH:-/usr/local/scripts/wifi_cal_backup.sh}"
 WIFI_CTS_DIR="${WIFI_CTS_DIR:-/lib/firmware/cts}"
 WIFI_LOGGER_CONTROL_SH="${WIFI_LOGGER_CONTROL_SH:-/usr/local/scripts/wifi_logger_control.sh}"
-# 부팅 때 wired_mac_ip_get.py 가 찾아 둔 유선 peer MAC — `spoof static` 이 target 으로 쓴다(#597).
+# 부팅 때 wired_mac_ip_get.py 가 찾아 둔 유선 peer MAC. `spoof static` 은 이 값을 target 으로 쓰지 않고
+# 지금 관찰한 값과 다를 때 알림과 거부 안내에만 보인다(#597, #603).
 WIFI_ETH_CLIENT_MAC_FILE="${WIFI_ETH_CLIENT_MAC_FILE:-/tmp/eth0_client_mac}"
 
 # wpa assoc 완료(wpa_state=COMPLETED) 대기 상한(초) — connect / radio-apply 공통 기본값.
@@ -623,6 +624,57 @@ update_json_spoof() {
         echo "Error: JSON update failed for ${iface}.target" >&2
         return 1
     fi
+}
+
+# spoof static 이 고정할 MAC(#603): 부팅 때 남은 파일이 아니라 지금 eth0 에 보이는 유선 장치를 쓴다.
+# br peer 와 같은 헬퍼(_bridge_peer, 기본 3초)로 한 번 관찰해 후보가 정확히 하나면 SPOOF_MAC 에 남기고
+# 0 을 돌려준다. 후보가 0개·여럿이거나 링크 down·오류면 이유와 고정 방법을 stderr 에 적고 1 을 돌려준다.
+# 부팅 때 찾은 값($WIFI_ETH_CLIENT_MAC_FILE)은 출처로 쓰지 않고, 관찰과 다를 때 알림과 거부 안내에만 보인다.
+# 관찰하는 동안 호출부가 쥔 설정 변경 잠금(shared)을 그대로 쥔다.
+spoof_static_peer_mac() {
+    local iface="$1" boot="" out rc mac bad=0 reason
+    local -a peers=()
+    SPOOF_MAC=""
+    if [ -f "$WIFI_ETH_CLIENT_MAC_FILE" ]; then
+        boot=$(cat "$WIFI_ETH_CLIENT_MAC_FILE" 2>/dev/null) || boot=""
+        if is_valid_mac "$boot"; then boot="${boot,,}"; else boot=""; fi
+    fi
+    if out=$(_bridge_peer); then rc=0; else rc=$?; fi
+    if [ "$rc" -eq 0 ]; then
+        [ -z "$out" ] || mapfile -t peers <<<"$out"
+        [ "${#peers[@]}" -gt 0 ] || bad=1
+        for mac in "${peers[@]}"; do
+            is_valid_mac "$mac" || bad=1
+        done
+    fi
+    if [ "$rc" -eq 0 ] && [ "$bad" -eq 0 ] && [ "${#peers[@]}" -eq 1 ]; then
+        SPOOF_MAC="${peers[0],,}"
+        if [ -n "$boot" ] && [ "$boot" != "$SPOOF_MAC" ]; then
+            echo "Note: 부팅 때 찾은 유선 장치 MAC($boot)과 달라 지금 eth0 에 보이는 $SPOOF_MAC 으로 고정한다" >&2
+        fi
+        return 0
+    fi
+    if [ "$rc" -eq 0 ] && [ "$bad" -eq 1 ]; then
+        reason="관찰 결과가 MAC 형식이 아니다"
+    else
+        case "$rc" in
+            0) reason="후보가 ${#peers[@]}개라 하나를 고를 수 없다(관찰한 프레임이 많은 순): ${peers[*]}" ;;
+            1) reason="관찰 시간 동안 아무것도 보내지 않은 장치는 찾지 못한다. 유선 장치에서 트래픽(예: ping)을 일으킨 뒤 다시 실행한다" ;;
+            3) reason="eth0 링크가 down 이다" ;;
+            *) reason="관찰에 실패했다(종료 코드 $rc)" ;;
+        esac
+    fi
+    echo "Error: eth0 에서 유선 장치 MAC 을 하나로 정하지 못해 $iface 설정을 바꾸지 않았다 — $reason" >&2
+    if [ -n "$boot" ]; then
+        echo "Note: 부팅 때 찾은 유선 장치 MAC 은 $boot 이다(지금 연결된 장치인지는 확인하지 않았다)" >&2
+    fi
+    # 이미 static 인 브리지 iface 는 target 만 바꾸면 부팅 때 쓰인다. 아니면 mac_mode 도 함께 바꿔야 한다.
+    if [ "$(wifi_mac_bridge_iface 2>/dev/null)" = "$iface" ] && [ "$(wifi_mac_mode 2>/dev/null)" = "static" ]; then
+        echo "Note: 특정 MAC 으로 고정하려면 'wifi $iface mac target <MAC>' 을 실행한다(지금 wbridge.mac_mode=static 이라 target 이 부팅 때 쓰인다)" >&2
+    else
+        echo "Note: 특정 MAC 으로 고정하려면 Web UI 또는 설정 파일에서 mac.$iface.target 과 wbridge.mac_mode=static 을 함께 저장한다. 'wifi $iface mac target <MAC>' 은 mac_mode 를 바꾸지 않아 그것만으로는 고정되지 않는다" >&2
+    fi
+    return 1
 }
 
 # JSON global 설정 수정 함수 — update_json_global <key> <value> [<key> <value> ...]
@@ -2607,7 +2659,7 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} txpwr {0|1|2|3|no|default|low|test|*.conf} : persist+runtime"
     txpwr_runtime_usage
     echo "       wifi {0|1|mlan0|mlan1} config {conf} {value} : persist"
-    echo "       wifi {0|1|mlan0|mlan1} spoof {0|1|dynamic|static} : persist (브리지 iface 면 wbridge.mac_mode 도 함께, static=부팅 때 찾은 유선 peer MAC 고정, 다음 부팅 적용)"
+    echo "       wifi {0|1|mlan0|mlan1} spoof {0|1|dynamic|static} : persist (브리지 iface 면 wbridge.mac_mode 도 함께, static=지금 eth0 에 보이는 유선 장치 MAC(br peer 와 같은 3초 관찰, 후보가 하나일 때만) 고정, 다음 부팅 적용)"
     echo "       wifi {0|1|mlan0|mlan1} standard {n|ac|ax|4|5|6} : persist (mlan1은 ax 불가)"
     echo "       wifi {0|1|mlan0|mlan1} cal {0|1|2|none|WlanCalData_ext.conf|*} : persist (인터페이스별)"
     echo "       wifi {0|1|mlan0|mlan1} log {cp [dir]|compress} : 로그 복사/압축(현재 디렉터리)"
@@ -4862,16 +4914,9 @@ case "$2" in
         update_json_spoof "$IFACE" "" "dynamic" || exit 1
         echo "spoofing mode set to dynamic for $IFACE"
     elif [ "$3" == "static" ] || [ "$3" == "1" ]; then
-        if [ ! -f "$WIFI_ETH_CLIENT_MAC_FILE" ]; then
-            echo "Error: $WIFI_ETH_CLIENT_MAC_FILE not found"
-            exit 1
-        fi
-        SPOOF_MAC=$(cat "$WIFI_ETH_CLIENT_MAC_FILE")
-        # 빈·깨진 값을 static 으로 기록하면 부팅 때 형식 검사에서 버려져 base 로 폴백한다.
-        if ! is_valid_mac "$SPOOF_MAC"; then
-            echo "Error: invalid MAC '$SPOOF_MAC' in $WIFI_ETH_CLIENT_MAC_FILE (expected unicast XX:XX:XX:XX:XX:XX)" >&2
-            exit 1
-        fi
+        # 부팅 때 남은 파일은 부팅 탐색을 하지 않는 장치에는 없고, 부팅 뒤 장치를 바꾸면 낡는다(#603).
+        # 지금 eth0 에 보이는 유선 장치가 정확히 하나일 때만 기록한다.
+        spoof_static_peer_mac "$IFACE" || exit 1
         update_json_spoof "$IFACE" "$SPOOF_MAC" "static" || exit 1
         echo "spoofing mode set to static for $IFACE (mac=$SPOOF_MAC)"
     else
