@@ -5,11 +5,23 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+## 0.8.15 (2026-12-19)
+
+> SemVer **patch** — 0.8.14 이후 수정 묶음(#573·#574·#577·#580·#583·#586·#592~#595·#597·#600). `wifi br peer` 로 eth0 에 보이는 유선 장치 MAC 후보를 읽고, `spoof static|dynamic` 이 부팅 때 MAC 결정 방식(`wbridge.mac_mode`)까지 바꾸며, `txpwr` dBm 설정·`mon c` 업스트림 단계 대조·로그인 셸 `reboot` 기록을 더하고, bgscan 이 운용 주파수와 연결 SSID 를 스캔해 survey `[in use]` 행이 사라지지 않게 한다. 양산 발급 도구(패키지 밖 `scripts/factory`)는 opcd 의 실제 제어 포트로 대조한다. 드라이버는 0.8.14 와 같다.
+
+**업그레이드 때 달라지는 것**
+- `wifi <iface> spoof static|dynamic` 이 `wbridge.mac_mode` 도 함께 쓴다. 이전 버전에서 `spoof static` 을 했지만 `mac_mode` 가 dynamic 으로 남은 장치는 업그레이드만으로 바뀌지 않으므로 다시 실행해야 한다(#597).
+- `wbridge.ip_discovery=true` 이면 `mac_mode` 가 static·default 여도 부팅 때 유선 peer 탐색이 돌고, dynamic 이 아니면 그 전에 `/tmp/eth0_client_ip`·`/tmp/eth0_client_mac` 을 비운다(#597).
+- bgscan 이 conf `freq_list` 밖의 운용 주파수와 conf 에 없는 연결 SSID 도 스캔한다. wpa native owner(`roaming.enabled=false`)에서는 스캔 주기마다 `wpa_cli get_network` 를 한 번 더 부른다(#580·#583).
+- 운용 채널 survey 행이 없으면 `mon c` 의 ChUtil 은 `n/a` 와 사유를, SNMP noise 는 빈 값을 낸다. 종전에는 다른 채널 값을 보였다(#580).
+- SSH·콘솔 로그인 셸에서 인자 없이 실행한 `reboot`·`systemctl reboot` 이 logger.log 에 `event=reboot_request` 로 남는다. 이미 열린 세션은 다시 로그인해야 적용된다(#586).
+- `wifi_init_conf.json` 의 `wbridge._comment` 설명 두 줄(`ip_discovery`·`eth_link_wait_sec`)이 새 문구로 바뀐다. 설정 값은 그대로다(#597).
+
 - **`wifi {0|1} br peer [초]` 로 지금 eth0 에 보이는 유선 장치 MAC 후보를 읽기 전용으로 출력한다** (#600, SemVer patch)
   - 웹 UI 의 "현재 유선 장치 MAC 읽기" 버튼용이다. 새 헬퍼 `wired_peer_mac.py` 가 정해진 시간(기본 3초, 1..10초) 동안 eth0 로 들어오는 프레임의 출발지 MAC 을 모아, 관찰한 프레임 수가 많은 순으로 한 줄에 하나씩 낸다. 종료 코드는 0=후보 있음, 1=없음(stdout 비어 있음), 2=인자 오류, 3=eth0 링크 down, 4=오류다.
   - 보드가 eth0 로 내보낸 프레임(브리지가 무선 쪽에서 넘긴 프레임), eth0 자신의 MAC, zero·그룹 출발지, 목적지가 IEEE 802.1 link-local(STP·LLDP 등)인 프레임은 뺀다. mlan0·mlan1 MAC 과 target MAC 은 빼지 않는다(dynamic 은 유선 장치 MAC 을 브리지 인터페이스에 복제한다).
   - eth0 링크·promisc·라우트·neigh·`/tmp` 파일·설정은 바꾸지 않고, 설정 변경 잠금도 잡지 않는다. 부팅 때 도는 `wired_mac_ip_get.py` 와 `/tmp/eth0_client_mac` 은 그대로다.
-  - 계약(출력 검사 규칙, 옛 패키지 구분, 한계, 웹 UI 쪽과 맞출 권한·제한 시간)은 `docs/wifi_init_conf_webui_handoff.md` §6 에 적었다. `dist/wlan/usr/local/scripts/tests/test_wired_peer_mac.py` 가 가짜 소켓으로 후보 거르기·종료 코드·관찰 시간 상한·소켓 옵션을 보고, `test_wifi_br_peer.py` 가 `wifi.sh` 위임·종료 코드 전달·설정 변경 잠금 면제를 본다. 타겟 보드에서는 아직 시험하지 않았다.
+  - 계약(출력 검사 규칙, 옛 패키지 구분, 한계, 웹 UI 쪽과 맞출 권한·제한 시간)은 `docs/wifi_init_conf_webui_handoff.md` §6 에 적었다. `dist/wlan/usr/local/scripts/tests/test_wired_peer_mac.py` 가 가짜 소켓으로 후보 거르기·종료 코드·관찰 시간 상한·소켓 옵션을 보고, `test_wifi_br_peer.py` 가 `wifi.sh` 위임·종료 코드 전달·설정 변경 잠금 면제를 본다. 2026-12-19 랩 보드에서 master a4923892 정규 빌드로 확인했다. 브리지를 끈 상태에서 후보에 유선 장치 MAC 이 나오고 eth0 MAC 은 없었으며, 인자 11 은 2, 트래픽 없는 3초는 1 로 끝났다. 브리지를 켠 상태에서는 보드가 eth0 로 내보낸 무선 쪽 출발지 프레임이 후보에 들지 않았다. 무트래픽 종료 코드 1 과 `/tmp/eth0_*` 불변은 브리지를 끈 상태에서만 봤다.
 
 - **`wifi <iface> spoof static|dynamic` 이 출력한 대로 부팅 때 MAC 결정 방식(`wbridge.mac_mode`)까지 바꾼다** (#597, SemVer patch)
   - 예전에는 `mac.<iface>.target` 만 고쳐, 기본값(`mac_mode=dynamic`)에서 `spoof static` 을 해도 부팅 때 계속 동적 복제를 했고, `mac_mode=static` 에서 `spoof dynamic` 을 하면 동적 복제가 아니라 base MAC 을 썼다.
@@ -19,7 +31,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 브리지가 꺼져 있으면(`wbridge.enabled` 또는 브리지 iface 의 `enabled` 가 true 가 아님) `spoof`·`mac target` 은 설정을 저장하되 부팅 때 base MAC 을 쓴다고 stderr 로 안내한다.
   - 적용 시점은 지금처럼 다음 부팅이다. 이미 `spoof static` 을 했지만 `mac_mode` 가 dynamic 인 장치는 업그레이드로 바뀌지 않으므로 다시 실행해야 한다.
   - `wbridge.ip_discovery=true` 이면 `mac_mode` 가 static·default 여도 부팅 때 유선 peer 탐색(`wired_mac_ip_get.py`)을 돌린다. 예전에는 dynamic 에서만 돌아, peer_route 구성에서 `mac_mode=static`(웹 UI 또는 `spoof static`)이면 peer host route 가 등록되지 않아 BD↔유선 peer IP 통신이 끊겼다. dynamic 이 아니면 탐색 전에 `/tmp/eth0_client_ip`·`/tmp/eth0_client_mac` 을 비워 직전 실행의 peer 로 route·neigh 가 다시 걸리지 않게 한다. 유선 peer 가 보드보다 늦게 켜지거나, 재부팅 없이 wifi_init 을 다시 실행한 뒤 탐색이 peer 를 놓치면 지금처럼 `wifi <0|1> br route auto` 로 다시 등록해야 한다.
-  - `dist/wlan/usr/local/scripts/tests/test_wifi_spoof_mac_mode.py` 가 기록된 설정을 `wifi_init.sh` 원문의 설정 읽기·브리지 활성 게이트·`resolve_mac` 에 넣어 부팅 때 고를 MAC 과 출처까지 본다. `test_wifi_init_mac.py` 는 `wifi_init.sh` 원문의 MAC 단계로 탐색 게이트와 파일 비우기를 보고, `ip_discovery` 읽기를 `wired_mac_ip_get.py` 와 같은 판정으로 대조한다. 타겟 보드에서는 아직 시험하지 않았다.
+  - `dist/wlan/usr/local/scripts/tests/test_wifi_spoof_mac_mode.py` 가 기록된 설정을 `wifi_init.sh` 원문의 설정 읽기·브리지 활성 게이트·`resolve_mac` 에 넣어 부팅 때 고를 MAC 과 출처까지 본다. `test_wifi_init_mac.py` 는 `wifi_init.sh` 원문의 MAC 단계로 탐색 게이트와 파일 비우기를 보고, `ip_discovery` 읽기를 `wired_mac_ip_get.py` 와 같은 판정으로 대조한다. 2026-12-19 랩 보드에서 master a4923892 정규 빌드로 `spoof static` 뒤 재부팅하면 `source=target`, `spoof dynamic` 뒤에는 `source=dynamic` 인 것을 확인했다. static 이면서 peer_route 인 장치의 peer host route 생성은 보드에서 보지 않았다.
 
 - **양산 발급 도구가 opcd의 실제 제어 포트로 대조하고 기록 후 SSH 실패를 원장에 남긴다** (#592, #593, #594, #595, SemVer patch)
   - 대조용 SSH 실행 실패와 시간 초과는 종료 코드 6으로 구분해 기록한다. SSH가 잘못 해석할 임시 경로는 첫 연결 전에 거부한다. 확인·암호 입력 종료, 미지원 키 알고리즘과 잘못된 UID를 기존 종료 코드로 처리한다.
@@ -36,7 +48,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - `d` 키로 장애 상세를 열고 닫는다. 상세는 Summary·Ping 자리에 드라이버 debug 의 BE 송신 대기(`wmm_tx_pending[2]`, q0..q3 함께), 호스트→카드 송신 실패(`num_tx_h2c_fail`), FW 명령 타임아웃(`num_cmd_timeout`)을 보인다. 타임아웃이 기록된 드라이버는 debug 를 읽을 때마다 dmesg 에 오류 줄을 남기므로 상세가 열려 있을 때만 5초마다 읽는다.
   - 80×24 처럼 작은 터미널에서는 열린 상세가 위로 올라와 Scan·Roam 줄과 `[Upstream]` 끝부분을 덮는다. 링크·보드 줄까지 덮어야 하면 `terminal too small` 한 줄만 보이고 debug 를 읽지 않는다. Summary 를 놓을 자리가 없으면 필요한 행 수를 적은 한 줄로 접는다. `d` 외의 키는 갱신 주기를 당기지 않고, 브리지 통계는 한 주기에 한 번만 읽는다.
   - `wifi <iface> mon c help` 는 curses·장치 조회 없이 한국어 현장 매뉴얼(화면 순서, 단위와 누적·초당·현재값 구분, 최근 드롭 읽는 법, 카운터를 세는 곳, 장애 판독 예시 4개)을 출력하고 0 으로 끝난다. 기존 `mon`·`mon c [interval]` 호출과 갱신 주기 인자는 그대로다.
-  - 실보드 180초 비교(CPU, 수신 UDP 손실, qdisc 드롭)는 아직 하지 않았다.
+  - 2026-12-13 랩 보드(0.8.14 설치본에서 바뀐 `wifi_link_monitor.py` 만 임시 경로로 실행)에서 같은 30 Mbps 브리지 업스트림을 기존 화면과 180초씩 비교했다. 모니터 CPU 는 코어 1개 기준 1.18 % 에서 2.11 % 로 늘었고, 표시값은 같은 시점의 독립 계수와 맞았다. 수신 손실 차이는 회차당 1회 측정이라 무선 변동과 구분되지 않는다.
 - **운용 채널의 survey `[in use]` 행이 빠졌을 때 다른 채널 값을 현재 채널 값처럼 보이지 않고, 주기 bgscan 이 그 행을 지우지 않게 한다**(#580, SemVer patch)
   - moal 은 마지막 스캔 표에 운용 채널이 있을 때만 `[in use]` 행(연결 이후 누적 점유율)을 만든다. 실행 중 wpa 설정이 conf 파일과 갈라지면(`wifi connect --no-save` 등) bgscan 이 conf 의 `freq_list` 만 스캔해 매 주기 그 행을 지웠다. 그동안 link.json `survey_in_use` 가 비어 opcd Network 혼잡도가 UNKNOWN 으로 남았다.
   - `wifi <iface> mon c` 의 ChUtil 과 SNMP noise 는 다른 채널 행으로 대체하지 않는다. 운용 채널 행이 없으면 ChUtil 은 `n/a` 와 사유를, SNMP noise 는 빈 값을 낸다.
@@ -45,13 +57,13 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - **OPCd(wlan-opc 30fb7d8 → 59f3572, PR #234): 운용 채널 survey 행이 없을 때 진단 로그가 펌웨어를 탓하지 않고 스캔 원인을 적는다**(#580, SemVer patch)
   - 연결 중인데 survey 의 운용 채널 행이 없는 표본이 이어지면 opcd 가 stderr 에 한 번 남기는 진단 줄이 "the firmware may not report the channel busy time (CCA)" 대신, 드라이버는 마지막 스캔 결과에 운용 채널이 있을 때만 그 행을 보고하므로 다른 채널 스캔이 행을 가린다고 적는다. 진단을 남기는 조건·횟수와 Network 혼잡도 UNKNOWN 판정은 그대로다.
   - 함께 들어오는 wlan-opc PR #225·#227(시험 Makefile·시험 코드), #231(주석·문서)은 동작을 바꾸지 않고, #228·#232·#233 은 CI 워크플로(`.github/`)만 바꾼다.
-- **테스트**: wlan-opc `opcd/tests/test_fault_probe.c` 가 진단 줄이 스캔 원인을 적고 "firmware" 를 담지 않는지 본다. `59f3572` 에서 `make check` 는 종료 코드 0 이다. 타겟 보드에서는 아직 시험하지 않았다.
+- **테스트**: wlan-opc `opcd/tests/test_fault_probe.c` 가 진단 줄이 스캔 원인을 적고 "firmware" 를 담지 않는지 본다. `59f3572` 에서 `make check` 는 종료 코드 0 이다. 2026-12-14 랩 보드(머지된 60db348 개발 빌드, opcd 는 `systemctl start` 로 띄우고 시험 문턱 1 %)에서 운용 채널 행이 빠진 동안 새 진단 줄이 저널에 한 번 남고 옛 문구는 없는 것을 확인했다.
 - **bgscan 이 실행 중 wpa 설정과 conf 파일이 갈라져도 연결 중인 네트워크를 스캔하고, conf 를 다시 읽지 못해도 지난 운용 주파수로 스캔하지 않는다**(#583, SemVer patch)
   - 연결 SSID(`wpa_cli status` 의 `ssid=`)가 conf 의 기본 SSID·추가 SSID 에 없으면 기본 SSID 바로 뒤에 지정 probe 한다. 조건은 기본 SSID probe 와 같아서 `ssid_filter=false`(추가 SSID 없음)의 와일드카드 스캔과 wpa native owner 의 passive 스캔은 그대로다. (연결 SSID, conf 기본 SSID, probe 여부) 조합이 바뀔 때 한 번 warn 로그를 남기며, 문구는 만든 스캔 명령이 그 SSID 를 실제로 probe 하는지에 맞춘다.
   - wpa native owner(`roaming.enabled=false`)에서는 연결 network 의 실행 중 `freq_list` 가운데 conf 목록에 없는 주파수를 앞에 더한다. 그 owner 의 wpa_supplicant 는 실행 중 설정으로 후보를 고르기 때문이다. 이 때문에 스캔 주기마다 `wpa_cli get_network` 를 한 번 더 부른다. wifi_roam owner 는 로밍이 conf `freq_list` 채널의 후보만 받으므로 conf 목록과 운용 주파수(#580)를 그대로 쓴다.
   - conf 를 다시 읽지 못하면 직전 스캔 명령을 그대로 쓰지 않고, 마지막으로 읽은 conf 값에 현재 운용 주파수와 연결 SSID 를 붙여 다시 만든다. 시작한 뒤 한 번도 읽지 못했으면 지금처럼 스캔하지 않는다.
   - conf 와 실행 중 설정이 같으면 스캔 명령은 바뀌지 않는다. conf 작성기가 전역과 각 network 에 같은 `freq_list` 를 쓰기 때문이다.
-  - `dist/wlan/usr/local/logger/tests/test_bgscan_run_scan.py` 에 두 backend, 설정이 같을 때 같은 명령, `ssid_filter=false`, passive, 재로드 실패, status 해석, warn 문구가 만든 명령과 맞는지 보는 시험을 더했다. 타겟 보드에서는 아직 시험하지 않았다.
+  - `dist/wlan/usr/local/logger/tests/test_bgscan_run_scan.py` 에 두 backend, 설정이 같을 때 같은 명령, `ssid_filter=false`, passive, 재로드 실패, status 해석, warn 문구가 만든 명령과 맞는지 보는 시험을 더했다. 2026-12-14 랩 보드(머지된 9fb9ea0 개발 빌드, iw backend)에서 conf 와 실행 중 연결이 갈라진 상태로 bgscan 이 운용 주파수와 연결 SSID 를 함께 스캔하고, survey `[in use]` 행이 16회 관측 내내 남는 것을 확인했다. wpa native owner 경로와 conf 재로드 실패 경로는 보드에서 보지 않았다.
 - **새 클론에서 개발 빌드 없이 `./build.sh --release` 한 번으로 공식 산출물을 만든다**(#573, SemVer patch)
   - 릴리스 게이트(`validate_release.sh pre`)가 빌드 앞에서 돌아, 이전 개발 빌드가 남긴 스테이징이 없으면 게이트 2/4 가 wlan-bridge 파일 12개를 찾지 못해 멈췄다. bridge 없는 빌드처럼 2/4 를 통과해도 3/4 자체 시험이 스테이징된 실행 파일(opcd·vhlctl·vhld, bridge 가 있으면 wbridge 도)을 복사하지 못해 멈췄다. 게이트를 wbridge·wlan-opc·vhld 스테이징 뒤, 패키징 앞으로 옮겼다. 게이트는 이제 이전 빌드가 남긴 사본이 아니라 이번 빌드의 산출물을 검사한다. 검사 항목은 그대로다.
   - 게이트가 실패하는 빌드는 빌드를 마친 뒤 멈춘다. 패키지 payload 는 바뀌지 않는다.

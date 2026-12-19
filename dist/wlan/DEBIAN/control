@@ -1,5 +1,5 @@
 Package: wlan-proc
-Version: 0.8.14
+Version: 0.8.15
 Section: net
 Priority: optional
 Architecture: arm64
@@ -88,3 +88,4 @@ Description: WLAN Application
  0.8.12 : 수정 묶음(#534·#536·#540·#542·#543·#544) — imx93 드라이버를 wlan-driver-v2 f0e2118 로 바꿔 antcfg SET 이 광고 NSS intent 를 다시 쓰지 않고 초기화 실패를 처리(적용은 재부팅 때), 설정 JSON 이 비었거나 공백뿐이거나 문서가 둘이면 쓰기 경로·radio-apply·설정 유효성 게이트가 거부(set fem·azure 는 두 키를 한 번에), OPC SetIpConfigList 가 IP 주소 리스트 전체를 교체(장치 IP 0.0.0.0 은 NG 0x0011), 소스 아카이브에 opcd 소스·시험 소스 추가
  0.8.13 : 수정 묶음(#510·#551·#554·#555·#558) — i.MX93(SDIO) 전용으로 정리해 i.MX8·PCIe 파일과 chk_mmc 를 빼고, moal 브리지 무선 송신 큐 기본값을 256 으로 낮춰 0.8.12 이하에서 올릴 때 한 번 맞추며, ax 에서 bw 20 이 보드 송신도 20 MHz 로 묶고, OPC IP 리스트의 정의 밖 List Boundary Flag 를 거절한다
  0.8.14 : 수정 묶음(#566·#570·#571) — imx93 드라이버를 wlan-driver-v2 728fb2c 로 바꿔 스캔·결합·uAP·TDLS 에서 받은 요소를 요소 길이 안에서만 읽고 Multiple BSSID 에서 거절된 프로파일의 버퍼 누수를 막으며, 호출하는 곳이 없던 i.MX8 고정 MAC 도구 두 개를 뺀다
+ 0.8.15 : 수정 묶음(#573·#574·#577·#580·#583·#586·#592·#593·#594·#595·#597·#600) — wifi N br peer 로 eth0 에 보이는 유선 장치 MAC 후보를 읽기 전용으로 내고, spoof static|dynamic 이 부팅 때 MAC 결정 방식(wbridge.mac_mode)까지 기록하며, txpwr dBm 설정·mon c 업스트림 단계 대조·로그인 셸 reboot 기록을 더하고, bgscan 이 운용 주파수와 연결 SSID 를 스캔해 survey [in use] 행을 유지한다. 발급 도구 opcd 포트 대조(패키지 밖)
