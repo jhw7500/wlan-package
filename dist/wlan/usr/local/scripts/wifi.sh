@@ -632,7 +632,7 @@ update_json_spoof() {
 # 부팅 때 찾은 값($WIFI_ETH_CLIENT_MAC_FILE)은 출처로 쓰지 않고, 관찰과 다를 때 알림과 거부 안내에만 보인다.
 # 관찰하는 동안 호출부가 쥔 설정 변경 잠금(shared)을 그대로 쥔다.
 spoof_static_peer_mac() {
-    local iface="$1" boot="" out rc mac bad=0 reason
+    local iface="$1" boot="" out rc mac bad=0 reason bridge
     local -a peers=()
     SPOOF_MAC=""
     if [ -f "$WIFI_ETH_CLIENT_MAC_FILE" ]; then
@@ -668,8 +668,13 @@ spoof_static_peer_mac() {
     if [ -n "$boot" ]; then
         echo "Note: 부팅 때 찾은 유선 장치 MAC 은 $boot 이다(지금 연결된 장치인지는 확인하지 않았다)" >&2
     fi
+    # 브리지 iface 가 아니면 target 이 부팅 때 쓰이지 않으므로 고정 방법 대신 그 사실만 알린다. mac_mode 를
+    # 바꾸라고 하면 이 iface 는 고정되지 않고 브리지 iface 의 부팅 MAC 만 바뀐다(Tribunal A-R1-001).
     # 이미 static 인 브리지 iface 는 target 만 바꾸면 부팅 때 쓰인다. 아니면 mac_mode 도 함께 바꿔야 한다.
-    if [ "$(wifi_mac_bridge_iface 2>/dev/null)" = "$iface" ] && [ "$(wifi_mac_mode 2>/dev/null)" = "static" ]; then
+    bridge=$(wifi_mac_bridge_iface 2>/dev/null) || bridge=""
+    if [ -n "$bridge" ] && [ "$bridge" != "$iface" ]; then
+        wifi_mac_target_notice "$iface" "$bridge" ""
+    elif [ "$bridge" = "$iface" ] && [ "$(wifi_mac_mode 2>/dev/null)" = "static" ]; then
         echo "Note: 특정 MAC 으로 고정하려면 'wifi $iface mac target <MAC>' 을 실행한다(지금 wbridge.mac_mode=static 이라 target 이 부팅 때 쓰인다)" >&2
     else
         echo "Note: 특정 MAC 으로 고정하려면 Web UI 또는 설정 파일에서 mac.$iface.target 과 wbridge.mac_mode=static 을 함께 저장한다. 'wifi $iface mac target <MAC>' 은 mac_mode 를 바꾸지 않아 그것만으로는 고정되지 않는다" >&2

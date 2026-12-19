@@ -391,6 +391,32 @@ def test_spoof_static_refusal_on_a_static_bridge_points_to_mac_target_and_it_wor
     assert boot_mac(tmp_path, wifi.conf, PEER) == f"mlan0 {OTHER_PEER} target"
 
 
+@pytest.mark.parametrize("bridge, iface", [("mlan0", "mlan1"), ("mlan1", "mlan0"), ("none", "mlan0")])
+@pytest.mark.parametrize("mode", ["dynamic", "static"])
+def test_spoof_static_refusal_on_a_non_bridge_iface_does_not_suggest_mac_mode(tmp_path, bridge, iface, mode):
+    """브리지 iface 가 아니면 target 이 부팅 때 쓰이지 않으므로 고정 방법 대신 그 사실을 알린다.
+
+    두 키를 함께 저장하라는 안내를 따르면 이 iface 는 고정되지 않고 브리지 iface 의 부팅 MAC 이
+    바뀐다(Tribunal A-R1-001).
+    """
+    doc = copy.deepcopy(BASE)
+    doc["wbridge"]["bridge_iface"] = bridge
+    doc["wbridge"]["mac_mode"] = mode
+    wifi = Wifi(tmp_path, doc, client_mac=None)
+    wifi.set_peers(*REFUSALS["many"])
+    before = wifi.conf.read_bytes()
+
+    cp = wifi.run(iface, "spoof", "static")
+
+    assert cp.returncode != 0, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert "설정을 바꾸지 않았다" in cp.stderr, cp.stderr
+    assert f"mac.{iface}.target 은 부팅 때 쓰이지 않는다" in cp.stderr, cp.stderr
+    assert f"wbridge.bridge_iface={bridge}" in cp.stderr, cp.stderr
+    assert "wbridge.mac_mode=static" not in cp.stderr, cp.stderr
+    assert "mac target" not in cp.stderr, cp.stderr
+
+
 @pytest.mark.parametrize("peers, rc", [([PEER], 0), ([], 1)], ids=["found", "none"])
 def test_spoof_static_does_not_touch_eth0_routes_neigh_or_the_boot_file(tmp_path, peers, rc):
     """관찰은 헬퍼에 맡기고 wifi.sh 는 링크·라우트·neigh 명령이나 /tmp/eth0_* 파일을 건드리지 않는다(#603)."""
