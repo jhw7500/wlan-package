@@ -22,6 +22,7 @@ reply leaves first.  Per-key results go to /home/admin/wconfig.result.
 """
 
 import errno
+import fcntl
 import ipaddress
 import json
 import os
@@ -315,20 +316,49 @@ def split_destination(dest):
     return dest, ""
 
 
+def radio_json_lock():
+    """Take ${WIFI_RUN_DIR:-/run/wifi}/radio-json.lock without waiting, as wifi_radio_json_lock_acquire
+    does for wifi.sh radio writes, OPC and the settings CLI (#607). Returns the descriptor holding it."""
+    run_dir = Path(os.environ.get("WIFI_RUN_DIR") or "/run/wifi")
+    lock_path = run_dir / "radio-json.lock"
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise OSError(f"radio JSON lock unavailable (cannot create {run_dir})") from None
+    try:
+        descriptor = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o666)
+    except OSError:
+        raise OSError(f"radio JSON lock unavailable (cannot open {lock_path})") from None
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        os.close(descriptor)
+        if error.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+            raise OSError("radio JSON transaction busy") from None
+        raise OSError(f"radio JSON lock unavailable (flock failed: {error.strerror})") from None
+    return descriptor
+
+
 def save_json(changes):
-    """Re-read the settings JSON just before writing and change only CHANGES."""
-    if not stat.S_ISREG(JSON_PATH.lstat().st_mode):
-        raise OSError(f"{JSON_PATH} is not a regular file")
-    data = json.loads(JSON_PATH.read_text(encoding="utf-8"))
-    for path, value in changes:
-        node = data
-        for part in path[:-1]:
-            child = node.get(part)
-            if not isinstance(child, dict):
-                child = node[part] = {}
-            node = child
-        node[path[-1]] = value
-    replace_file(JSON_PATH, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    """Re-read the settings JSON just before writing and change only CHANGES, holding the radio JSON
+    lock from the read to the replace so a radio or OPC transaction and this save keep each other's
+    change (#607)."""
+    lock = radio_json_lock()
+    try:
+        if not stat.S_ISREG(JSON_PATH.lstat().st_mode):
+            raise OSError(f"{JSON_PATH} is not a regular file")
+        data = json.loads(JSON_PATH.read_text(encoding="utf-8"))
+        for path, value in changes:
+            node = data
+            for part in path[:-1]:
+                child = node.get(part)
+                if not isinstance(child, dict):
+                    child = node[part] = {}
+                node = child
+            node[path[-1]] = value
+        replace_file(JSON_PATH, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    finally:
+        os.close(lock)
 
 
 def records(text):

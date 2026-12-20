@@ -62,6 +62,17 @@ fi
 
 # 1. wifi_init_conf.json에 MAC 기록
 if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
+    # 라디오 쓰기·OPC·설정 CLI 와 같은 radio-json.lock 을 기다리지 않고 잡는다(#607). 차 있으면
+    # JSON·.link·.bak 를 모두 그대로 두고 끝낸다. 쥐는 구간은 JSON mv 까지다.
+    wifi_radio_json_lock_acquire
+    lock_rc=$?
+    if [ "$lock_rc" -ne 0 ]; then
+      exec 8>&-
+      lock_msg="$(wifi_radio_json_lock_failure "$lock_rc"); mac.${IFACE}.base not changed"
+      echo "Error: $lock_msg" >&2
+      logger -p local0.err "[$tag:$LINENO] [$IFACE] $lock_msg"
+      exit 1
+    fi
     tmp_json="$(mktemp "${WIFI_INIT_CONF_JSON}.tmp.XXXXXX")" || {
       logger -p local0.err "[$tag:$LINENO] [$IFACE] failed to create JSON temp file"
       exit 1
@@ -75,6 +86,7 @@ if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
       exit 1
     fi
     tmp_json=""
+    exec 8>&-
     logger -p local0.info "[$tag:$LINENO] [$IFACE] Written MAC to JSON: $NEW_MAC"
 else
     logger -p local0.warn "[$tag:$LINENO] [$IFACE] JSON update skipped (jq or config not found)"

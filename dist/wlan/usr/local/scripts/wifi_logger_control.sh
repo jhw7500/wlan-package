@@ -184,7 +184,7 @@ render_policy() {
 }
 
 update_policy() {
-    local scope="$1" value="$2" dir tmp rc=0
+    local scope="$1" value="$2" dir tmp key lock_rc rc=0
     [ -f "$JSON" ] || {
         echo "Error: logger config not found: $JSON" >&2
         return 2
@@ -193,6 +193,17 @@ update_policy() {
         echo "Error: jq not installed" >&2
         return 2
     }
+    # 라디오 쓰기·OPC·설정 CLI 와 같은 radio-json.lock 을 기다리지 않고 잡는다(#607). 차 있으면
+    # 설정도 systemd 도 그대로 둔다. 쥐는 구간은 설정을 읽는 검사부터 mv 까지이고, 그 뒤
+    # systemd 동기화 동안은 풀어 둔다.
+    wifi_radio_json_lock_acquire
+    lock_rc=$?
+    if [ "$lock_rc" -ne 0 ]; then
+        exec 8>&-
+        if [ "$scope" = system ]; then key=logger.enabled; else key="$scope.logger.enabled"; fi
+        echo "Error: $(wifi_radio_json_lock_failure "$lock_rc"); $key not changed" >&2
+        return 1
+    fi
     jq empty "$JSON" 2>/dev/null || {
         echo "Error: malformed logger config: $JSON" >&2
         return 2
@@ -219,6 +230,7 @@ update_policy() {
         echo "Error: failed to commit logger policy" >&2
         return 1
     fi
+    exec 8>&-
     trap - RETURN
     if ! "$SYNC_BIN" "$JSON" || ! "$SYNC_BIN" -d "$dir"; then
         echo "Error: logger policy committed but durability sync failed" >&2
