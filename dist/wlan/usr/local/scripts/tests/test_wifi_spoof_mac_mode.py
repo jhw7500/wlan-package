@@ -14,6 +14,7 @@ WIFI_ETH_CLIENT_MAC_FILE 로 옮긴다.
 test_wired_peer_mac.py 가 고정한다.
 """
 import copy
+import fcntl
 import json
 import os
 import shlex
@@ -572,3 +573,103 @@ def test_mac_target_on_a_non_bridge_iface_says_target_is_unused(tmp_path):
     assert "mac.mlan1.target" in cp.stderr
     assert "wbridge.bridge_iface=mlan0" in cp.stderr
     assert wifi.read()["wbridge"]["mac_mode"] == "static"
+
+
+def test_spoof_static_with_a_busy_radio_json_lock_leaves_config_unchanged(tmp_path):
+    """관찰(3초)이 끝난 뒤 기록할 때 radio-json 잠금이 차 있으면 설정을 그대로 두고 실패한다(#604)."""
+    wifi = Wifi(tmp_path, BASE)
+    before = wifi.conf.read_bytes()
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    fd = os.open(run_dir / "radio-json.lock", os.O_WRONLY | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        cp = wifi.run("mlan0", "spoof", "static")
+    finally:
+        os.close(fd)
+
+    assert cp.returncode != 0, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert wifi.temps() == []
+    assert "radio JSON transaction busy" in cp.stderr, cp.stderr
+    assert "spoofing mode set" not in cp.stdout
+
+
+@pytest.mark.parametrize("arg", ["static", "dynamic", "1", "0"])
+@pytest.mark.parametrize("iface", ["eth0", "2"])
+def test_spoof_rejects_eth0_before_observing_or_writing(tmp_path, iface, arg):
+    """eth0 는 부팅 때 base MAC 만 쓰므로 `mac target` 처럼 spoof 도 거부한다(#604). 관찰도 하지 않는다."""
+    wifi = Wifi(tmp_path, BASE)
+    before = wifi.conf.read_bytes()
+
+    cp = wifi.run(iface, "spoof", arg)
+
+    assert cp.returncode != 0, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert wifi.peer_calls() == []
+    assert "Error" in cp.stderr and "eth0" in cp.stderr, cp.stderr
+    assert "spoofing mode set" not in cp.stdout
+
+
+@pytest.mark.parametrize("bridge, iface", [("mlan0", "mlan1"), ("mlan1", "mlan0"), ("none", "mlan0")])
+def test_invalid_mac_target_hint_on_a_non_bridge_iface_matches_boot(tmp_path, bridge, iface):
+    """브리지 iface 가 아니면 spoof dynamic 은 mac_mode 를 바꾸지 않고, 부팅은 target 대신 base MAC 을
+    쓴다(wifi_init.sh 1152·1153행). 오류 안내가 mac_mode=dynamic 으로 되돌린다고 말하지 않는다(#604)."""
+    doc = copy.deepcopy(BASE)
+    doc["wbridge"]["bridge_iface"] = bridge
+    wifi = Wifi(tmp_path, doc)
+    before = wifi.conf.read_bytes()
+
+    cp = wifi.run(iface, "mac", "target", "zz")
+
+    assert cp.returncode == 1, cp.stdout + cp.stderr
+    assert wifi.conf.read_bytes() == before
+    assert "invalid MAC address 'zz'" in cp.stderr
+    assert "mac_mode=dynamic" not in cp.stderr, cp.stderr
+    assert f"wbridge.bridge_iface={bridge}" in cp.stderr, cp.stderr
+    assert "base MAC" in cp.stderr, cp.stderr
+    assert f"wifi {iface} spoof dynamic" in cp.stderr, cp.stderr
+
+
+def test_invalid_mac_target_hint_on_the_bridge_iface_is_unchanged(tmp_path):
+    """브리지 iface 의 안내는 그대로다(#604 범위 밖)."""
+    wifi = Wifi(tmp_path, BASE)
+
+    cp = wifi.run("mlan0", "mac", "target", "zz")
+
+    assert cp.returncode == 1, cp.stdout + cp.stderr
+    assert cp.stderr == (
+        "Error: invalid MAC address 'zz' (expected unicast XX:XX:XX:XX:XX:XX)\n"
+        "       target 을 비우고 동적 복제(mac_mode=dynamic)로 되돌리려면: wifi mlan0 spoof dynamic\n")
+
+
+SWEEP_HINT = "[INFO] eth_sweep_subnet empty"
+
+
+@pytest.mark.parametrize("mode", ["dynamic", "static", "default"])
+def test_br_status_sweep_hint_follows_ip_discovery_for_every_mac_mode(tmp_path, mode):
+    """#597 부터 부팅 탐색은 ip_discovery=true 면 mac_mode 와 상관없이 돈다(wifi_init.sh 1166행).
+    br status 의 sweep 안내도 그 조건을 따른다(#604). dynamic 은 전부터 나오던 대조군이다."""
+    doc = copy.deepcopy(BASE)
+    doc["wbridge"].update(mac_mode=mode, ip_discovery=True)
+    wifi = Wifi(tmp_path, doc)
+
+    cp = wifi.run("mlan0", "br", "status")
+
+    assert SWEEP_HINT in cp.stdout, cp.stdout + cp.stderr
+
+
+@pytest.mark.parametrize("patch", ["ip-discovery-off", "sweep-set"])
+@pytest.mark.parametrize("mode", ["dynamic", "static", "default"])
+def test_br_status_sweep_hint_stays_off_without_its_condition(tmp_path, mode, patch):
+    """ip_discovery 가 꺼져 있거나 eth_sweep_subnet 이 있으면 안내하지 않는다."""
+    doc = copy.deepcopy(BASE)
+    doc["wbridge"].update(mac_mode=mode, ip_discovery=patch != "ip-discovery-off")
+    if patch == "sweep-set":
+        doc["wbridge"]["eth_sweep_subnet"] = "192.0.2.0/24"
+    wifi = Wifi(tmp_path, doc)
+
+    cp = wifi.run("mlan0", "br", "status")
+
+    assert "WiFi Bridge / peer_route Status" in cp.stdout, cp.stdout + cp.stderr
+    assert SWEEP_HINT not in cp.stdout, cp.stdout

@@ -514,6 +514,33 @@ case "$ASSOC_TIMEOUT_DEFAULT" in ''|*[!0-9]*) ASSOC_TIMEOUT_DEFAULT=15 ;; esac
 ASSOC_TIMEOUT_DEFAULT=$((10#$ASSOC_TIMEOUT_DEFAULT))   # 선행 0(00/08 등) 10진수 정규화 → 8진수 산술에러·zero 방지
 [ "$ASSOC_TIMEOUT_DEFAULT" -ge 1 ] || ASSOC_TIMEOUT_DEFAULT=15
 
+# 설정 파일을 읽고 고쳐 쓰는 CLI 경로는 라디오 쓰기·OPC 와 같은 radio-json 잠금(FD8, 비차단)을 잡는다
+# (#604). 읽기~기록 구간이 겹치면 한쪽 변경이 사라지기 때문이다. radio-apply 처럼 이미 잡은 경우
+# (RADIO_JSON_LOCKED=1)와 이 프로세스가 이미 잡은 경우는 다시 잡지 않는다. 실패하면 FD8 을 닫고
+# fwcfg_update 와 같은 문구를 stderr 에 낸 뒤 1 을 돌려준다. 잡은 쪽은 기록 직후 wifi_conf_json_unlock 으로
+# 풀고, 기록에 실패하면 호출부가 곧 끝나 프로세스와 함께 풀린다. 기록 전에 FW 적용·파일 반입 같은 부작용이
+# 있는 명령은 그 앞에서 미리 잡는다(이때 update_json_* 는 다시 잡지 않고 기록 뒤 푼다).
+WIFI_CONF_JSON_LOCK_OWNED=0
+wifi_conf_json_lock() {
+    local rc
+    [ "${RADIO_JSON_LOCKED:-0}" != 1 ] || return 0
+    [ "$WIFI_CONF_JSON_LOCK_OWNED" != 1 ] || return 0
+    wifi_radio_json_lock_acquire
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        exec 8>&-
+        echo "Error: $(wifi_radio_json_lock_failure "$rc"); $1 not changed" >&2
+        return 1
+    fi
+    WIFI_CONF_JSON_LOCK_OWNED=1
+}
+
+wifi_conf_json_unlock() {
+    [ "$WIFI_CONF_JSON_LOCK_OWNED" = 1 ] || return 0
+    exec 8>&-
+    WIFI_CONF_JSON_LOCK_OWNED=0
+}
+
 # JSON mac 설정 수정 함수 (.mac.<iface>.<key>)
 update_json_mac() {
     local iface="$1"
@@ -529,6 +556,8 @@ update_json_mac() {
         return 1
     fi
 
+    local rc
+    wifi_conf_json_lock "mac.${iface}.${key}" || return 1
     if jq --arg v "$value" ".mac.${iface}.${key} = \$v" "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
         if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
             rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -536,6 +565,9 @@ update_json_mac() {
             return 1
         fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+        rc=$?
+        wifi_conf_json_unlock
+        return "$rc"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
         echo "Error: JSON update failed for ${iface}.${key}" >&2
@@ -604,6 +636,8 @@ update_json_spoof() {
         echo "Error: jq not installed" >&2
         return 1
     fi
+    local rc
+    wifi_conf_json_lock "mac.${iface}.target" || return 1
     if ! SPOOF_BRIDGE_IFACE=$(wifi_mac_bridge_iface); then
         echo "Error: cannot read wbridge.bridge_iface; $WIFI_INIT_CONF_JSON left unchanged" >&2
         return 1
@@ -619,6 +653,9 @@ update_json_spoof() {
             return 1
         fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+        rc=$?
+        wifi_conf_json_unlock
+        return "$rc"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
         echo "Error: JSON update failed for ${iface}.target" >&2
@@ -706,6 +743,8 @@ update_json_global() {
         shift 2
     done
 
+    local rc
+    wifi_conf_json_lock "global.${key}" || return 1
     if jq "${jq_args[@]}" "$filter" "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
         if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
             rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -713,6 +752,9 @@ update_json_global() {
             return 1
         fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+        rc=$?
+        wifi_conf_json_unlock
+        return "$rc"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
         echo "Error: JSON global update failed for ${key}" >&2
@@ -735,6 +777,8 @@ update_json_iface() {
         return 1
     fi
 
+    local rc
+    wifi_conf_json_lock "${iface}.${key}" || return 1
     if jq --arg i "$iface" --arg k "$key" --arg v "$value" '.[$i][$k] = $v' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
         if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
             rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -742,6 +786,9 @@ update_json_iface() {
             return 1
         fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+        rc=$?
+        wifi_conf_json_unlock
+        return "$rc"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
         echo "Error: JSON iface update failed for ${iface}.${key}" >&2
@@ -765,6 +812,8 @@ update_json_roaming_int() {
         return 1
     fi
 
+    local rc
+    wifi_conf_json_lock "${iface}.roaming.${key}" || return 1
     if jq --arg i "$iface" --arg k "$key" --argjson v "$value" '.[$i].roaming[$k] = $v' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
         if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
             rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -772,6 +821,9 @@ update_json_roaming_int() {
             return 1
         fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+        rc=$?
+        wifi_conf_json_unlock
+        return "$rc"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
         echo "Error: JSON roaming update failed for ${iface}.roaming.${key}" >&2
@@ -793,6 +845,8 @@ update_json_wbridge_txq() {
         return 1
     fi
 
+    local rc
+    wifi_conf_json_lock "wbridge.optimize.wlan_txqueuelen" || return 1
     if jq --argjson v "$value" '.wbridge.optimize.wlan_txqueuelen = $v' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
         if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
             rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -800,6 +854,9 @@ update_json_wbridge_txq() {
             return 1
         fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+        rc=$?
+        wifi_conf_json_unlock
+        return "$rc"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
         echo "Error: JSON wbridge update failed for wbridge.optimize.wlan_txqueuelen" >&2
@@ -857,6 +914,8 @@ update_json_roaming_section() {
         return 1
     fi
     # 섹션이 없을 수도 있다(구버전 config) → `// {}` 로 만들어 넣는다.
+    local rc
+    wifi_conf_json_lock "${iface}.roaming.${section}.${key}" || return 1
     if jq --arg i "$iface" --arg s "$section" --arg k "$key" --argjson v "$value" \
          '.[$i].roaming[$s] = ((.[$i].roaming[$s] // {}) | .[$k] = $v)' \
          "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
@@ -866,6 +925,9 @@ update_json_roaming_section() {
             return 1
         fi
         mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+        rc=$?
+        wifi_conf_json_unlock
+        return "$rc"
     else
         rm -f "${WIFI_INIT_CONF_JSON}.tmp"
         echo "Error: JSON roaming update failed for ${iface}.roaming.${section}.${key}" >&2
@@ -3607,7 +3669,8 @@ _bridge_status() {
     if [ "$pr" = "true" ] && [ "$aia" = "true" ]; then
         echo "  [INFO] arp_ignore_always redundant (peer_route=on already applies arp_ignore=1)."
     fi
-    if [ "$mac_mode" = "dynamic" ] && [ "$ip_disc" = "true" ] && [ -z "$sweep" ]; then
+    # #597 부터 부팅 탐색은 ip_discovery=true 면 mac_mode 와 상관없이 돈다(wifi_init.sh 1166행, #604).
+    if [ "$ip_disc" = "true" ] && [ -z "$sweep" ]; then
         echo "  [INFO] eth_sweep_subnet empty -> last-resort sweep falls back to $iface net (${mlan_inet:-<none>}). Set it to pin the range."
     fi
     if [ "$pr" = "true" ] && [ -z "$eth_mirror" ]; then
@@ -3678,6 +3741,7 @@ _bridge_profile() {
         echo "  (dry-run — 적용: wifi {0|1} br profile $name apply)"
         return 0
     fi
+    wifi_conf_json_lock "wbridge profile $name" || return 1
     cp "$J" "${J}.bak-profile" 2>/dev/null || true
     if jq --argjson pr "$pr" --argjson disc "$disc" --argjson aia "$aia" --arg lhp "$lhp" \
         --argjson ef "$ef" \
@@ -3692,6 +3756,7 @@ _bridge_profile() {
             return 1
         fi
         mv "${J}.tmp" "$J"
+        wifi_conf_json_unlock
         echo "  applied (backup: ${J}.bak-profile). 다음 부팅 시 적용."
         echo "  hairpin 은 runtime 즉시 반영 가능: echo ${lhp:-0} > /sys/module/moal/parameters/bridge_local_hairpin"
         echo "  적용 후 점검: wifi {0|1} br status"
@@ -3993,6 +4058,8 @@ case "$1" in
     exit 0
     ;;
   cal)
+    # 반입·FW 적용·출력보다 설정 잠금을 먼저 잡는다(#604). 바쁘면 아무것도 바꾸지 않고 끝난다.
+    wifi_conf_json_lock "global.CAL_DATA_CFG" || exit 1
     CAL_DATA_CFG=$2
     if [[ "$CAL_DATA_CFG" == *.conf ]]; then
         CAL_DATA_CFG=$(stage_custom_calibration "$CAL_DATA_CFG") || exit 1
@@ -4013,6 +4080,8 @@ case "$1" in
     exit 0
     ;;
   txpwr | txpwrlimit)
+    # 반입·FW 적용·출력보다 설정 잠금을 먼저 잡는다(#604). 바쁘면 아무것도 바꾸지 않고 끝난다.
+    wifi_conf_json_lock "global.TXPWRLIMIT_PATH" || exit 1
     if [ "$2" == "no" ] || [ "$2" == "0" ]; then
         TXPWRLIMIT_PATH=""
     elif [ "$2" == "default" ] || [ "$2" == "1" ]; then
@@ -4491,6 +4560,7 @@ case "$2" in
             echo "Error: jq not installed" >&2
             exit 1
         fi
+        wifi_conf_json_lock "wbridge.engine" || exit 1
         if jq --arg i "$IFACE" --arg e "$3" '.wbridge.bridge_iface = $i | .wbridge.engine = $e' "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp"; then
             if ! wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp"; then
                 rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -4498,6 +4568,7 @@ case "$2" in
                 exit 1
             fi
             mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"
+            wifi_conf_json_unlock
             echo "wbridge updated: bridge_iface=$IFACE engine=$3 (다음 wifi up/부팅 시 적용)"
         else
             rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -4718,6 +4789,7 @@ case "$2" in
         # 실패를 알린다. 결과를 보지 않고 mv 하면 빈 출력이 설정 파일 전체를 덮었다(#525).
         # 빈 설정·공백뿐인 설정은 jq 가 아무것도 내지 않고 0 으로 끝나므로 출력이 비었는지도 본다.
         # 문서가 둘인 설정은 출력도 둘이라 `[ -s ]` 를 지나므로 JSON 객체 하나인지도 본다(#536).
+        wifi_conf_json_lock "$IFACE.logger.stat_reset_interval_sec" || exit 1
         if jq --argjson v "$INTERVAL_SEC" \
                 --arg iface "$IFACE" \
                 '.[$iface].logger.stat_reset_interval_sec = $v' \
@@ -4725,6 +4797,7 @@ case "$2" in
            && [ -s "${WIFI_INIT_CONF_JSON}.tmp" ] \
            && wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp" \
            && mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"; then
+            wifi_conf_json_unlock
             echo "stat_reset_interval_sec set to ${INTERVAL_SEC}s for $IFACE in $WIFI_INIT_CONF_JSON"
         else
             rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -4767,6 +4840,8 @@ case "$2" in
             exit $?
             ;;
     esac
+    # 반입·FW 적용·출력보다 설정 잠금을 먼저 잡는다(#604). 바쁘면 아무것도 바꾸지 않고 끝난다.
+    wifi_conf_json_lock "$IFACE.TXPWRLIMIT_PATH" || exit 1
     if [ "$3" == "no" ] || [ "$3" == "0" ]; then
         echo "no txpwrlimit for $IFACE"
         CONF=""; TXPWR_PERSIST="none"
@@ -4864,7 +4939,16 @@ case "$2" in
         # 버리고 base 로 폴백한다).
         if ! is_valid_mac "${4:-}"; then
             echo "Error: invalid MAC address '${4:-}' (expected unicast XX:XX:XX:XX:XX:XX)" >&2
-            echo "       target 을 비우고 동적 복제(mac_mode=dynamic)로 되돌리려면: wifi $1 spoof dynamic" >&2
+            # 브리지 iface 가 아니면 spoof dynamic 은 target 만 비우고 mac_mode 는 그대로다. 그런 iface 는
+            # 부팅 때 target 대신 base MAC 을 쓴다(wifi_init.sh 1152·1153행, #604).
+            MAC_HINT_BRIDGE=$(wifi_mac_bridge_iface 2>/dev/null) || MAC_HINT_BRIDGE=""
+            if [ "$MAC_HINT_BRIDGE" = "$IFACE" ]; then
+                echo "       target 을 비우고 동적 복제(mac_mode=dynamic)로 되돌리려면: wifi $1 spoof dynamic" >&2
+            elif [ -n "$MAC_HINT_BRIDGE" ]; then
+                echo "       $IFACE 는 브리지 인터페이스가 아니어서(wbridge.bridge_iface=$MAC_HINT_BRIDGE) 부팅 때 target 을 쓰지 않고 base MAC 을 쓴다. 저장된 target 을 비우려면: wifi $1 spoof dynamic" >&2
+            else
+                echo "       저장된 target 을 비우려면: wifi $1 spoof dynamic" >&2
+            fi
             exit 1
         fi
         update_json_mac "$IFACE" "target" "$4" || exit 1
@@ -4878,6 +4962,8 @@ case "$2" in
     fi
     ;;
   cal)
+    # 반입·FW 적용·출력보다 설정 잠금을 먼저 잡는다(#604). 바쁘면 아무것도 바꾸지 않고 끝난다.
+    wifi_conf_json_lock "$IFACE.CAL_DATA_CFG" || exit 1
     CAL_VAL="$3"
     if [[ "$CAL_VAL" == *.conf ]]; then
         CAL_VAL=$(stage_custom_calibration "$CAL_VAL") || exit 1
@@ -4915,6 +5001,11 @@ case "$2" in
   spoof)
     # 부팅 때 MAC 결정 방식은 wbridge.mac_mode 가 정한다. target 만 바꾸면 출력과 달리 방식은
     # 그대로였다(#597). 브리지 iface 면 둘을 함께 쓴다.
+    # eth0 는 부팅 때 base MAC 만 쓰므로 mac target 처럼 받지 않는다(#604). 관찰도 하지 않는다.
+    if [ "$IFACE" == "eth0" ]; then
+        echo "Error: eth0 does not support spoof (eth0 uses its base MAC at boot)" >&2
+        exit 1
+    fi
     if [ "$3" == "dynamic" ] || [ "$3" == "0" ]; then
         update_json_spoof "$IFACE" "" "dynamic" || exit 1
         echo "spoofing mode set to dynamic for $IFACE"
@@ -6016,6 +6107,7 @@ case "$2" in
         for _rate_value in "$_rate_mode" "$_rate_low" "$_rate_high" "$_rate_interval"; do
             case "$_rate_value" in ''|*[!0-9]*) echo "Error: rate values must be non-negative integers" >&2; exit 1 ;; esac
         done
+        wifi_conf_json_lock "$IFACE.rate_adapt" || exit 1
         _rate_tmp=$(safe_tmp_for "$WIFI_INIT_CONF_JSON") || exit 1
         if ! jq --arg iface "$IFACE" \
                 --argjson mode "$_rate_mode" --argjson low "$_rate_low" \
@@ -6047,6 +6139,7 @@ case "$2" in
             exit 1
         fi
         rm -f -- "$_rate_tmp"
+        wifi_conf_json_unlock
         echo "rate_adapt configured for $IFACE: mode=$_rate_mode low=$_rate_low high=$_rate_high interval_ms=$_rate_interval"
         if [ "$(jq -r --arg i "$IFACE" '
                 if (.[$i].rate_adapt.enabled == null) then "true"
@@ -6076,11 +6169,13 @@ case "$2" in
         fi
     elif [ "$3" == "off" ] || [ "$3" == "0" ]; then
         # Disable mcs_tier
+        wifi_conf_json_lock "$IFACE.mcs_tier.enabled" || exit 1
         # 성공 문구는 실제로 바꿨을 때만 — jq 실패·빈 결과에도 성공을 알렸다(#536).
         if jq --arg iface "$IFACE" '.[$iface].mcs_tier.enabled = false' \
                 "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" \
            && wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp" \
            && mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"; then
+            wifi_conf_json_unlock
             echo "mcs_tier disabled for $IFACE in $WIFI_INIT_CONF_JSON"
             echo "(applies before association on next boot; current association is unchanged)"
         else
@@ -6090,10 +6185,12 @@ case "$2" in
         fi
     elif [ "$3" == "on" ] || [ "$3" == "1" ]; then
         # Enable mcs_tier with stored JSON values (re-apply ht/vht/he)
+        wifi_conf_json_lock "$IFACE.mcs_tier.enabled" || exit 1
         if jq --arg iface "$IFACE" '.[$iface].mcs_tier.enabled = true' \
                 "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" \
            && wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp" \
            && mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"; then
+            wifi_conf_json_unlock
             echo "mcs_tier enabled for $IFACE in $WIFI_INIT_CONF_JSON"
             echo "(applies and is GET-verified before association on next boot)"
         else
@@ -6103,10 +6200,12 @@ case "$2" in
         fi
     elif [ "$3" == "reset" ]; then
         # Reset: disable in JSON + restore live
+        wifi_conf_json_lock "$IFACE.mcs_tier.enabled" || exit 1
         if jq --arg iface "$IFACE" '.[$iface].mcs_tier.enabled = false' \
                 "$WIFI_INIT_CONF_JSON" > "${WIFI_INIT_CONF_JSON}.tmp" \
            && wifi_json_object_ok "${WIFI_INIT_CONF_JSON}.tmp" \
            && mv "${WIFI_INIT_CONF_JSON}.tmp" "$WIFI_INIT_CONF_JSON"; then
+            wifi_conf_json_unlock
             echo "mcs_tier disabled for $IFACE (FW defaults return on next boot)"
         else
             rm -f "${WIFI_INIT_CONF_JSON}.tmp"
@@ -6154,6 +6253,7 @@ case "$2" in
         fi
         # 문자열 타입을 유지한 채 원자 갱신한다. FW live SET은 connected 상태의 현재
         # association capability를 바꾸지 못하므로 실행하지 않는다.
+        wifi_conf_json_lock "$IFACE.mcs_tier" || exit 1
         _mcs_tmp=$(safe_tmp_for "$WIFI_INIT_CONF_JSON") || exit 1
         if ! jq --arg iface "$IFACE" --arg ht "$MCS_HT" --arg vht "$MCS_VHT" --arg he "$MCS_HE" '
                 .[$iface].mcs_tier.enabled = true
@@ -6168,6 +6268,7 @@ case "$2" in
             exit 1
         fi
         rm -f -- "$_mcs_tmp"
+        wifi_conf_json_unlock
         echo "mcs_tier updated for $IFACE:$MCS_ARGS"
         echo "JSON: enabled=true$( [ -n "$MCS_HT" ] && echo " ht=$MCS_HT" )$( [ -n "$MCS_VHT" ] && echo " vht=$MCS_VHT" )$( [ -n "$MCS_HE" ] && echo " he=$MCS_HE" )"
         echo "Apply: next boot before association (SET + mcstiercfg/11axcfg GET verification)"
