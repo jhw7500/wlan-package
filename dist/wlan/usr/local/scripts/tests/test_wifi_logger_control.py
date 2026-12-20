@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import subprocess
@@ -77,6 +78,8 @@ exit "${FAKE_SYSTEMCTL_RC:-0}"
         calls.write_text("")
         env = os.environ | {
             "WIFI_INIT_CONF_JSON": str(config),
+            # radio-json.lock 의 위치. 비-root 에서는 기본값 /run/wifi 를 만들 수 없다(#607).
+            "WIFI_RUN_DIR": str(tmp_path / "run"),
             "WIFI_LOGGER_SYSTEMCTL": str(fake_systemctl),
             "WIFI_LOGGER_APPLY_ENABLED_SH": str(fake_apply),
             "WIFI_LOGGER_SYNC": str(fake_sync),
@@ -227,6 +230,40 @@ def test_sync_failure_does_not_replace_config(run_control):
 
     assert result.returncode == 1
     assert result.config.read_bytes() == before
+
+
+# 정책을 고쳐 쓰는 동안 라디오 쓰기와 같은 radio-json.lock 을 기다리지 않고 잡는다(#607).
+# 다른 프로세스가 잡고 있으면 설정도 systemd 도 그대로 두고, 풀리면 지금처럼 기록한다.
+@pytest.mark.parametrize(
+    ("scope", "key", "path"),
+    [
+        ("system", "logger.enabled", ("logger", "enabled")),
+        ("mlan0", "mlan0.logger.enabled", ("mlan0", "logger", "enabled")),
+    ],
+)
+def test_policy_update_fails_unchanged_while_radio_json_lock_is_held(run_control, tmp_path, scope, key, path):
+    before = run_control("system", "status").config.read_bytes()
+    lock_dir = tmp_path / "run"
+    lock_dir.mkdir(exist_ok=True)
+
+    with open(lock_dir / "radio-json.lock", "w") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held = run_control(scope, "disable")
+
+    assert held.returncode == 1
+    assert f"radio JSON transaction busy; {key} not changed" in held.stderr
+    assert held.config.read_bytes() == before
+    assert held.calls == []
+    assert held.apply_strict == ""
+
+    released = run_control(scope, "disable")
+
+    assert released.returncode == 0
+    node = json.loads(released.config.read_text())
+    for part in path:
+        node = node[part]
+    assert node is False
+    assert released.apply_strict == "1"
 
 
 # 비었거나 공백뿐인 설정은 `jq empty` 를 통과하고, 렌더 결과도 비어 그대로 커밋됐다(#536).

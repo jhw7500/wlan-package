@@ -20,8 +20,16 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - `wifi eth0 spoof static|dynamic` 을 `mac target` 처럼 거부한다(설정 그대로, 종료 코드 1, 유선 관찰도 하지 않음). eth0 는 부팅 때 base MAC 만 써서 기록한 target 이 쓰이지 않았다.
   - 부르는 곳이 없던 `usr/local/logger/wifi_mac_get.py` 를 패키지에서 뺐다. 업그레이드하면 dpkg 가 기존 파일을 지운다.
   - 인계 문서(`docs/wifi_init_conf_webui_handoff.md`) 6절의 "타겟 보드에서는 아직 시험하지 않았다" 를 #600 보드 시험 결과로 바꿨다.
-  - 이번에 고치지 않은 같은 부류(잠금 없이 설정 파일을 쓰는 경로): `mac base`(`write_mac.sh`, 자체 MAC 잠금만 잡음), `wifi log`(`wifi_logger_control.sh`), FTP `wconfig apply`.
+  - 이번에 고치지 않은 같은 부류(잠금 없이 설정 파일을 쓰는 경로): `mac base`(`write_mac.sh`, 자체 MAC 잠금만 잡음), `wifi log`(`wifi_logger_control.sh`), FTP `wconfig apply`. 이 셋은 #607 에서 고쳤다.
   - `test_wifi_conf_json_guard.py` 가 위 경로마다 잠금이 차 있으면 설정을 그대로 두는 것, 그때 FW 적용·파일 반입·`Updated:` 출력도 없는 것, mv 실패가 실패로 끝나는 것을, `test_wifi_spoof_mac_mode.py` 가 `spoof static` 의 잠금, eth0 거부, `mac target` 안내, `br status` 안내를 고정한다. `wifi_cal_backup_test.sh` 는 잠금 디렉터리를 작업 디렉터리로 옮긴다.
+- **`mac base`·`wifi log … enable|disable`·FTP `wconfig apply` 도 라디오 쓰기와 같은 잠금을 잡고 설정 파일을 고쳐 쓴다** (#607, SemVer patch)
+  - #604 에서 남긴 세 경로다. 각 경로가 `wifi_init_conf.json` 을 읽기 직전부터 고쳐 쓴 직후(mv)까지만 `radio-json.lock`(비차단)을 쥔다. 뒤이은 `.link`·`.bak` 기록이나 systemd 동기화 동안은 풀어 둔다.
+  - 동작 변경: 다른 프로세스가 잠금을 쥐고 있으면 설정을 바꾸지 않고 실패로 끝난다. 다시 실행하면 된다.
+    - `wifi <iface> mac base <MAC>`: JSON·`.link`·`.bak` 를 모두 그대로 두고, `Error: radio JSON transaction busy; mac.<iface>.base not changed` 다음 줄에 기존 `Error: write_mac.sh failed …` 를 내고 종료 코드 1 로 끝난다. 설정 파일이 없어 JSON 을 쓰지 않을 때는 잠금을 잡지 않는다.
+    - `wifi log system enable|disable`·`wifi <iface> log enable|disable`: 설정과 systemd 를 그대로 두고 `Error: radio JSON transaction busy; <키> not changed`(키는 `logger.enabled` 또는 `<iface>.logger.enabled`)와 종료 코드 1 로 끝난다.
+    - `quote wconfig apply`: JSON 에 저장하는 키(`NTP_FUNC`·`SNMP_FUNC`·`SNMP_TRAP_IPADDR`·`SNMP_TRAP_WLAN`·`SNMP_TRAP_CHAN`·`SNMP_COMMUNITY`)가 `wconfig.result` 에 `failed settings save failed: radio JSON transaction busy` 로 남는다. 활성화 키(`NTP_FUNC`·`SNMP_FUNC`·`SNMP_TRAP_WLAN`·`SNMP_TRAP_CHAN`)는 뒤이은 `wifi_apply_enabled.sh` 가 실패하면 지금처럼 그 실패 이유로 바뀐다. 나머지(timesyncd·snmpd·rsyslog·eth0 등)는 JSON 저장이 실패할 때와 같이 처리한다.
+  - 세 경로 모두 잠금 디렉터리(`/run/wifi`, `WIFI_RUN_DIR` 로 바꿀 수 있음)를 만들 수 있어야 한다. 이 명령을 부르는 Web UI 등이 실패를 처리하는지는 저장소 밖이라 확인하지 않았다.
+  - `update_mac_test.sh`(T32)·`test_wifi_logger_control.py`·`test_ftpcmd_wconfig.py` 가 잠금이 차 있으면 설정을 그대로 두는 것과 잠금이 풀리면 기록하는 것을 고정한다. `wifi.sh` 가 `write_mac.sh` 경로를 고정해 부르므로 `mac base` 는 `write_mac.sh` 를 직접 실행해 확인한다.
 
 ## 0.8.15 (2026-12-19)
 

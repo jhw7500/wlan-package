@@ -1,5 +1,6 @@
 """wconfig validates the whole settings file before any change and keeps FTP replies on one line (#464)."""
 
+import fcntl
 import json
 import os
 import stat
@@ -120,6 +121,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "ZONEINFO", zoneinfo, raising=False)
     monkeypatch.setattr(module, "HOME", home)
     monkeypatch.setattr(module, "JSON_PATH", conf)
+    # Where the radio JSON lock lives; a non-root run cannot create the default /run/wifi (#607).
+    monkeypatch.setenv("WIFI_RUN_DIR", str(tmp_path / "run"))
     monkeypatch.setattr(module, "TIMESYNCD_CONF", timesyncd)
     monkeypatch.setattr(module, "ETH0_NETWORK", eth0, raising=False)
     monkeypatch.setattr(module, "MLAN0_NETWORK", mlan0, raising=False)
@@ -947,6 +950,32 @@ def test_a_failed_trap_community_save_leaves_the_query_community(env, monkeypatc
     assert env.snmpd_local.read_text() == SNMPD_LOCAL_TEXT + "sysname Box-9\n"
     assert result_line(env, "SNMP_COMMUNITY").startswith("SNMP_COMMUNITY failed settings save failed")
     assert result_line(env, "SNMP_SYSNAME") == "SNMP_SYSNAME applied"
+
+
+def test_a_held_radio_json_lock_fails_the_json_keys_and_applies_the_rest(env, tmp_path):
+    """The settings JSON is saved under the radio JSON lock wifi.sh radio writes hold, without
+    waiting for it (#607). The other stores go on as on any failed JSON save."""
+    env.system.enabled[SNMP_UNIT] = True
+    conf_before = env.conf.read_bytes()
+    lock_dir = tmp_path / "run"
+    lock_dir.mkdir()
+    write_settings(env, "SNMP_COMMUNITY=Secret-1\nSNMP_SYSNAME=Box-9\n")
+
+    with open(lock_dir / "radio-json.lock", "w") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert env.module.main(["apply"]) == 4
+
+    assert env.conf.read_bytes() == conf_before
+    assert result_line(env, "SNMP_COMMUNITY") == (
+        "SNMP_COMMUNITY failed settings save failed: radio JSON transaction busy")
+    assert env.snmpd_local.read_text() == SNMPD_LOCAL_TEXT + "sysname Box-9\n"
+    assert result_line(env, "SNMP_SYSNAME") == "SNMP_SYSNAME applied"
+
+    # Positive control: the same file applies once the lock is free.
+    env.module.main(["apply"])
+
+    assert json.loads(env.conf.read_text())["snmp"]["trap"]["community"] == "Secret-1"
+    assert result_line(env, "SNMP_COMMUNITY") == "SNMP_COMMUNITY applied"
 
 
 def test_a_restart_that_cannot_be_queued_restores_the_local_file(env):

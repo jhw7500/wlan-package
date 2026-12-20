@@ -18,6 +18,9 @@ WORK=$(mktemp -d)
 BINDIR="$WORK/bin"; NET="$WORK/net"
 mkdir -p "$BINDIR" "$NET"
 printf '#!/bin/sh\nexit 0\n' > "$BINDIR/logger"; chmod +x "$BINDIR/logger"
+# write_mac.sh 가 JSON 을 고칠 때 잡는 radio-json.lock 의 위치. 비-root 에서는 기본값 /run/wifi 를
+# 만들 수 없다(#607).
+export WIFI_RUN_DIR="$WORK/run"
 REAL_INSTALL=$(command -v install)
 REAL_JQ=$(command -v jq || true)
 cleanup() { rm -rf "$WORK"; }
@@ -419,6 +422,49 @@ for _content in empty whitespace; do
   assert_eq "T31 $_content config: no JSON temp left" "0" \
     "$(find "$WORK" -maxdepth 1 -name 'wifi_init_conf.json.tmp.*' | wc -l | tr -d ' ')"
 done
+
+# T32: 설정 JSON 은 라디오 쓰기와 같은 radio-json.lock 을 기다리지 않고 잡은 채 고친다(#607).
+#      다른 프로세스가 잡고 있으면 JSON·.link·.bak 를 그대로 두고 잠금 문구와 1 로 끝나고,
+#      잠금이 풀리면 지금처럼 기록한다(같은 입력의 양성 대조).
+reset_net
+JSON_FILE="$WORK/wifi_init_conf.json"
+printf '{"mac":{"mlan1":{"base":"02:00:00:00:00:02"}}}\n' > "$JSON_FILE"
+cp "$JSON_FILE" "$WORK/conf.before"
+printf '[Match]\nOriginalName=mlan1\n\n[Link]\nMACAddress=02:00:00:00:00:02\n' > "$LF"
+mkdir -p "$WIFI_RUN_DIR"
+exec 7>"$WIFI_RUN_DIR/radio-json.lock"
+if flock -n -x 7; then
+  SYSTEMD_NETWORK_DIR="$NET" WIFI_INIT_CONF_JSON="$JSON_FILE" PATH="$BINDIR:$PATH" \
+    bash "$WRITE_MAC" mlan1 02:00:00:00:00:e3 >/dev/null 2>"$WORK/t32.err" 7>&-
+  rc=$?
+  flock -u 7
+  assert_eq "T32 held lock: write_mac fails" "1" "$rc"
+  assert_has "T32 held lock: busy message" "$WORK/t32.err" \
+    'radio JSON transaction busy; mac\.mlan1\.base not changed'
+  if cmp -s "$WORK/conf.before" "$JSON_FILE"; then
+    log_pass "T32 held lock: JSON untouched"
+  else
+    log_fail "T32 held lock: JSON untouched"
+  fi
+  assert_eq "T32 held lock: .link untouched" "02:00:00:00:00:02" "$(macof "$LF")"
+  if [ ! -e "$LF.bak" ]; then
+    log_pass "T32 held lock: no .bak written"
+  else
+    log_fail "T32 held lock: no .bak written"
+  fi
+  assert_eq "T32 held lock: no JSON temp left" "0" \
+    "$(find "$WORK" -maxdepth 1 -name 'wifi_init_conf.json.tmp.*' | wc -l | tr -d ' ')"
+  SYSTEMD_NETWORK_DIR="$NET" WIFI_INIT_CONF_JSON="$JSON_FILE" PATH="$BINDIR:$PATH" \
+    bash "$WRITE_MAC" mlan1 02:00:00:00:00:e3 >/dev/null 2>&1 7>&-
+  rc=$?
+  assert_eq "T32 free lock: write_mac succeeds" "0" "$rc"
+  assert_eq "T32 free lock: JSON base written" "02:00:00:00:00:e3" \
+    "$(jq -r '.mac.mlan1.base' "$JSON_FILE" 2>/dev/null)"
+  assert_eq "T32 free lock: .link written" "02:00:00:00:00:e3" "$(macof "$LF")"
+else
+  log_fail "T32 test could not take radio-json.lock"
+fi
+exec 7>&-
 
 echo ""
 echo "PASS: $PASS_COUNT"
