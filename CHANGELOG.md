@@ -5,6 +5,16 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+## 0.8.16 (2026-12-20)
+
+> SemVer **patch** — 0.8.15 이후 수정 묶음(#603·#604·#607). `spoof static` 이 지금 eth0 에 보이는 유선 장치 MAC 을 그 자리에서 관찰해 하나일 때만 고정하고, 설정 파일을 고쳐 쓰는 CLI 명령(`mac base`·`wifi log` 포함)과 FTP `wconfig apply` 가 라디오 쓰기와 같은 잠금을 잡으며, `wifi eth0 spoof` 를 거부하고 쓰지 않던 `wifi_mac_get.py` 를 뺀다. 설정 키·기본값과 드라이버는 0.8.15 와 같다.
+
+**업그레이드 때 달라지는 것**
+- `wifi <iface> spoof static` 이 부팅 때 남은 `/tmp/eth0_client_mac` 대신 그 자리에서 3초 관찰한다. 후보가 0개·여럿이거나 eth0 링크가 down 이면 설정을 바꾸지 않고 종료 코드 1 로 끝나며, 예전에 파일로 성공하던 경우도 포함된다(#603).
+- `wifi_init_conf.json` 을 고쳐 쓰는 CLI 명령(`mac base`·`wifi log … enable|disable` 포함)과 FTP `wconfig apply` 가 라디오 쓰기·OPC 와 같은 `radio-json.lock` 을 비차단으로 잡는다. 겹치면 설정을 바꾸지 않고 `radio JSON transaction busy` 로 실패하므로 다시 실행하면 된다. 이 명령을 부르는 Web UI 등이 실패를 처리하는지는 저장소 밖이라 확인하지 않았다(#604·#607).
+- `wifi eth0 spoof static|dynamic` 을 거부한다(종료 코드 1, 설정 그대로)(#604).
+- 부르는 곳이 없던 `usr/local/logger/wifi_mac_get.py` 가 업그레이드 때 지워진다(#604).
+
 - **`wifi <iface> spoof static` 이 부팅 때 남은 파일 대신 지금 eth0 에 보이는 유선 장치 MAC 을 고정한다** (#603, SemVer patch)
   - 예전에는 부팅 탐색이 남긴 `/tmp/eth0_client_mac` 만 읽었다. 부팅 탐색을 하지 않는 구성(브리지가 켜져 있어도 `mac_mode` 가 static·default 이고 `ip_discovery=false`)에서는 재부팅 뒤 파일이 없어 다시 고정할 수 없었다. 부팅 뒤 유선 장치를 바꾸면 지금 연결되지 않은 옛 MAC 을 성공으로 기록했다.
   - 이제 `br peer` 와 같은 헬퍼(`wired_peer_mac.py`, 3초)로 그 자리에서 관찰해 후보가 정확히 하나일 때만 기록한다. 부팅 때 찾은 값과 다르면 두 값을 stderr Note 로 알린다.
@@ -12,6 +22,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 실행 시간이 3초 늘고, 그동안 같은 인터페이스의 설정 변경 잠금(shared)을 쥔다. 그 사이 psk·key·stage-psk, `connect --no-save` 같은 독점 명령은 busy(종료 코드 6)로 끝날 수 있다.
   - `spoof dynamic`·`mac target`·부팅 탐색·`br peer` 는 그대로다. 적용 시점도 지금처럼 다음 부팅이다.
   - `dist/wlan/usr/local/scripts/tests/test_wifi_spoof_mac_mode.py` 가 가짜 관찰 헬퍼로 고정하는 것: 후보 하나인 경우(부팅 파일 없음·깨짐·같음·다름), 거부하는 경우(0개·여럿·링크 down·오류·사용법·형식 오류, 부팅 파일 있음·없음, 브리지 iface 가 아닐 때의 안내), 링크·라우트·neigh 명령을 부르지 않고 부팅 파일을 바꾸지 않는 것.
+  - 2026-12-20 랩 보드에서 master 512d3876 정규 빌드로 확인했다. 브리지를 켜고 `mac_mode=static`·`ip_discovery=false` 로 재부팅한 뒤, 아무도 보내지 않을 때와 두 유선 장치가 함께 보낼 때(후보 2개)는 종료 코드 1 로 설정이 그대로였고, 새 유선 장치만 보낼 때 그 MAC 을 기록해 다시 재부팅하자 mlan0 이 그 MAC(`source=target`)이 됐다.
 - **설정 파일을 고쳐 쓰는 CLI 명령이 라디오 쓰기와 같은 잠금을 잡고, MAC·브리지 안내를 실제 동작에 맞춘다** (#604, SemVer patch)
   - 설정 기록 잠금: `wifi_init_conf.json` 을 읽고 고쳐 쓰는 CLI 경로가 라디오 쓰기·OPC 와 같은 `radio-json.lock`(비차단)을 잡는다. 대상은 `set`·`cal`·`txpwrlimit`·`stand`, `<iface>`(eth0 포함) 의 `standard`·`txpwrlimit`·`cal`·`roam`·`mac target`·`spoof`·`br txq`·`br <engine>`·`br profile … apply`·`stat interval`·`rate`·`mcs` 다. FW 송신출력 적용(`<iface> txpwrlimit`)이나 보정·송신출력 파일 반입(`cal`·`txpwrlimit` 의 `*.conf`)이 있는 명령은 그보다 먼저 잠금을 잡는다. 예전에는 라디오 쓰기(radio-apply·nss·antcfg·OPC)와 읽기~기록 구간이 겹치면 한쪽 변경이 사라질 수 있었다.
   - 동작 변경: 다른 프로세스가 잠금을 쥐고 있으면 설정을 바꾸지 않고 `Error: radio JSON transaction busy; <키> not changed` 와 종료 코드 1 로 끝난다. 라디오·OPC 트랜잭션과 겹칠 때뿐 아니라 위 명령끼리 동시에 돌 때, nss·antcfg 가 도는 동안에도 그렇다. 이때 FW 송신출력과 반입할 파일도 바꾸지 않는다. 다시 실행하면 된다. 전역 명령(`set`·`cal`·`txpwrlimit`·`stand`)과 eth0 대상 명령(`wifi eth0 cal`·`standard` 등)도 이제 잠금 디렉터리(`/run/wifi`)를 만들 수 있어야 한다.
@@ -22,6 +33,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 인계 문서(`docs/wifi_init_conf_webui_handoff.md`) 6절의 "타겟 보드에서는 아직 시험하지 않았다" 를 #600 보드 시험 결과로 바꿨다.
   - 이번에 고치지 않은 같은 부류(잠금 없이 설정 파일을 쓰는 경로): `mac base`(`write_mac.sh`, 자체 MAC 잠금만 잡음), `wifi log`(`wifi_logger_control.sh`), FTP `wconfig apply`. 이 셋은 #607 에서 고쳤다.
   - `test_wifi_conf_json_guard.py` 가 위 경로마다 잠금이 차 있으면 설정을 그대로 두는 것, 그때 FW 적용·파일 반입·`Updated:` 출력도 없는 것, mv 실패가 실패로 끝나는 것을, `test_wifi_spoof_mac_mode.py` 가 `spoof static` 의 잠금, eth0 거부, `mac target` 안내, `br status` 안내를 고정한다. `wifi_cal_backup_test.sh` 는 잠금 디렉터리를 작업 디렉터리로 옮긴다.
+  - 2026-12-20 랩 보드에서 master 512d3876 정규 빌드로 확인했다. 다른 프로세스가 `/run/wifi/radio-json.lock` 을 쥔 동안 `wifi mlan0 roam diff`·`br txq` 는 종료 코드 1 과 busy 문구로 끝나고 JSON 이 그대로였으며, 잠금이 풀린 뒤에는 기록됐다. `wifi eth0 spoof static` 은 종료 코드 1 로 거부되고 JSON 이 그대로였다.
 - **`mac base`·`wifi log … enable|disable`·FTP `wconfig apply` 도 라디오 쓰기와 같은 잠금을 잡고 설정 파일을 고쳐 쓴다** (#607, SemVer patch)
   - #604 에서 남긴 세 경로다. 각 경로가 `wifi_init_conf.json` 을 읽기 직전부터 고쳐 쓴 직후(mv)까지만 `radio-json.lock`(비차단)을 쥔다. 뒤이은 `.link`·`.bak` 기록이나 systemd 동기화 동안은 풀어 둔다.
   - 동작 변경: 다른 프로세스가 잠금을 쥐고 있으면 설정을 바꾸지 않고 실패로 끝난다. 다시 실행하면 된다.
@@ -30,6 +42,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
     - `quote wconfig apply`: JSON 에 저장하는 키(`NTP_FUNC`·`SNMP_FUNC`·`SNMP_TRAP_IPADDR`·`SNMP_TRAP_WLAN`·`SNMP_TRAP_CHAN`·`SNMP_COMMUNITY`)가 `wconfig.result` 에 `failed settings save failed: radio JSON transaction busy` 로 남는다. 활성화 키(`NTP_FUNC`·`SNMP_FUNC`·`SNMP_TRAP_WLAN`·`SNMP_TRAP_CHAN`)는 뒤이은 `wifi_apply_enabled.sh` 가 실패하면 지금처럼 그 실패 이유로 바뀐다. 나머지(timesyncd·snmpd·rsyslog·eth0 등)는 JSON 저장이 실패할 때와 같이 처리한다.
   - 세 경로 모두 잠금 디렉터리(`/run/wifi`, `WIFI_RUN_DIR` 로 바꿀 수 있음)를 만들 수 있어야 한다. 이 명령을 부르는 Web UI 등이 실패를 처리하는지는 저장소 밖이라 확인하지 않았다.
   - `update_mac_test.sh`(T32)·`test_wifi_logger_control.py`·`test_ftpcmd_wconfig.py` 가 잠금이 차 있으면 설정을 그대로 두는 것과 잠금이 풀리면 기록하는 것을 고정한다. `wifi.sh` 가 `write_mac.sh` 경로를 고정해 부르므로 `mac base` 는 `write_mac.sh` 를 직접 실행해 확인한다.
+  - 2026-12-20 랩 보드에서 master 1762de44 정규 빌드로 확인했다. 다른 프로세스가 잠금을 쥔 동안 `mac base`·`wifi log system enable`·`wifi mlan0 log enable` 은 종료 코드 1 로, FTP `quote wconfig apply`(`SNMP_TRAP_IPADDR` 한 키)는 `550 Failed: wconfig exited 4` 와 위 `wconfig.result` 줄로 끝났고 JSON·`.link`·`.bak` 이 그대로였다. 잠금이 풀린 뒤에는 모두 기록됐다. vsftpd 가 실행한 `wconfig` 도 같은 잠금을 봤다.
 
 ## 0.8.15 (2026-12-19)
 
