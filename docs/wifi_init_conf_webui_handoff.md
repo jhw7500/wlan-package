@@ -766,7 +766,7 @@ wifi 2 mac find 1|link [초]   # link: eth0 를 1초 내렸다 올린 뒤 관찰
 
 - `2` 대신 `eth0` 를 써도 된다. `0`·`1`(무선 iface)에서는 사용법 오류(`2`)다.
 - 첫 인자 `0`·`1` 은 방식 선택이다. 그래서 듣기 시간으로는 2..10 을 쓴다.
-- 0.8.15·0.8.16 의 `wifi {0|1} br peer [초]` 는 없어졌다. 같은 동작이 `wifi 2 mac find [초]`(듣기)다.
+- 0.8.15·0.8.16 의 `wifi {0|1} br peer [초]` 는 없어졌다. 같은 듣기는 `wifi 2 mac find [2..10]` 이다. 예전 `br peer 1`(1초 듣기)을 `mac find 1` 로 옮기면 link 방식(eth0 재연결)이 되므로 그렇게 바꾸지 않는다.
 
 어느 방식을 쓸지:
 
@@ -782,7 +782,7 @@ wifi 2 mac find 1|link [초]   # link: eth0 를 1초 내렸다 올린 뒤 관찰
   - 없으면 arping 을 보낸다. 대상과 같은 대역의 eth0 주소가 있으면 그 주소에서 보내고, 없으면 발신 0.0.0.0 의 DAD 프로브로 보낸다. 대역 밖 발신자의 ARP 에 답하지 않는 장치가 있어서다(2026-12-21 랩 IPC: 대역 밖 발신 ARP 에는 무응답, DAD 프로브에는 응답).
 - link
   - eth0 를 1초 내렸다 올리고, 캐리어가 돌아온 때부터 정한 시간 동안 eth0 로 들어오는 프레임의 출발지 MAC 을 모은다. 관찰은 링크를 내리기 전에 시작하므로 링크 업 직후의 알림도 받는다.
-  - 링크를 내리면 지워지는 eth0 IPv4 경로(table 100 포함, `proto kernel` 제외)와 고정 neigh 를 미리 기록했다가 끝에 되돌린다.
+  - 링크를 내리면 지워지는 eth0 IPv4 경로(table 100 포함, `proto kernel` 제외)와 고정 neigh 를 미리 기록했다가 끝에 빠진 항목만 다시 넣는다. 그사이 다른 경로가 같은 키(대상·table·metric)의 경로나 같은 IP 의 PERMANENT neigh 를 넣었으면 그 값을 그대로 두고, 같은 IP 에 동적 neigh 만 있으면 기록한 값으로 다시 고정한다.
   - 동시에 두 개를 실행하지 못한다(eth0 change lock). 이미 실행 중이면 stderr 에 `busy` 를 내고 `4` 로 끝난다.
   - 캐리어가 10초 안에 돌아오지 않으면 `3` 으로 끝난다.
 - 듣기: 설정 변경 잠금을 잡지 않는다. 정해진 시간 동안 eth0 로 들어오는 프레임의 출발지 MAC 을 모은다. eth0 링크·promisc·라우트·neigh·`/tmp` 파일·설정은 바꾸지 않는다.
@@ -811,7 +811,7 @@ wifi 2 mac find 1|link [초]   # link: eth0 를 1초 내렸다 올린 뒤 관찰
 
 - **link 는 eth0 링크를 몇 초 끊는다.** 브리지가 동작 중이면 유선 장치와 AP 사이의 통신이 그동안 끊기고, eth0 로 들어온 관리 세션(웹 UI 접속 포함)도 잠깐 멈춘다. 웹 UI 는 실행 전에 이를 알린다.
 - link 는 보드와 장치 사이에 스위치가 있으면 장치 쪽 링크가 흔들리지 않아 효과가 없다. 직결일 때만 쓴다.
-- link 가 도는 동안(최대 약 21초) `br route set|auto` 로 peer 경로·고정 neigh 를 바꾸면, link 가 끝날 때 시작할 때의 경로·neigh 로 되돌린다. 둘을 동시에 실행하지 않는다.
+- link 가 도는 동안(최대 약 21초) eth0 경로·고정 neigh 를 쓰는 다른 명령과 함께 실행하지 않는다. `br route set|auto`, `wifi net apply eth0`·`wifi net restart`, FTP `wconfig apply` 의 LAN 설정(`wifi_lan_apply.service`), peer 경로 재적용(`wlan-peer-net.service`)은 eth0 change lock 을 잡지 않아 link 와 겹칠 수 있다. 그사이 그 명령이 같은 키의 경로나 같은 IP 의 PERMANENT neigh 로 쓴 값은 남지만, 그 명령이 지운 항목은 link 가 끝날 때 기록해 둔 값으로 다시 들어간다.
 - 스위치를 거쳐 여러 장치가 붙어 있으면 듣기·link 후보가 여러 개 나온다. 위에서 빼지 않는 스위치 고유 프로토콜 프레임의 출발지도 섞일 수 있다.
 - eth0 가 promisc 가 아니면(브리지가 꺼진 경우 등) 듣기·link 는 보드로 오는 프레임과 브로드캐스트·멀티캐스트만 본다. moal 브리지(`engine=moal`)가 켜져 있으면 드라이버가 eth0 를 promisc 로 붙여 둔다. 다른 엔진은 확인하지 않았다.
 

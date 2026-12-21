@@ -6,16 +6,16 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 ## Unreleased
 
 **업그레이드 때 달라지는 것**
-- `wifi {0|1} br peer [초]` 가 없어졌다. 같은 동작(듣기)은 `wifi 2 mac find [초]` 다. 이 명령을 부르던 Web UI 등은 바꿔야 한다(#611).
+- `wifi {0|1} br peer [초]` 가 없어졌다. 같은 듣기는 `wifi 2 mac find [2..10]` 이다. 예전 `br peer 1`(1초 듣기)을 `mac find 1` 로 옮기면 eth0 를 재연결하는 link 방식이 되므로 그렇게 바꾸지 않는다. 이 명령을 부르던 Web UI 등은 바꿔야 한다(#611).
 
 - **`wifi 2 mac find` 로 eth0 에 직결된 유선 장치 MAC 을 듣기·IP(ARP)·링크 재연결 세 방식으로 찾는다** (#611, SemVer patch)
   - 예전 `br peer` 는 듣기만 해서 관찰 시간 동안 아무것도 보내지 않는 장치를 찾지 못했다. 2026-12-21 랩 보드에 IPC 를 직결하자 IPC 는 링크 업 직후 0.1초 동안만 알림을 보내고 그 뒤로 조용해 `br peer`·`spoof static` 이 종료 코드 1 로 끝났다.
   - `wifi 2 mac find [초]`: 지금 `br peer` 와 같은 듣기(기본 3초). 첫 인자 `0`·`1` 은 방식 선택이라 초로는 2..10 을 쓴다.
   - `wifi 2 mac find 0|ip [IP]`: 대상 IP(인자 → `wbridge.eth_client_ip`, 빈 인자는 생략과 같다. 둘 다 없으면 종료 코드 2 와 link 안내)의 MAC 을 eth0 neigh 표(PERMANENT·NOARP 제외)에서 먼저 찾고, 없으면 arping 을 보낸다. 같은 대역 eth0 주소가 있으면 그 주소에서, 없으면 DAD 프로브(발신 0.0.0.0)로 보낸다. 같은 날 랩 IPC 는 대역 밖 발신자의 ARP 에는 답하지 않고 DAD 프로브에는 답했다. DAD 모드의 arping 은 응답을 받으면 1 로 끝나므로 MAC 은 출력 줄에서 읽는다.
-  - `wifi 2 mac find 1|link [초]`: eth0 change lock 을 잡고, 관찰을 시작한 채 eth0 를 1초 내렸다 올린 뒤 캐리어가 돌아온 때부터 관찰한다(기본 10초, 1..10). 내리기 전에 eth0 IPv4 경로(table 100 포함, `proto kernel` 제외)와 PERMANENT neigh 를 기록했다가 끝에 되돌린다. 링크가 내려가 있는 동안에는 종료 신호를 막는다. eth0 링크가 몇 초 끊기므로 브리지 통신과 eth0 관리 세션도 그동안 멈춘다.
+  - `wifi 2 mac find 1|link [초]`: eth0 change lock 을 잡고, 관찰을 시작한 채 eth0 를 1초 내렸다 올린 뒤 캐리어가 돌아온 때부터 관찰한다(기본 10초, 1..10). 내리기 전에 eth0 IPv4 경로(table 100 포함, `proto kernel` 제외)와 PERMANENT neigh 를 기록했다가 끝에 빠진 항목만 다시 넣는다. 그사이 다른 경로가 같은 키(대상·table·metric)의 경로나 같은 IP 의 PERMANENT neigh 를 넣었으면 그 값을 그대로 두고, 같은 IP 에 동적 neigh 만 있으면 기록한 값으로 다시 고정한다. 링크가 내려가 있는 동안에는 종료 신호를 막는다. eth0 링크가 몇 초 끊기므로 브리지 통신과 eth0 관리 세션도 그동안 멈춘다.
   - 종료 코드는 세 방식 모두 0=찾음 1=없음 2=사용법 3=eth0 링크 down 4=오류다. link 가 이미 실행 중이거나 경로 복원에 실패하면 4 다. 무선 iface(`wifi 0|1 mac find`)는 사용법 오류다.
   - 등록은 지금처럼 `wifi 0 mac target <MAC>` 이 따로 한다. `mac target`·`spoof static`·부팅 탐색과 듣기 헬퍼 `wired_peer_mac.py` 의 동작은 바꾸지 않았다(헬퍼 머리말의 명령 이름만 고쳤다). ip·link 는 새 헬퍼 `usr/local/scripts/wired_peer_find.py` 가 맡는다.
-  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wired_peer_find.py`(ip 방식의 neigh 우선·PERMANENT 제외·발신 IP/DAD 전환·출력 파싱, link 방식의 순서·ENETDOWN 견디기·경로 복원·신호), `dist/wlan/usr/local/scripts/tests/test_wifi_mac_find.py`(세 방식 위임·eth0 잠금·내려간 링크 올리기·무선 iface 거부·`br peer` 제거).
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wired_peer_find.py`(ip 방식의 neigh 우선·PERMANENT 제외·발신 IP/DAD 전환·출력 파싱, link 방식의 순서·ENETDOWN 견디기·경로 복원과 그사이 다른 경로가 쓴 새 값 유지·신호), `dist/wlan/usr/local/scripts/tests/test_wifi_mac_find.py`(세 방식 위임·eth0 잠금·내려간 링크 올리기·무선 iface 거부·`br peer` 제거).
   - 2026-12-21 랩 보드(i.MX93)에서 이 변경의 시험 빌드로 확인했다. eth0 에 직결한 IPC 는 eth0 와 다른 IPv4 대역이고 링크 업 직후 뒤로 조용했다. 듣기(3초)는 종료 코드 1, `ip <IPC IP>` 는 neigh 표에 항목이 없는 상태에서 DAD 프로브로 IPC MAC 을 찾아 0, `link` 도 IPC MAC 을 찾아 0 이었다. link 전후 `ip route show table all`(10줄)과 `ip rule`(3줄)이 같았고, eth0 는 up, `wifi_init`·`wifi_bridge@mlan0`·`wifi_logger` 는 active 였다. 인자도 `eth_client_ip` 도 없는 `ip` 와 `wifi 0 mac find` 는 2, 없어진 `br peer` 는 1 이었다. 시험 때 고정 neigh 는 없었고 무선이 AP 에 붙지 않아(브리지 비활성) neigh 복원과 link 뒤 브리지 재부착은 보드에서 보지 못했다.
 
 ## 0.8.16 (2026-12-20)

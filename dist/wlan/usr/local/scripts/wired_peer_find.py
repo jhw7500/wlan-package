@@ -13,7 +13,9 @@ ip [IP]   대상 IP 는 인자, 없으면 wbridge.eth_client_ip. 둘 다 없으�
 link [초] eth0 를 1초 내렸다 올려 장치가 링크 업 직후 보내는 알림(MLD·IGMP·LLMNR 등)을 받는다. 그 묶음이 캐리어
           직후 0.1초 안에 지나가므로 소켓을 먼저 연 채 링크를 흔들고, 캐리어가 올라온 때부터 정한 시간(기본 10초,
           1..10)을 관찰한다. 링크를 내리면 커널이 eth0 경로(모든 테이블)와 고정 neigh 를 지우므로, 내리기 전에
-          `proto kernel` 이 아닌 IPv4 경로와 PERMANENT neigh 를 기록했다가 끝에 그대로 되돌린다.
+          `proto kernel` 이 아닌 IPv4 경로와 PERMANENT neigh 를 기록했다가 끝에 빠진 항목만 다시 넣는다.
+          그사이 다른 경로가 같은 키(대상·table·metric)의 경로나 같은 IP 의 PERMANENT neigh 를 넣었으면
+          그 값을 그대로 둔다. 같은 IP 에 동적 neigh 만 있으면 기록한 값으로 다시 고정한다.
           링크가 내려가 있는 동안에는 종료 신호(TERM·HUP·INT)를 막아 두고, 신호를 받아도 링크를 올리고 복원한다.
           보드와 장치 사이에 스위치가 있으면 장치 쪽 링크는 흔들리지 않는다.
 
@@ -53,11 +55,12 @@ SIOCSIFFLAGS = 0x8914
 IFF_UP = 0x1
 IFREQ = struct.Struct("16sH22x")  # struct ifreq(64비트 리눅스 40바이트): ifr_name + ifr_flags
 
-# `ip route show` 출력에만 나오고 `ip route replace` 입력으로는 받지 않는 플래그.
+# `ip route show` 출력에만 나오고 `ip route add` 입력으로는 받지 않는 플래그.
 ROUTE_OUTPUT_FLAGS = {"linkdown", "dead", "pervasive", "notify", "offload", "trap", "offload_failed",
                       "rt_offload", "rt_trap", "rt_offload_failed", "unresolved"}
 NOT_LEARNED_STATES = {"PERMANENT", "NOARP", "FAILED", "INCOMPLETE"}
 TERMINATING = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+ENTRY_EXISTS = "File exists"  # ip ... add 가 같은 키의 항목이 이미 있을 때 내는 EEXIST 문구(LC_ALL=C)
 REPLY_RE = re.compile(r"reply from (\S+) \[([0-9A-Fa-f:]+)\]")
 MAC_RE = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}")
 
@@ -241,27 +244,45 @@ def snapshot(run, err):
             routes.append(None)  # 주소가 있으면 커널이 링크 업 때 다시 만든다.
             continue
         routes.append(tokens)
+    return [r for r in routes if r], permanent_neighs(run)
+
+
+def permanent_neighs(run):
     neighs = []
     for line in checked(run, ["ip", "-4", "neigh", "show", "dev", IFACE, "nud", "permanent"]).splitlines():
         tokens = line.split()
         if len(tokens) >= 3 and tokens[1] == "lladdr":
             neighs.append((tokens[0], tokens[2]))
-    return [r for r in routes if r], neighs
+    return neighs
 
 
 def restore(run, routes, neighs):
+    """링크를 내릴 때 지워진 항목만 다시 넣는다. 기록과 복원 사이에 eth0 락을 잡지 않는 경로(wifi net apply eth0 등)가
+    쓴 새 값을 옛 값으로 덮지 않기 위해서다.
+    경로는 add 로 넣고, 같은 키(대상·table·metric)의 경로가 이미 있으면(EEXIST) 그대로 둔다.
+    고정 neigh 는 지금 PERMANENT 가 아닌 IP 만 replace 로 고정하고, 이미 PERMANENT 인 IP 는 그대로 둔다.
+    add 를 쓰지 않는 것은 링크가 올라온 뒤 커널이 만든 같은 IP 의 동적 항목(STALE 등)도 EEXIST 로 막기 때문이다."""
     failures = []
-    commands = [["ip", "-4", "route", "replace", *tokens] + ([] if "dev" in tokens else ["dev", IFACE])
-                for tokens in routes]
-    commands += [["ip", "neigh", "replace", ip, "lladdr", lladdr, "dev", IFACE, "nud", "permanent"]
-                 for ip, lladdr in neighs]
-    for argv in commands:
+
+    def attempt(argv, exists_ok):
         try:
             rc, _, stderr = run(argv)
         except CommandError as exc:
             rc, stderr = -1, str(exc)
-        if rc != 0:
+        if rc != 0 and not (exists_ok and ENTRY_EXISTS in stderr):
             failures.append(f"{' '.join(argv[1:])}: {stderr.strip()}")
+
+    for tokens in routes:
+        attempt(["ip", "-4", "route", "add", *tokens] + ([] if "dev" in tokens else ["dev", IFACE]), True)
+    if neighs:
+        try:
+            pinned = {ip for ip, _ in permanent_neighs(run)}
+        except CommandError as exc:
+            failures.append(f"neigh show: {exc}")
+            pinned = set()  # 지금 상태를 모르면 기록한 값을 모두 다시 고정한다.
+        for ip, lladdr in neighs:
+            if ip not in pinned:
+                attempt(["ip", "neigh", "replace", ip, "lladdr", lladdr, "dev", IFACE, "nud", "permanent"], False)
     return failures
 
 

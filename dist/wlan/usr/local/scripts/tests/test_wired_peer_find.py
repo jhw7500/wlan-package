@@ -78,18 +78,23 @@ class FakeClock:
 
 
 class FakeRun:
-    """argv 앞부분이 맞는 첫 응답을 돌려준다. 맞는 것이 없으면 (0, "", "")."""
+    """argv 앞부분이 맞는 첫 응답을 돌려준다. 맞는 것이 없으면 (0, "", "").
+    응답이 리스트면 같은 명령의 호출 순서대로 하나씩 쓴다."""
 
     def __init__(self, responses=(), events=None):
         self.responses = list(responses)
+        self.used = [0] * len(self.responses)
         self.calls = []
         self.events = events if events is not None else []
 
     def __call__(self, argv):
         self.calls.append(list(argv))
         self.events.append(("run", tuple(argv)))
-        for prefix, result in self.responses:
+        for index, (prefix, result) in enumerate(self.responses):
             if list(argv[:len(prefix)]) == list(prefix):
+                if isinstance(result, list):  # 같은 명령의 n 번째 호출에 n 번째 응답(마지막은 반복)
+                    result = result[min(self.used[index], len(result) - 1)]
+                    self.used[index] += 1
                 if isinstance(result, BaseException):
                     raise result
                 return result
@@ -232,6 +237,8 @@ ROUTE_DUMP = (
     "broadcast 192.168.8.255 table local proto kernel scope link src 192.168.8.5\n"
 )
 NEIGH_DUMP = "192.168.0.10 lladdr 00:04:9f:0a:da:12 PERMANENT\n"
+# 기록 때는 PERMANENT 항목이 보이고, 복원 직전 다시 읽을 때는 링크를 내려 지워진 뒤다.
+NEIGHS_FLUSHED = [(0, NEIGH_DUMP, ""), (0, "", "")]
 
 
 class FakeLink:
@@ -305,7 +312,7 @@ def run_link(wpf, tmp_path, argv=("link",), frames=(), responses=None, carrier="
     clock = FakeClock()
     events = []
     if responses is None:
-        responses = [(ROUTES, (0, ROUTE_DUMP, "")), (NEIGHS, (0, NEIGH_DUMP, ""))]
+        responses = [(ROUTES, (0, ROUTE_DUMP, "")), (NEIGHS, NEIGHS_FLUSHED)]
     run = FakeRun(responses, events)
     link = FakeLink(net, clock, events, carrier_delay, fail_down, fail_up)
     sockets = []
@@ -330,8 +337,8 @@ def kinds(events):
             if argv[:len(ROUTES)] == ROUTES:
                 out.append("snapshot-routes")
             elif argv[:len(NEIGHS)] == NEIGHS:
-                out.append("snapshot-neigh")
-            elif argv[:4] == ("ip", "-4", "route", "replace"):
+                out.append("restore-neigh-check" if "snapshot-neigh" in out else "snapshot-neigh")
+            elif argv[:4] == ("ip", "-4", "route", "add"):
                 out.append("restore-route")
             elif argv[:3] == ("ip", "neigh", "replace"):
                 out.append("restore-neigh")
@@ -379,27 +386,29 @@ def test_link_tolerates_enetdown_from_the_bounce(wpf, tmp_path):
 def test_link_restores_routes_and_permanent_neigh(wpf, tmp_path):
     rc, _, err, run, *_ = run_link(wpf, tmp_path)
     assert rc == 1, err
-    assert run.calls_starting("ip", "-4", "route", "replace") == [
-        ["ip", "-4", "route", "replace", "default", "via", "192.168.8.1", "proto", "static", "metric", "100", "dev", "eth0"],
-        ["ip", "-4", "route", "replace", "192.168.0.10", "scope", "link", "src", "192.168.1.50", "dev", "eth0"],
-        ["ip", "-4", "route", "replace", "192.168.1.0/24", "table", "100", "scope", "link", "dev", "eth0"],
+    assert run.calls_starting("ip", "-4", "route", "add") == [
+        ["ip", "-4", "route", "add", "default", "via", "192.168.8.1", "proto", "static", "metric", "100", "dev", "eth0"],
+        ["ip", "-4", "route", "add", "192.168.0.10", "scope", "link", "src", "192.168.1.50", "dev", "eth0"],
+        ["ip", "-4", "route", "add", "192.168.1.0/24", "table", "100", "scope", "link", "dev", "eth0"],
     ]
     assert run.calls_starting("ip", "neigh", "replace") == [
         ["ip", "neigh", "replace", "192.168.0.10", "lladdr", "00:04:9f:0a:da:12", "dev", "eth0", "nud", "permanent"]]
+    assert run.calls_starting("ip", "neigh", "add") == []
+    assert len(run.calls_starting(*NEIGHS)) == 2  # 기록 한 번, 복원 직전 다시 읽기 한 번
 
 
 def test_link_skips_multipath_routes_with_a_warning(wpf, tmp_path):
     dump = "default proto static metric 50\n\tnexthop via 192.168.8.1 weight 1\n192.168.1.0/24 table 100 scope link\n"
     rc, _, err, run, *_ = run_link(wpf, tmp_path, responses=[(ROUTES, (0, dump, "")), (NEIGHS, (0, "", ""))])
     assert rc == 1
-    assert run.calls_starting("ip", "-4", "route", "replace") == [
-        ["ip", "-4", "route", "replace", "192.168.1.0/24", "table", "100", "scope", "link", "dev", "eth0"]]
+    assert run.calls_starting("ip", "-4", "route", "add") == [
+        ["ip", "-4", "route", "add", "192.168.1.0/24", "table", "100", "scope", "link", "dev", "eth0"]]
     assert "multipath" in err
 
 
 def test_link_restore_failure_exits_4_and_reports_found_mac_on_stderr(wpf, tmp_path):
-    responses = [(ROUTES, (0, ROUTE_DUMP, "")), (NEIGHS, (0, NEIGH_DUMP, "")),
-                 (("ip", "-4", "route", "replace"), (2, "", "RTNETLINK answers: Invalid argument\n"))]
+    responses = [(ROUTES, (0, ROUTE_DUMP, "")), (NEIGHS, NEIGHS_FLUSHED),
+                 (("ip", "-4", "route", "add"), (2, "", "Error: Nexthop has invalid gateway.\n"))]
     rc, out, err, *_ = run_link(wpf, tmp_path, frames=[(frame(OWN, PEER), PACKET_HOST)], responses=responses)
     assert (rc, out) == (4, "")
     assert PEER in err and "restore" in err
@@ -423,7 +432,7 @@ def test_link_carrier_that_never_returns_exits_3_after_restoring(wpf, tmp_path):
     assert (rc, out) == (3, "")
     assert link.calls == [("eth0", False), ("eth0", True)]
     assert sockets[0].timeouts == []  # 관찰하지 않았다
-    assert run.calls_starting("ip", "-4", "route", "replace")
+    assert run.calls_starting("ip", "-4", "route", "add")
     assert "carrier" in err
 
 
@@ -459,13 +468,13 @@ def test_link_sigterm_while_observing_still_restores(wpf, tmp_path):
     assert (rc, out) == (4, "")
     assert "interrupt" in err.lower()
     assert link.calls == [("eth0", False), ("eth0", True)]
-    assert run.calls_starting("ip", "-4", "route", "replace")
+    assert run.calls_starting("ip", "-4", "route", "add")
     assert sockets[0].closed
     assert signal.getsignal(signal.SIGTERM) == before
 
 
-class SignalOnFirstRouteReplace(FakeRun):
-    """첫 `ip -4 route replace` 호출 때 행동(on_restore)을 한 번 일으킨다."""
+class SignalOnFirstRouteAdd(FakeRun):
+    """첫 `ip -4 route add` 호출 때 행동(on_restore)을 한 번 일으킨다."""
 
     def __init__(self, responses, events, on_restore):
         super().__init__(responses, events)
@@ -473,7 +482,7 @@ class SignalOnFirstRouteReplace(FakeRun):
         self.fired = False
 
     def __call__(self, argv):
-        if not self.fired and list(argv[:4]) == ["ip", "-4", "route", "replace"]:
+        if not self.fired and list(argv[:4]) == ["ip", "-4", "route", "add"]:
             self.fired = True
             self.calls.append(list(argv))
             self.on_restore()
@@ -500,7 +509,7 @@ RESTORE_ALL = 4  # ROUTE_DUMP 의 경로 3개 + NEIGH_DUMP 의 neigh 1개
 
 
 def restore_calls(run):
-    return run.calls_starting("ip", "-4", "route", "replace") + run.calls_starting("ip", "neigh", "replace")
+    return run.calls_starting("ip", "-4", "route", "add") + run.calls_starting("ip", "neigh", "replace")
 
 
 def test_link_signal_during_restore_does_not_cut_it_short(wpf, tmp_path):
@@ -508,8 +517,8 @@ def test_link_signal_during_restore_does_not_cut_it_short(wpf, tmp_path):
     received = []
     before = signal.signal(signal.SIGTERM, lambda signum, frame: received.append(signum))
     try:
-        rc, out, err, run, link = run_link_with_run(wpf, tmp_path, lambda events: SignalOnFirstRouteReplace(
-            [(ROUTES, (0, ROUTE_DUMP, "")), (NEIGHS, (0, NEIGH_DUMP, ""))], events,
+        rc, out, err, run, link = run_link_with_run(wpf, tmp_path, lambda events: SignalOnFirstRouteAdd(
+            [(ROUTES, (0, ROUTE_DUMP, "")), (NEIGHS, NEIGHS_FLUSHED)], events,
             lambda: os.kill(os.getpid(), signal.SIGTERM)))
         assert len(restore_calls(run)) == RESTORE_ALL + 1, restore_calls(run)  # 첫 호출은 두 번 기록된다
         assert received == [signal.SIGTERM]
@@ -534,7 +543,7 @@ def test_link_signal_just_before_signals_are_blocked_still_restores(wpf, tmp_pat
     monkeypatch.setattr(wpf.signal, "pthread_sigmask", sigmask)
     before = signal.getsignal(signal.SIGTERM)
     rc, out, err, run, link = run_link_with_run(wpf, tmp_path, lambda events: FakeRun(
-        [(ROUTES, (0, ROUTE_DUMP, "")), (NEIGHS, (0, NEIGH_DUMP, ""))], events))
+        [(ROUTES, (0, ROUTE_DUMP, "")), (NEIGHS, NEIGHS_FLUSHED)], events))
     assert len(blocks) >= 2
     assert len(restore_calls(run)) == RESTORE_ALL, restore_calls(run)
     assert link.calls == [("eth0", False), ("eth0", True)]
@@ -600,3 +609,122 @@ def test_cli_does_not_write_bytecode_next_to_the_scripts(tmp_path):
                           capture_output=True, text=True, timeout=30, env=env)
     assert proc.returncode == 2, proc.stderr
     assert not (copy / "__pycache__").exists()
+
+
+def test_link_restore_treats_an_existing_entry_as_present(wpf, tmp_path):
+    # 경로는 빠진 것만 add 한다. 같은 키의 경로가 이미 있다는 응답(EEXIST)은 있는 것으로 보고 실패로 치지 않는다.
+    # 복원 직전에 이미 PERMANENT 인 neigh IP 는 건드리지 않는다.
+    exists = (2, "", "RTNETLINK answers: File exists\n")
+    responses = [(ROUTES, (0, ROUTE_DUMP, "")), (NEIGHS, (0, NEIGH_DUMP, "")), (("ip", "-4", "route", "add"), exists)]
+    rc, out, err, run, *_ = run_link(wpf, tmp_path, frames=[(frame(OWN, PEER), PACKET_HOST)], responses=responses)
+    assert (rc, out) == (0, PEER + "\n"), err
+    assert "restore" not in err
+    assert len(run.calls_starting("ip", "-4", "route", "add")) == 3
+    assert run.calls_starting("ip", "-4", "route", "replace") == []
+    assert run.calls_starting("ip", "neigh", "replace") == [] and run.calls_starting("ip", "neigh", "add") == []
+
+
+def test_link_neigh_reread_failure_pins_every_recorded_neigh_and_exits_4(wpf, tmp_path):
+    # 복원 직전 PERMANENT neigh 를 다시 읽지 못하면 기록한 값을 모두 다시 고정하고, 확인하지 못했으므로 4 로 끝낸다.
+    responses = [(ROUTES, (0, ROUTE_DUMP, "")),
+                 (NEIGHS, [(0, NEIGH_DUMP, ""), (1, "", "Cannot open netlink socket\n")])]
+    rc, out, err, run, *_ = run_link(wpf, tmp_path, frames=[(frame(OWN, PEER), PACKET_HOST)], responses=responses)
+    assert (rc, out) == (4, "")
+    assert PEER in err and "neigh show" in err
+    assert run.calls_starting("ip", "neigh", "replace") == [
+        ["ip", "neigh", "replace", "192.168.0.10", "lladdr", "00:04:9f:0a:da:12", "dev", "eth0", "nud", "permanent"]]
+
+
+class FakeKernel:
+    """eth0 의 경로·neigh 표를 흉내 내는 run. add 는 같은 키(경로: 대상·table·metric, neigh: 상태와 무관하게 IP)가
+    있으면 `RTNETLINK answers: File exists`(2)로 거부하고, replace 는 덮어쓴다. `nud permanent` 조회는 PERMANENT 만
+    보인다(iproute2 5.15·커널 실측, 2026-12-21). neighs 는 IP -> (lladdr, 상태)."""
+
+    def __init__(self, routes, neighs, events):
+        self.routes = dict(routes)
+        self.neighs = dict(neighs)
+        self.events = events
+        self.calls = []
+
+    @staticmethod
+    def route_key(tokens):
+        def value(name, default):
+            return tokens[tokens.index(name) + 1] if name in tokens else default
+        return tokens[0], value("table", "main"), value("metric", "0")
+
+    def __call__(self, argv):
+        argv = list(argv)
+        self.calls.append(argv)
+        self.events.append(("run", tuple(argv)))
+        exists = (2, "", "RTNETLINK answers: File exists\n")
+        if argv[:len(ROUTES)] == list(ROUTES):
+            return 0, "".join(line + "\n" for line in self.routes.values()), ""
+        if argv[:len(NEIGHS)] == list(NEIGHS):
+            return 0, "".join(f"{ip} lladdr {lladdr} PERMANENT\n"
+                              for ip, (lladdr, state) in self.neighs.items() if state == "PERMANENT"), ""
+        if argv[:3] == ["ip", "-4", "route"] and argv[3] in ("add", "replace"):
+            tokens = argv[4:-2] if argv[-2:] == ["dev", "eth0"] else argv[4:]
+            key = self.route_key(tokens)
+            if argv[3] == "add" and key in self.routes:
+                return exists
+            self.routes[key] = " ".join(tokens)
+            return 0, "", ""
+        if argv[:2] == ["ip", "neigh"] and argv[2] in ("add", "replace"):
+            if argv[2] == "add" and argv[3] in self.neighs:
+                return exists
+            self.neighs[argv[3]] = (argv[5], argv[argv.index("nud") + 1].upper())
+            return 0, "", ""
+        return 0, "", ""
+
+    def flush(self):
+        self.routes.clear()
+        self.neighs.clear()
+
+
+KERNEL_ROUTES = {
+    ("default", "main", "100"): "default via 192.168.1.254 proto static metric 100",
+    ("192.168.0.10", "main", "0"): "192.168.0.10 scope link src 192.168.1.50",
+    ("192.168.1.0/24", "100", "0"): "192.168.1.0/24 table 100 scope link",
+}
+KERNEL_NEIGHS = {"192.168.0.10": ("00:04:9f:0a:da:12", "PERMANENT")}
+
+
+@pytest.mark.parametrize("other_writer", ["none", "pinned", "dynamic"])
+def test_link_restore_keeps_entries_another_writer_set_during_the_window(wpf, tmp_path, other_writer):
+    # Tribunal A-R1-001: 기록과 복원 사이(최대 약 21초)에 eth0 락을 잡지 않는 경로(wifi net apply eth0 등)가
+    # 같은 키의 경로나 같은 IP 의 PERMANENT neigh 를 새 값으로 쓰면, 복원은 그 값을 옛 값으로 되돌리지 않는다.
+    # 같은 IP 에 커널이 만든 동적 neigh 만 있으면(독립 리뷰 HIGH) 기록한 값으로 다시 고정한다.
+    # 다른 writer 가 없으면 링크를 내릴 때 지워진 항목을 모두 원래 값으로 되돌린다.
+    net = make_net(tmp_path)
+    clock = FakeClock()
+    events = []
+    kernel = FakeKernel(KERNEL_ROUTES, KERNEL_NEIGHS, events)
+    link = FakeLink(net, clock, events)
+
+    def link_setter(iface, up):
+        link(iface, up)
+        if not up:
+            kernel.flush()  # 링크를 내리면 커널이 eth0 경로·고정 neigh 를 지운다
+
+    def write_newer():
+        if other_writer == "pinned":
+            kernel.routes[("default", "main", "100")] = "default via 192.168.1.253 proto static metric 100"
+            kernel.neighs["192.168.0.10"] = ("00:04:9f:0a:da:99", "PERMANENT")
+        elif other_writer == "dynamic":
+            kernel.neighs["192.168.0.10"] = ("00:04:9f:0a:da:12", "REACHABLE")
+
+    def factory(iface):
+        return FakeSocket((), clock, events, on_recv=write_newer)
+
+    out, err = Sink(), Sink()
+    rc = wpf.main(["link"], net_dir=str(net), conf_path=str(tmp_path / "none.json"), run=kernel,
+                  socket_factory=factory, link_setter=link_setter, clock=clock, sleep=link.sleep, out=out, err=err)
+    assert (rc, out.text) == (1, ""), err.text
+    assert "restore" not in err.text
+    expected_routes = dict(KERNEL_ROUTES)
+    expected_neighs = dict(KERNEL_NEIGHS)
+    if other_writer == "pinned":
+        expected_routes[("default", "main", "100")] = "default via 192.168.1.253 proto static metric 100"
+        expected_neighs["192.168.0.10"] = ("00:04:9f:0a:da:99", "PERMANENT")
+    assert kernel.routes == expected_routes
+    assert kernel.neighs == expected_neighs
