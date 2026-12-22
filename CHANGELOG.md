@@ -33,10 +33,12 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 - **`wifi net apply`·`net status` 도 인터페이스를 `wifi` 바로 다음에 쓴다**(SemVer patch)
   - `wifi` 명령은 인터페이스를 `wifi` 바로 다음에 쓰고, 없으면 전체 대상이다. 이 둘만 `wifi net apply 0` 처럼 뒤에 받았고, `wifi 0 net apply` 는 사용법만 내고 종료 코드 1 이었다. 이제 `wifi 0 net apply`·`wifi 0 net status` 로 쓴다.
-  - 인터페이스가 없을 때는 그대로다. `wifi net status` 는 mlan0·mlan1·eth0 을 모두 보이고, `wifi net apply` 는 설정 파일만 다시 읽는다. `net restart` 는 전체 대상이라 앞에 인터페이스를 쓰면 종료 코드 1 이다.
+  - 인터페이스가 없을 때는 그대로다. `wifi net status` 는 mlan0·mlan1·eth0 을 모두 보이고, `wifi net apply` 는 설정 파일을 다시 읽어 바뀐 인터페이스에 적용한다. `net restart` 는 전체 대상이라 앞에 인터페이스를 쓰면 종료 코드 1 이다.
   - 옛 형식(`wifi net apply 0`)도 같은 동작을 하며 표준 오류에 새 형식을 안내한다. FTP 로 유선 LAN 설정을 바꿀 때 도는 `wifi_lan_apply.service` 는 새 형식을 쓴다.
+  - `wifi <iface> net apply` 의 출력과 도움말이 "다른 인터페이스는 그대로"라고 한 것을 고친다. 동작은 그대로다. `networkctl reload` 는 `.network` 가 바뀐 인터페이스를 모두 다시 설정하므로, 저장만 해 둔 다른 인터페이스의 변경도 함께 적용된다. 예를 들어 `wifi 2 ip <주소>` 로 저장만 해 둔 상태에서 `wifi 0 net apply` 를 하면 eth0 주소도 바뀐다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_net_cli.py`.
-  - 2026-12-23 랩 보드(0.8.14 설치)에서 고친 `wifi.sh` 만 임시 경로로 실행했다. AP 에 연결되지 않은 mlan0 에 `wifi 0 net apply` 를 하자 mlan0 만 다시 설정되고 eth0 주소와 접속은 그대로였다. AP 에 연결된 상태와 `wifi_lan_apply.service` 를 통한 실행은 보드에서 확인하지 않았다.
+  - 2026-12-23 랩 보드(0.8.14 설치)에서 고친 `wifi.sh` 만 임시 경로로 실행했다. AP 에 연결되지 않은 mlan0 에 `wifi 0 net apply` 를 하자 mlan0 만 다시 설정되고 eth0 주소와 접속은 그대로였다.
+  - 같은 날 문구를 고치기 전의 개발 빌드(e3399012)를 랩 보드 1대에 설치하고 재부팅한 뒤 확인했다. AP 에 연결된 mlan0 에 `wifi 0 net apply` 를 하자 저장한 주소가 적용됐고, 커널의 링크 끊김 횟수(`carrier_down_count`)는 늘지 않았다. 보드 안에서 FTP 로 `LAN_IPADDR` 를 바꾸고 되돌리자 두 번 모두 응답 2.2초 뒤 eth0 주소가 바뀌었고, `wifi_lan_apply.service` 로그에 `wifi eth0 net apply` 의 결과가 남았다. eth0 주소를 저장만 해 둔 상태의 `wifi 0 net apply` 는 eth0 주소도 바꿨다.
 
 - **mlan0 로거를 멈출 때 남던 틀린 캡처 정지 기록을 없앤다**(SemVer patch)
   - `wifi_logger_stop.sh` 가 `systemctl stop wifi_capture` 를 불렀지만 패키지에는 `wifi_capture@.service` 만 있어 실패했고, 로그에는 멈춘 것처럼 남았다. 그 줄을 지웠다. 동작은 그대로다. 캡처는 운영자가 `systemctl start|stop wifi_capture@mlan0` 으로 켜고 끈다.

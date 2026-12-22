@@ -77,6 +77,23 @@ def test_old_trailing_iface_still_works_and_names_the_new_form(wifi):
     assert "wifi 0 net status" in res.stderr
 
 
+def test_apply_does_not_claim_other_interfaces_stay_as_they_are(wifi):
+    # networkctl reload 는 .network 가 바뀐 인터페이스를 모두 다시 설정한다(보드 systemd 254 확인).
+    res, _ = wifi("0", "net", "apply")
+    assert res.stdout.startswith("mlan0 reconfigured")
+    assert "saved .network changes of other interfaces are applied too" in res.stdout
+
+    res, _ = wifi("net", "apply")
+    assert "saved .network changes are applied to their interfaces" in res.stdout
+
+    for args in (("0", "net"), ()):
+        res, _ = wifi(*args)
+        assert "저장만 해 둔 다른 iface 변경도 함께" in res.stdout + res.stderr
+
+    res, _ = wifi("ip", "apply")
+    assert "저장된 변경이 없는 다른 iface는 안 끊김" in res.stderr
+
+
 @pytest.mark.parametrize("args,message", [
     (("0", "net", "apply", "1"), "wifi <iface> net apply"),
     (("0", "net", "status", "0"), "wifi <iface> net status"),

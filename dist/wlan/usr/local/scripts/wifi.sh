@@ -2709,7 +2709,7 @@ usage() {
     echo "         start/up: active=no-op (scan/association unchanged, exit 0); inactive=quiesce+start+COMPLETED (6=busy 7=start 8=assoc-timeout)"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} info : show current configuration and status"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} ip {address/netmask|0} : persist (0=Address 삭제, netmask 생략 시 /24)"
-    echo "       wifi [0|1|2|mlan0|mlan1|eth0] net apply : runtime — .network 반영. iface 지정 시 해당 링크만 reconfigure(나머지 안 끊김), 없으면 설정 파일만 다시 읽음; systemd<244면 전체 재시작 폴백"
+    echo "       wifi [0|1|2|mlan0|mlan1|eth0] net apply : runtime — 저장된 .network 변경 반영(저장만 해 둔 다른 iface 변경도 함께). iface 지정 시 그 링크는 변경이 없어도 reconfigure; systemd<244면 전체 재시작 폴백"
     echo "       wifi net restart : runtime (systemctl restart systemd-networkd — 전체 networkd 관리 인터페이스 일시 중단; 실패 시 exit 1)"
     echo "       wifi [0|1|2|mlan0|mlan1|eth0] net status : persist(.network) vs runtime 주소/게이트웨이 대조, iface 없으면 전체 (읽기 전용)"
     echo "       wifi ip apply : deprecated → wifi net restart 와 동일 (별칭 유지)"
@@ -4243,9 +4243,10 @@ case "$1" in
     esac
     case "${2:-}" in
       apply)
-        # 지정 iface만 반영 — networkctl reload로 .network를 다시 읽고 해당 링크만
-        # reconfigure한다. 전체 재시작(net restart)과 달리 다른 인터페이스가 끊기지
-        # 않는다(무선으로 붙어 작업 중일 때 스스로 끊기는 사고 방지).
+        # networkctl reload로 .network를 다시 읽고, 지정한 iface는 변경이 없어도
+        # reconfigure한다. reload는 .network가 바뀐 다른 인터페이스도 함께 reconfigure한다
+        # (systemd 254 보드에서 확인). 바뀐 것이 없는 인터페이스는 전체 재시작(net restart)과
+        # 달리 끊기지 않는다(무선으로 붙어 작업 중일 때 스스로 끊기는 사고 방지).
         # networkctl reconfigure는 systemd v244+ — 구버전에서 무작정 부르면 실패하므로
         # capability-gate 후 전체 재시작으로 폴백한다.
         if command -v networkctl >/dev/null 2>&1 \
@@ -4256,13 +4257,13 @@ case "$1" in
             fi
             if [ -n "$NET_IFACE" ]; then
                 if networkctl reconfigure "$NET_IFACE"; then
-                    echo "$NET_IFACE reconfigured (other interfaces untouched)"
+                    echo "$NET_IFACE reconfigured (saved .network changes of other interfaces are applied too)"
                     exit 0
                 fi
                 echo "Error: networkctl reconfigure $NET_IFACE failed" >&2
                 exit 1
             fi
-            echo "networkd config reloaded (no iface given — use 'wifi <iface> net apply' to reconfigure a link)"
+            echo "networkd config reloaded (saved .network changes are applied to their interfaces — use 'wifi <iface> net apply' to reconfigure an unchanged link)"
             exit 0
         fi
         echo "Notice: networkctl reconfigure unavailable (systemd < 244) — falling back to full restart" >&2
@@ -4309,7 +4310,7 @@ case "$1" in
         exit 0
         ;;
       *)
-        echo "Usage: wifi [iface] net apply  : .network 반영 — iface 지정 시 해당 링크만 (systemd<244면 전체 재시작 폴백)" >&2
+        echo "Usage: wifi [iface] net apply  : 저장된 .network 변경 반영 — 저장만 해 둔 다른 iface 변경도 함께 (systemd<244면 전체 재시작 폴백)" >&2
         echo "       wifi net restart        : systemd-networkd 전체 재시작 (전체 networkd 관리 인터페이스 일시 중단)" >&2
         echo "       wifi [iface] net status : persist(.network) vs runtime 주소/게이트웨이 대조" >&2
         exit 1
@@ -4322,7 +4323,7 @@ case "$1" in
         # net 네임스페이스로 이관됨 — 기존 스크립트/손버릇이 깨지지 않도록 별칭 유지.
         # 동작은 종전과 동일한 전체 재시작(= net restart)이다.
         echo "Notice: 'wifi ip apply'는 deprecated — 'wifi net restart'(동일 동작) 또는" >&2
-        echo "        'wifi <iface> net apply'(해당 iface만 반영, 나머지 안 끊김)를 사용하세요." >&2
+        echo "        'wifi <iface> net apply'(저장된 변경이 없는 다른 iface는 안 끊김)를 사용하세요." >&2
         echo "Notice: all networkd-managed interfaces will be briefly interrupted" >&2
         echo "restarting systemd-networkd to apply ip configuration..."
         if systemctl restart systemd-networkd; then
