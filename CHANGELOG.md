@@ -5,6 +5,10 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+## 0.8.17 (2026-12-22)
+
+> SemVer **patch** — 0.8.16 이후 수정 1건(#611). `wifi 2 mac find` 로 eth0 에 직결된 유선 장치 MAC 을 듣기·IP(ARP)·링크 재연결 세 방식으로 찾고, `wifi {0|1} br peer` 를 없앤다. 설정 키·기본값과 드라이버는 0.8.16 과 같다.
+
 **업그레이드 때 달라지는 것**
 - `wifi {0|1} br peer [초]` 가 없어졌다. 같은 듣기는 `wifi 2 mac find [2..10]` 이다. 예전 `br peer 1`(1초 듣기)을 `mac find 1` 로 옮기면 eth0 를 재연결하는 link 방식이 되므로 그렇게 바꾸지 않는다. 이 명령을 부르던 Web UI 등은 바꿔야 한다(#611).
 
@@ -16,7 +20,8 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 종료 코드는 세 방식 모두 0=찾음 1=없음 2=사용법 3=eth0 링크 down 4=오류다. link 가 이미 실행 중이거나 경로 복원에 실패하면 4 다. 무선 iface(`wifi 0|1 mac find`)는 사용법 오류다.
   - 등록은 지금처럼 `wifi 0 mac target <MAC>` 이 따로 한다. `mac target`·`spoof static`·부팅 탐색과 듣기 헬퍼 `wired_peer_mac.py` 의 동작은 바꾸지 않았다(헬퍼 머리말의 명령 이름만 고쳤다). ip·link 는 새 헬퍼 `usr/local/scripts/wired_peer_find.py` 가 맡는다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wired_peer_find.py`(ip 방식의 neigh 우선·PERMANENT 제외·발신 IP/DAD 전환·출력 파싱, link 방식의 순서·ENETDOWN 견디기·경로 복원과 그사이 다른 경로가 쓴 새 값 유지·신호), `dist/wlan/usr/local/scripts/tests/test_wifi_mac_find.py`(세 방식 위임·eth0 잠금·내려간 링크 올리기·무선 iface 거부·`br peer` 제거).
-  - 2026-12-21 랩 보드(i.MX93)에서 이 변경의 시험 빌드로 확인했다. eth0 에 직결한 IPC 는 eth0 와 다른 IPv4 대역이고 링크 업 직후 뒤로 조용했다. 듣기(3초)는 종료 코드 1, `ip <IPC IP>` 는 neigh 표에 항목이 없는 상태에서 DAD 프로브로 IPC MAC 을 찾아 0, `link` 도 IPC MAC 을 찾아 0 이었다. link 전후 `ip route show table all`(10줄)과 `ip rule`(3줄)이 같았고, eth0 는 up, `wifi_init`·`wifi_bridge@mlan0`·`wifi_logger` 는 active 였다. 인자도 `eth_client_ip` 도 없는 `ip` 와 `wifi 0 mac find` 는 2, 없어진 `br peer` 는 1 이었다. 시험 때 고정 neigh 는 없었고 무선이 AP 에 붙지 않아(브리지 비활성) neigh 복원과 link 뒤 브리지 재부착은 보드에서 보지 못했다.
+  - 2026-12-21 랩 보드(i.MX93)에서 이 변경의 시험 빌드로 확인했다. eth0 에 직결한 IPC 는 eth0 와 다른 IPv4 대역이고 링크 업 직후 뒤로 조용했다. 듣기(3초)는 종료 코드 1, `ip <IPC IP>` 는 neigh 표에 항목이 없는 상태에서 DAD 프로브로 IPC MAC 을 찾아 0, `link` 도 IPC MAC 을 찾아 0 이었다. link 전후 `ip route show table all`(10줄)과 `ip rule`(3줄)이 같았고, eth0 는 up, `wifi_init`·`wifi_bridge@mlan0`·`wifi_logger` 는 active 였다. 인자도 `eth_client_ip` 도 없는 `ip` 와 `wifi 0 mac find` 는 2, 없어진 `br peer` 는 1 이었다. 그날은 고정 neigh 가 없었고 무선이 AP 에 붙지 않아(브리지 비활성) neigh 복원과 link 뒤 브리지 재부착을 보드에서 보지 못했다.
+  - 2026-12-22 랩 보드에서 머지된 이 변경과 패키지 내용이 같은 시험 빌드(060fd010)로 다시 확인했다. 시험용 PERMANENT neigh 를 하나 넣고 `link` 를 돌리자 IPC MAC 을 찾아 0 이었고, 전후 경로(10줄)·PERMANENT neigh(1줄)·rule(3줄)이 같았다. link 뒤 브리지 재부착은 여전히 보지 못했다.
 
 ## 0.8.16 (2026-12-20)
 
