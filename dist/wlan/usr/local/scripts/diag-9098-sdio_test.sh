@@ -22,6 +22,18 @@ trap cleanup EXIT
 SHELLS=("sh" "bash")
 if command -v busybox >/dev/null 2>&1; then SHELLS+=("busybox sh"); fi
 
+# busybox 는 빌드에 따라(busybox-static 등) 내장 dmesg, id 를 PATH 의 셰임보다 먼저 쓴다.
+# 함수는 내장 명령보다 앞서므로, busybox 에서는 셰임을 부르는 함수를 정의한 뒤 스크립트를 읽어 들인다.
+# shellcheck disable=SC2016  # 안쪽 셸이 펼친다
+BB_WRAP='dmesg() { "$WLAN_CHECK_ROOT/bin/dmesg" "$@"; }; id() { "$WLAN_CHECK_ROOT/bin/id" "$@"; }; . "$0"'
+
+run_diag() { # <셸> <root> [옵션...]
+  local sh=$1 root=$2; shift 2
+  local -a cmd=("$sh" "$DIAG")
+  if [ "$sh" = "busybox sh" ]; then cmd=(busybox sh -c "$BB_WRAP" "$DIAG"); fi
+  PATH="$root/bin:$PATH" WLAN_CHECK_ROOT="$root" WLAN_CHECK_TIMEOUT=1 "${cmd[@]}" "$@"
+}
+
 BOOT='[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x412fd050]'
 
 shim() { # <root> <명령> <본문>
@@ -93,9 +105,7 @@ ck() { # <설명> <이름> <종료 코드> <패턴>...
   local desc=$1 root="$WORK/$2" want=$3 sh out rc err p; shift 3
   for sh in "${SHELLS[@]}"; do
     err=""
-    # shellcheck disable=SC2086  # "busybox sh" 는 두 단어로 나뉘어야 한다
-    out=$(PATH="$root/bin:$PATH" WLAN_CHECK_ROOT="$root" WLAN_CHECK_TIMEOUT=1 \
-      $sh "$DIAG" ${ARGS[@]+"${ARGS[@]}"} 2>"$root/stderr"); rc=$?
+    out=$(run_diag "$sh" "$root" ${ARGS[@]+"${ARGS[@]}"} 2>"$root/stderr"); rc=$?
     [ "$rc" = "$want" ] || err="rc=$rc (expected $want)"
     if [ "$want" != 64 ] && [ -s "$root/stderr" ]; then err="$err stderr=$(head -n 2 "$root/stderr")"; fi
     for p in "$@"; do
