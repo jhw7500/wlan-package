@@ -10,7 +10,7 @@ StartLimitIntervalSec=0
 Type=oneshot
 # Let the FTP reply leave on the old address before eth0 changes.
 ExecStartPre=/bin/sleep 2
-ExecStart=/usr/local/scripts/wifi.sh net apply eth0
+ExecStart=/usr/local/scripts/wifi.sh eth0 net apply
 # Reconfiguring eth0 drops its foreign addresses and routes; put the peer channel ones
 # back (the script exits at once unless peer_route or local_hairpin is on).
 ExecStart=/usr/local/scripts/wifi_peer_net_reapply.sh

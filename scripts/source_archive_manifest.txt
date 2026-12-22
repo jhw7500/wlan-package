@@ -392,6 +392,7 @@ dist/wlan/usr/local/scripts/tests/test_wifi_logger_control.py
 dist/wlan/usr/local/scripts/tests/test_wifi_mac_find.py
 dist/wlan/usr/local/scripts/tests/test_wifi_manager_supplicant_owner.py
 dist/wlan/usr/local/scripts/tests/test_wifi_mon_cli.py
+dist/wlan/usr/local/scripts/tests/test_wifi_net_cli.py
 dist/wlan/usr/local/scripts/tests/test_wifi_raw_commit.py
 dist/wlan/usr/local/scripts/tests/test_wifi_sniff_netmon_band.py
 dist/wlan/usr/local/scripts/tests/test_wifi_snmp_trap.py

@@ -811,7 +811,7 @@ wifi 2 mac find 1|link [초]   # link: eth0 를 1초 내렸다 올린 뒤 관찰
 
 - **link 는 eth0 링크를 몇 초 끊는다.** 브리지가 동작 중이면 유선 장치와 AP 사이의 통신이 그동안 끊기고, eth0 로 들어온 관리 세션(웹 UI 접속 포함)도 잠깐 멈춘다. 웹 UI 는 실행 전에 이를 알린다.
 - link 는 보드와 장치 사이에 스위치가 있으면 장치 쪽 링크가 흔들리지 않아 효과가 없다. 직결일 때만 쓴다.
-- link 가 도는 동안(최대 약 21초) eth0 경로·고정 neigh 를 쓰는 다른 명령과 함께 실행하지 않는다. `br route set|auto`, `wifi net apply eth0`·`wifi net restart`, FTP `wconfig apply` 의 LAN 설정(`wifi_lan_apply.service`), peer 경로 재적용(`wlan-peer-net.service`)은 eth0 change lock 을 잡지 않아 link 와 겹칠 수 있다. 그사이 그 명령이 같은 키의 경로나 같은 IP 의 PERMANENT neigh 로 쓴 값은 남지만, 그 명령이 지운 항목은 link 가 끝날 때 기록해 둔 값으로 다시 들어간다.
+- link 가 도는 동안(최대 약 21초) eth0 경로·고정 neigh 를 쓰는 다른 명령과 함께 실행하지 않는다. `br route set|auto`, `wifi eth0 net apply`·`wifi net restart`, FTP `wconfig apply` 의 LAN 설정(`wifi_lan_apply.service`), peer 경로 재적용(`wlan-peer-net.service`)은 eth0 change lock 을 잡지 않아 link 와 겹칠 수 있다. 그사이 그 명령이 같은 키의 경로나 같은 IP 의 PERMANENT neigh 로 쓴 값은 남지만, 그 명령이 지운 항목은 link 가 끝날 때 기록해 둔 값으로 다시 들어간다.
 - 스위치를 거쳐 여러 장치가 붙어 있으면 듣기·link 후보가 여러 개 나온다. 위에서 빼지 않는 스위치 고유 프로토콜 프레임의 출발지도 섞일 수 있다.
 - eth0 가 promisc 가 아니면(브리지가 꺼진 경우 등) 듣기·link 는 보드로 오는 프레임과 브로드캐스트·멀티캐스트만 본다. moal 브리지(`engine=moal`)가 켜져 있으면 드라이버가 eth0 를 promisc 로 붙여 둔다. 다른 엔진은 확인하지 않았다.
 

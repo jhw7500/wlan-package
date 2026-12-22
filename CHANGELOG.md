@@ -25,6 +25,24 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 같은 날 개발 빌드를 보드 1대에 설치하고 재부팅한 뒤 실행하자, 재부팅 직후와 AP 에 연결한 상태 모두 정상 20·주의 0·실패 0·확인불가 0, 종료 코드 0 이었다. 실제 고장 상태의 `[주의]`·`[실패]` 판정과 mlan1 을 연결한 상태는 보드에서 확인하지 못했다.
   - 그 뒤 심사 지적 4건을 고쳤다. 연결 조회·operstate·오류 카운터를 읽지 못하면 `[확인불가]`, 두 번째 SDIO 기능은 있는데 `mlan1` 이 없으면 `[주의]`, 드라이버 상태 12(비상 온도 도달)는 `[실패]` 로 내고, 속도 모드·클럭·버스 폭·전압이 모두 정상일 때만 요약에서 목표에 맞다고 한다. 고친 스크립트를 보드 2대에서 다시 실행하자 부팅 로그가 남은 보드는 정상 20·종료 코드 0, 부팅 로그가 밀려난 보드는 정상 17·확인불가 2(로그 항목)·종료 코드 3 이었고 주의·실패는 없었다. 두 보드 모두 AP 에 연결되지 않은 상태라, 고친 스크립트의 연결된 상태 표시는 보드에서 확인하지 않았다.
 
+- **`wifi <iface> mon` 이 띄어 쓴 옵션 값을 받는다**(SemVer patch)
+  - `wifi 0 mon c --roam-display 10` 처럼 도움말이 안내하는 형식으로 쓰면 값 10 을 갱신 주기로 읽고 옵션에는 값을 넘기지 않아, 모니터가 뜨지 않고 종료 코드 2 로 끝났다. `--roam-display=10` 처럼 붙여 써야만 됐다.
+  - 이제 `--path`·`--interval`·`--summary-lines`·`--ping-lines`·`--roam-display` 는 다음 인자를 값으로 함께 넘긴다. 붙여 쓴 형식과 `mon c 2` 같은 주기 지정은 그대로다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_mon_cli.py`(모니터가 받는 인자를 비교).
+  - 2026-12-23 랩 보드(0.8.14 설치)에서 고친 `wifi.sh` 만 임시 경로로 실행했다. 설치본이 종료 코드 2 로 끝나던 `mon c --roam-display 10`·`mon c --summary-lines 3 0.5` 에서 화면이 떴고, `mon c --roam-display=10`·`mon c 2` 는 설치본과 같은 인자로 떴다.
+
+- **`wifi net apply`·`net status` 도 인터페이스를 `wifi` 바로 다음에 쓴다**(SemVer patch)
+  - `wifi` 명령은 인터페이스를 `wifi` 바로 다음에 쓰고, 없으면 전체 대상이다. 이 둘만 `wifi net apply 0` 처럼 뒤에 받았고, `wifi 0 net apply` 는 사용법만 내고 종료 코드 1 이었다. 이제 `wifi 0 net apply`·`wifi 0 net status` 로 쓴다.
+  - 인터페이스가 없을 때는 그대로다. `wifi net status` 는 mlan0·mlan1·eth0 을 모두 보이고, `wifi net apply` 는 설정 파일만 다시 읽는다. `net restart` 는 전체 대상이라 앞에 인터페이스를 쓰면 종료 코드 1 이다.
+  - 옛 형식(`wifi net apply 0`)도 같은 동작을 하며 표준 오류에 새 형식을 안내한다. FTP 로 유선 LAN 설정을 바꿀 때 도는 `wifi_lan_apply.service` 는 새 형식을 쓴다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_net_cli.py`.
+  - 2026-12-23 랩 보드(0.8.14 설치)에서 고친 `wifi.sh` 만 임시 경로로 실행했다. AP 에 연결되지 않은 mlan0 에 `wifi 0 net apply` 를 하자 mlan0 만 다시 설정되고 eth0 주소와 접속은 그대로였다. AP 에 연결된 상태와 `wifi_lan_apply.service` 를 통한 실행은 보드에서 확인하지 않았다.
+
+- **mlan0 로거를 멈출 때 남던 틀린 캡처 정지 기록을 없앤다**(SemVer patch)
+  - `wifi_logger_stop.sh` 가 `systemctl stop wifi_capture` 를 불렀지만 패키지에는 `wifi_capture@.service` 만 있어 실패했고, 로그에는 멈춘 것처럼 남았다. 그 줄을 지웠다. 동작은 그대로다. 캡처는 운영자가 `systemctl start|stop wifi_capture@mlan0` 으로 켜고 끈다.
+  - 2026-12-23 랩 보드(0.8.14 설치)에서 캡처를 켠 채 mlan0 로거를 멈추자 캡처는 같은 프로세스로 계속 돌았고, `systemctl stop wifi_capture` 는 `not loaded` 로 종료 코드 5 였다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_logger_control.py`.
+
 ## 0.8.17 (2026-12-22)
 
 > SemVer **patch** — 0.8.16 이후 수정 1건(#611). `wifi 2 mac find` 로 eth0 에 직결된 유선 장치 MAC 을 듣기·IP(ARP)·링크 재연결 세 방식으로 찾고, `wifi {0|1} br peer` 를 없앤다. 설정 키·기본값과 드라이버는 0.8.16 과 같다.

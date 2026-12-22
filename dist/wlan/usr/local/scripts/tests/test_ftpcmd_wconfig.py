@@ -691,7 +691,7 @@ def test_lan_unit_applies_eth0_after_the_reply_and_restores_the_peer_channel():
     assert ("Type", "oneshot") in service
     assert ("ExecStartPre", "/bin/sleep 2") in service  # the FTP reply leaves first
     assert [value for key, value in service if key == "ExecStart"] == [
-        "/usr/local/scripts/wifi.sh net apply eth0", "/usr/local/scripts/wifi_peer_net_reapply.sh"]
+        "/usr/local/scripts/wifi.sh eth0 net apply", "/usr/local/scripts/wifi_peer_net_reapply.sh"]
     assert any(key == "TimeoutStartSec" for key, _ in service)
     assert load_handler("wconfig").LAN_UNIT == UNIT_FILE.name
 

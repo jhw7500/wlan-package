@@ -1,0 +1,91 @@
+"""`wifi [iface] net apply|status` CLI 어순.
+
+인터페이스는 `wifi` 바로 다음에 오고, 없으면 전체 대상이다. 뒤에 쓰던 옛 형식(`wifi net apply 0`)은
+안내를 내고 같은 동작을 한다. networkd·ip 명령은 호출을 기록하는 PATH 스텁으로 바꾼다.
+"""
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+WIFI_SH = Path(__file__).resolve().parents[1] / "wifi.sh"
+STUBS = ("systemctl", "ip", "logger", "sync", "jq", "iw", "mlanutl", "wpa_cli", "ethtool")
+
+
+@pytest.fixture
+def wifi(tmp_path):
+    calls = tmp_path / "calls.log"
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name in STUBS + ("networkctl",):
+        help_line = 'if [ "$1" = --help ]; then echo "  reconfigure DEVICES..."; exit 0; fi\n'
+        stub = bindir / name
+        stub.write_text("#!/bin/bash\n" + (help_line if name == "networkctl" else "")
+                        + f'echo "{name} $*" >> "{calls}"\nexit 0\n')
+        stub.chmod(0o755)
+    env = dict(os.environ, PATH=f"{bindir}:/usr/bin:/bin", LC_ALL="C.UTF-8",
+               WIFI_RUN_DIR=str(tmp_path / "run"))
+
+    def run(*args):
+        calls.write_text("")
+        res = subprocess.run(["bash", str(WIFI_SH), *args], env=env, cwd=tmp_path,
+                             capture_output=True, text=True, timeout=30)
+        changes = [c for c in calls.read_text().splitlines() if c.startswith(("networkctl", "systemctl"))]
+        return res, changes
+
+    return run
+
+
+def ifaces_shown(res):
+    return [line[:-1] for line in res.stdout.splitlines() if line.endswith(":") and not line.startswith(" ")]
+
+
+@pytest.mark.parametrize("sel,iface", [("0", "mlan0"), ("mlan0", "mlan0"), ("1", "mlan1"),
+                                       ("mlan1", "mlan1"), ("2", "eth0"), ("eth0", "eth0")])
+def test_iface_comes_right_after_wifi(wifi, sel, iface):
+    res, changes = wifi(sel, "net", "apply")
+    assert (res.returncode, res.stderr) == (0, "")
+    assert changes == ["networkctl reload", f"networkctl reconfigure {iface}"]
+
+    res, changes = wifi(sel, "net", "status")
+    assert (res.returncode, res.stderr) == (0, "")
+    assert ifaces_shown(res) == [iface]
+    assert changes == []
+
+
+def test_without_iface_the_command_covers_everything(wifi):
+    res, changes = wifi("net", "apply")
+    assert res.returncode == 0
+    assert changes == ["networkctl reload"]
+    assert "wifi <iface> net apply" in res.stdout
+
+    res, _ = wifi("net", "status")
+    assert res.returncode == 0
+    assert ifaces_shown(res) == ["mlan0", "mlan1", "eth0"]
+
+
+def test_old_trailing_iface_still_works_and_names_the_new_form(wifi):
+    res, changes = wifi("net", "apply", "eth0")
+    assert res.returncode == 0
+    assert changes == ["networkctl reload", "networkctl reconfigure eth0"]
+    assert "wifi eth0 net apply" in res.stderr
+
+    res, _ = wifi("net", "status", "0")
+    assert res.returncode == 0
+    assert ifaces_shown(res) == ["mlan0"]
+    assert "wifi 0 net status" in res.stderr
+
+
+@pytest.mark.parametrize("args,message", [
+    (("0", "net", "apply", "1"), "wifi <iface> net apply"),
+    (("0", "net", "status", "0"), "wifi <iface> net status"),
+    (("0", "net", "restart"), "wifi net restart"),
+    (("0", "net"), "Usage: wifi [iface] net apply"),
+    (("net", "apply", "9"), "unknown iface '9'"),
+])
+def test_unsupported_forms_are_rejected_without_touching_the_network(wifi, args, message):
+    res, changes = wifi(*args)
+    assert res.returncode == 1
+    assert changes == []
+    assert message in res.stderr

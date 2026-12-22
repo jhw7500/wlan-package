@@ -294,7 +294,7 @@ ftp> quote wtime sync 2026-10-29 16:30:00.123
      하나라도 바뀌었으면 rsyslog를 `systemctl --no-block try-restart`로 한 번만 넘긴다.
   6. LAN 키가 바뀌었으면 마지막에 `22-eth0.network`를 교체하고 `wifi_lan_apply.service`를
      `systemctl --no-block restart`로 넘긴다. 그 키는 `scheduled`다. 유닛은 2초 기다려 이 응답이 먼저
-     나가게 한 뒤 `wifi net apply eth0`(`networkctl reload`와 `networkctl reconfigure eth0`)과
+     나가게 한 뒤 `wifi eth0 net apply`(`networkctl reload`와 `networkctl reconfigure eth0`)과
      `wifi_peer_net_reapply.sh`를 실행한다. 기다리는 동안 다시 `apply`하면 앞 실행을 멈추고 마지막
      파일로 다시 시작한다.
   7. 저장 뒤 서비스 단계가 실패해도 되돌리지 않는다. 그 키는 `failed`다. LAN 키, SNMP 문자열, `LOG_*`만
