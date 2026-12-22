@@ -326,6 +326,7 @@ PY
 
     local test
     for test in \
+        dist/wlan/usr/local/scripts/diag-9098-sdio_test.sh \
         dist/wlan/usr/local/scripts/update_mac_test.sh \
         dist/wlan/usr/local/scripts/wifi_br_txq_test.sh \
         dist/wlan/usr/local/scripts/wifi_bridge_profile_test.sh \

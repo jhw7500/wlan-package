@@ -316,6 +316,8 @@ dist/wlan/usr/local/scripts/change_line.sh
 dist/wlan/usr/local/scripts/comment_line.sh
 dist/wlan/usr/local/scripts/devinfo_record.py
 dist/wlan/usr/local/scripts/diag-9098-11ax.sh
+dist/wlan/usr/local/scripts/diag-9098-sdio.sh
+dist/wlan/usr/local/scripts/diag-9098-sdio_test.sh
 dist/wlan/usr/local/scripts/emmc_fdisk.sh
 dist/wlan/usr/local/scripts/emmc_test.sh
 dist/wlan/usr/local/scripts/factory_reset.sh

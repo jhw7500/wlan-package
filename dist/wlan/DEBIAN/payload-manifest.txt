@@ -236,6 +236,7 @@ usr/local/scripts/change_line.sh
 usr/local/scripts/comment_line.sh
 usr/local/scripts/devinfo_record.py
 usr/local/scripts/diag-9098-11ax.sh
+usr/local/scripts/diag-9098-sdio.sh
 usr/local/scripts/emmc_fdisk.sh
 usr/local/scripts/factory_reset.sh
 usr/local/scripts/fake-hwclock.sh

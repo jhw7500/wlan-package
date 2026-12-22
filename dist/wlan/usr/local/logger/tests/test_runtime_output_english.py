@@ -10,6 +10,7 @@ ASCII = re.compile(r"^[\x00-\x7f]*$")
 ENGINEER_TOOLS = {
     "wifi.sh",
     "diag-9098-11ax.sh",
+    "diag-9098-sdio.sh",
     "verify-he-mu-features.sh",
 }
 PYTHON_RUNTIME_ROOTS = [
