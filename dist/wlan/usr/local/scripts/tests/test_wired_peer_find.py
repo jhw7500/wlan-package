@@ -691,7 +691,7 @@ KERNEL_NEIGHS = {"192.168.0.10": ("00:04:9f:0a:da:12", "PERMANENT")}
 
 @pytest.mark.parametrize("other_writer", ["none", "pinned", "dynamic"])
 def test_link_restore_keeps_entries_another_writer_set_during_the_window(wpf, tmp_path, other_writer):
-    # Tribunal A-R1-001: 기록과 복원 사이(최대 약 21초)에 eth0 락을 잡지 않는 경로(wifi net apply eth0 등)가
+    # Tribunal A-R1-001: 기록과 복원 사이(최대 약 21초)에 eth0 락을 잡지 않는 경로(wifi eth0 net apply 등)가
     # 같은 키의 경로나 같은 IP 의 PERMANENT neigh 를 새 값으로 쓰면, 복원은 그 값을 옛 값으로 되돌리지 않는다.
     # 같은 IP 에 커널이 만든 동적 neigh 만 있으면(독립 리뷰 HIGH) 기록한 값으로 다시 고정한다.
     # 다른 writer 가 없으면 링크를 내릴 때 지워진 항목을 모두 원래 값으로 되돌린다.

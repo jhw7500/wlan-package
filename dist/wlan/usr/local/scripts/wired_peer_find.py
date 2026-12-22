@@ -257,7 +257,7 @@ def permanent_neighs(run):
 
 
 def restore(run, routes, neighs):
-    """링크를 내릴 때 지워진 항목만 다시 넣는다. 기록과 복원 사이에 eth0 락을 잡지 않는 경로(wifi net apply eth0 등)가
+    """링크를 내릴 때 지워진 항목만 다시 넣는다. 기록과 복원 사이에 eth0 락을 잡지 않는 경로(wifi eth0 net apply 등)가
     쓴 새 값을 옛 값으로 덮지 않기 위해서다.
     경로는 add 로 넣고, 같은 키(대상·table·metric)의 경로가 이미 있으면(EEXIST) 그대로 둔다.
     고정 neigh 는 지금 PERMANENT 가 아닌 IP 만 replace 로 고정하고, 이미 PERMANENT 인 IP 는 그대로 둔다.

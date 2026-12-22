@@ -31,6 +31,13 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_mon_cli.py`(모니터가 받는 인자를 비교).
   - 2026-12-23 랩 보드(0.8.14 설치)에서 고친 `wifi.sh` 만 임시 경로로 실행했다. 설치본이 종료 코드 2 로 끝나던 `mon c --roam-display 10`·`mon c --summary-lines 3 0.5` 에서 화면이 떴고, `mon c --roam-display=10`·`mon c 2` 는 설치본과 같은 인자로 떴다.
 
+- **`wifi net apply`·`net status` 도 인터페이스를 `wifi` 바로 다음에 쓴다**(SemVer patch)
+  - `wifi` 명령은 인터페이스를 `wifi` 바로 다음에 쓰고, 없으면 전체 대상이다. 이 둘만 `wifi net apply 0` 처럼 뒤에 받았고, `wifi 0 net apply` 는 사용법만 내고 종료 코드 1 이었다. 이제 `wifi 0 net apply`·`wifi 0 net status` 로 쓴다.
+  - 인터페이스가 없을 때는 그대로다. `wifi net status` 는 mlan0·mlan1·eth0 을 모두 보이고, `wifi net apply` 는 설정 파일만 다시 읽는다. `net restart` 는 전체 대상이라 앞에 인터페이스를 쓰면 종료 코드 1 이다.
+  - 옛 형식(`wifi net apply 0`)도 같은 동작을 하며 표준 오류에 새 형식을 안내한다. FTP 로 유선 LAN 설정을 바꿀 때 도는 `wifi_lan_apply.service` 는 새 형식을 쓴다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_net_cli.py`.
+  - 2026-12-23 랩 보드(0.8.14 설치)에서 고친 `wifi.sh` 만 임시 경로로 실행했다. AP 에 연결되지 않은 mlan0 에 `wifi 0 net apply` 를 하자 mlan0 만 다시 설정되고 eth0 주소와 접속은 그대로였다. AP 에 연결된 상태와 `wifi_lan_apply.service` 를 통한 실행은 보드에서 확인하지 않았다.
+
 ## 0.8.17 (2026-12-22)
 
 > SemVer **patch** — 0.8.16 이후 수정 1건(#611). `wifi 2 mac find` 로 eth0 에 직결된 유선 장치 MAC 을 듣기·IP(ARP)·링크 재연결 세 방식으로 찾고, `wifi {0|1} br peer` 를 없앤다. 설정 키·기본값과 드라이버는 0.8.16 과 같다.

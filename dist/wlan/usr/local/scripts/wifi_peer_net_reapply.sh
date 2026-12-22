@@ -15,7 +15,7 @@
 #      restart는 코드 fallback(wifi_init.sh/wifi_config.sh)과 수동 명령(wifi net restart)
 #      양쪽에서 실사용된다. networkctl reload는 무해(실측).
 #   3) wifi_lan_apply.service — FTP `quote wconfig apply`가 LAN_* 값을 바꾸면(#464)
-#      `wifi net apply eth0`(reconfigure eth0) 직후 이 스크립트를 실행한다. reconfigure eth0을
+#      `wifi eth0 net apply`(reconfigure eth0) 직후 이 스크립트를 실행한다. reconfigure eth0을
 #      손으로 했으면 이 스크립트를 직접 실행해 복구한다. ip rule iif eth0 → table 100과
 #      table 100 경로는 wifi_init.sh 몫이라 여기서 다시 깔지 않는다.
 #

@@ -2709,9 +2709,9 @@ usage() {
     echo "         start/up: active=no-op (scan/association unchanged, exit 0); inactive=quiesce+start+COMPLETED (6=busy 7=start 8=assoc-timeout)"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} info : show current configuration and status"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} ip {address/netmask|0} : persist (0=Address 삭제, netmask 생략 시 /24)"
-    echo "       wifi net apply [iface] : runtime — .network 반영. iface 지정 시 해당 링크만 reconfigure(나머지 안 끊김); systemd<244면 전체 재시작 폴백"
+    echo "       wifi [0|1|2|mlan0|mlan1|eth0] net apply : runtime — .network 반영. iface 지정 시 해당 링크만 reconfigure(나머지 안 끊김), 없으면 설정 파일만 다시 읽음; systemd<244면 전체 재시작 폴백"
     echo "       wifi net restart : runtime (systemctl restart systemd-networkd — 전체 networkd 관리 인터페이스 일시 중단; 실패 시 exit 1)"
-    echo "       wifi net status [iface] : persist(.network) vs runtime 주소/게이트웨이 대조 (읽기 전용)"
+    echo "       wifi [0|1|2|mlan0|mlan1|eth0] net status : persist(.network) vs runtime 주소/게이트웨이 대조, iface 없으면 전체 (읽기 전용)"
     echo "       wifi ip apply : deprecated → wifi net restart 와 동일 (별칭 유지)"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} gt {address|0} : persist (0=Gateway 삭제, netmask 없는 순수 주소)"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} mac {0|1|base|target} {mac_address} : persist"
@@ -2980,7 +2980,7 @@ is_valid_mac() {
 }
 
 # iface 셀렉터(0|1|2|mlan0|mlan1|eth0) → 커널 iface 이름.
-# 최상단 $1 해석(17-26행)과 같은 매핑이지만, net 커맨드는 iface가 $3에 오므로
+# 최상단 $1 해석과 같은 매핑이지만, net 커맨드는 옛 형식(`net apply <iface>`)의 $3도 받으므로
 # 위치에 묶이지 않은 해석기가 따로 필요하다. 알 수 없으면 출력 없이 rc=1.
 resolve_iface() {
     case "$1" in
@@ -4052,6 +4052,12 @@ wifi <0|1> mon c help   : 이 도움말 (링크·인터넷 없이 읽을 수 있
 EOF
 }
 
+# `wifi <iface> net ...` — iface를 떼어 두고 아래 net 분기로 넘긴다. iface가 없으면 전체 대상이다.
+NET_IFACE=""
+if [ "${2:-}" = net ] && NET_IFACE=$(resolve_iface "$1"); then
+    shift
+fi
+
 case "$1" in
   0 | mlan0)
     IFACE="mlan0"
@@ -4215,17 +4221,31 @@ case "$1" in
     # 'ip'가 전역(ip apply)과 per-iface(ip <addr>)로 중복돼 'wifi 0 ip apply'가
     # 주소 슬롯으로 떨어지던 문제를 네임스페이스 분리로 해소한다.
     case "${2:-}" in
-      apply)
-        # 지정 iface만 반영 — networkctl reload로 .network를 다시 읽고 해당 링크만
-        # reconfigure한다. 전체 재시작(net restart)과 달리 다른 인터페이스가 끊기지
-        # 않는다(무선으로 붙어 작업 중일 때 스스로 끊기는 사고 방지).
-        NET_IFACE=""
+      apply|status)
         if [ -n "${3:-}" ]; then
+            if [ -n "$NET_IFACE" ]; then
+                echo "Error: unexpected argument '$3' — wifi <iface> net $2" >&2
+                exit 1
+            fi
             NET_IFACE=$(resolve_iface "$3") || {
                 echo "Error: unknown iface '$3' (0|1|2|mlan0|mlan1|eth0)" >&2
                 exit 1
             }
+            echo "Notice: 'wifi net $2 $3'는 deprecated — 'wifi $3 net $2'(동일 동작)를 사용하세요." >&2
         fi
+        ;;
+      restart)
+        if [ -n "$NET_IFACE" ]; then
+            echo "Error: net restart는 전체 대상이다 — 'wifi net restart' 또는 'wifi <iface> net apply'" >&2
+            exit 1
+        fi
+        ;;
+    esac
+    case "${2:-}" in
+      apply)
+        # 지정 iface만 반영 — networkctl reload로 .network를 다시 읽고 해당 링크만
+        # reconfigure한다. 전체 재시작(net restart)과 달리 다른 인터페이스가 끊기지
+        # 않는다(무선으로 붙어 작업 중일 때 스스로 끊기는 사고 방지).
         # networkctl reconfigure는 systemd v244+ — 구버전에서 무작정 부르면 실패하므로
         # capability-gate 후 전체 재시작으로 폴백한다.
         if command -v networkctl >/dev/null 2>&1 \
@@ -4242,7 +4262,7 @@ case "$1" in
                 echo "Error: networkctl reconfigure $NET_IFACE failed" >&2
                 exit 1
             fi
-            echo "networkd config reloaded (no iface given — use 'wifi net apply <iface>' to reconfigure a link)"
+            echo "networkd config reloaded (no iface given — use 'wifi <iface> net apply' to reconfigure a link)"
             exit 0
         fi
         echo "Notice: networkctl reconfigure unavailable (systemd < 244) — falling back to full restart" >&2
@@ -4267,13 +4287,6 @@ case "$1" in
       status)
         # persist(.network) vs runtime 대조 — 이 둘이 어긋나는 것이 ip/gt 오타의
         # 증상이다(파일에는 써졌지만 networkd가 무효값이라 버린 상태).
-        NET_IFACE=""
-        if [ -n "${3:-}" ]; then
-            NET_IFACE=$(resolve_iface "$3") || {
-                echo "Error: unknown iface '$3' (0|1|2|mlan0|mlan1|eth0)" >&2
-                exit 1
-            }
-        fi
         for _if in ${NET_IFACE:-mlan0 mlan1 eth0}; do
             _nconf=$(find_network_conf "$_if") || _nconf=""
             _p_addr=""; _p_gw=""
@@ -4296,9 +4309,9 @@ case "$1" in
         exit 0
         ;;
       *)
-        echo "Usage: wifi net apply [iface] : .network 반영 — iface 지정 시 해당 링크만 (systemd<244면 전체 재시작 폴백)" >&2
+        echo "Usage: wifi [iface] net apply  : .network 반영 — iface 지정 시 해당 링크만 (systemd<244면 전체 재시작 폴백)" >&2
         echo "       wifi net restart        : systemd-networkd 전체 재시작 (전체 networkd 관리 인터페이스 일시 중단)" >&2
-        echo "       wifi net status [iface] : persist(.network) vs runtime 주소/게이트웨이 대조" >&2
+        echo "       wifi [iface] net status : persist(.network) vs runtime 주소/게이트웨이 대조" >&2
         exit 1
         ;;
     esac
@@ -4309,7 +4322,7 @@ case "$1" in
         # net 네임스페이스로 이관됨 — 기존 스크립트/손버릇이 깨지지 않도록 별칭 유지.
         # 동작은 종전과 동일한 전체 재시작(= net restart)이다.
         echo "Notice: 'wifi ip apply'는 deprecated — 'wifi net restart'(동일 동작) 또는" >&2
-        echo "        'wifi net apply <iface>'(해당 iface만 반영, 나머지 안 끊김)를 사용하세요." >&2
+        echo "        'wifi <iface> net apply'(해당 iface만 반영, 나머지 안 끊김)를 사용하세요." >&2
         echo "Notice: all networkd-managed interfaces will be briefly interrupted" >&2
         echo "restarting systemd-networkd to apply ip configuration..."
         if systemctl restart systemd-networkd; then
