@@ -5,6 +5,10 @@
 # 사용: bash diag-9098-sdio_test.sh   (성공 시 exit 0)
 set -uo pipefail
 
+# grep 3.7(Ubuntu 22.04)은 UTF-8 로캘에서 '.' 이 '핀' 같은 일부 한글과 맞지 않는다.
+# 점검 스크립트와 같은 C 로캘로 고정해 시험 결과가 실행 환경의 로캘에 따라 달라지지 않게 한다.
+export LC_ALL=C
+
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DIAG="$SCRIPT_DIR/diag-9098-sdio.sh"
 
