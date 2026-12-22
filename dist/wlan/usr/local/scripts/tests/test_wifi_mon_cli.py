@@ -1,4 +1,4 @@
-"""`wifi <iface> mon` CLI 분기 (#577).
+"""`wifi <iface> mon` CLI 분기 (#577) 와 띄어 쓴 옵션 값 전달.
 
 `mon c help` 는 curses 모니터(python3)나 장치 명령 없이 한국어 사용법만 출력하고 0 으로
 끝나야 한다. 기존 `mon c [interval]` 호출은 그대로 모니터를 띄워야 한다. 장치·모니터 명령은
@@ -86,6 +86,41 @@ class WifiMonCliTest(unittest.TestCase):
                     self.calls.unlink()
                 res = self.run_wifi(*args)
                 self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(self.device_calls(), [expected])
+
+    def test_option_value_after_space_is_not_taken_as_interval(self):
+        # usage 가 안내하는 `--roam-display N` 처럼 띄어 쓴 값이 갱신 주기로 읽히면 모니터가
+        # 값 없는 옵션을 받아 종료 코드 2 로 끝난다.
+        base = "python3 /usr/local/logger/wifi_link_monitor.py mlan0 --interval"
+        cases = {
+            ("c", "--roam-display", "10"): f"{base} 1 --compact --roam-display 10",
+            ("c", "--summary-lines", "3"): f"{base} 1 --compact --summary-lines 3",
+            ("c", "--ping-lines", "4"): f"{base} 1 --compact --ping-lines 4",
+            ("c", "--interval", "2"): f"{base} 1 --compact --interval 2",
+            ("--path", "1.json"): f"{base} 1 --path 1.json",
+            ("c", "0.5", "--roam-display", "10"): f"{base} 0.5 --compact --roam-display 10",
+            ("c", "--roam-display", "10", "0.5"): f"{base} 0.5 --compact --roam-display 10",
+            ("c", "--summary-lines", "3", "--roam-display", "10"):
+                f"{base} 1 --compact --summary-lines 3 --roam-display 10",
+        }
+        for args, expected in cases.items():
+            with self.subTest(args=args):
+                if self.calls.exists():
+                    self.calls.unlink()
+                self.run_wifi("0", "mon", *args)
+                self.assertEqual(self.device_calls(), [expected])
+
+    def test_equals_form_and_missing_value_reach_the_monitor_unchanged(self):
+        base = "python3 /usr/local/logger/wifi_link_monitor.py mlan0 --interval"
+        cases = {
+            ("c", "2", "--roam-display=10"): f"{base} 2 --compact --roam-display=10",
+            ("c", "--roam-display"): f"{base} 1 --compact --roam-display",
+        }
+        for args, expected in cases.items():
+            with self.subTest(args=args):
+                if self.calls.exists():
+                    self.calls.unlink()
+                self.run_wifi("0", "mon", *args)
                 self.assertEqual(self.device_calls(), [expected])
 
     def test_help_word_elsewhere_is_not_the_offline_manual(self):

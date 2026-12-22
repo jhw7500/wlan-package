@@ -4882,6 +4882,14 @@ case "$2" in
     while [ $# -gt 0 ]; do
         case "$1" in
             c|compact)   MON_COMPACT="--compact" ;;
+            # 띄어 쓴 값(--roam-display 10)을 갱신 주기로 읽지 않게 옵션과 함께 넘긴다.
+            --path|--interval|--summary-lines|--ping-lines|--roam-display)
+                MON_ARGS="$MON_ARGS $1"
+                if [ $# -gt 1 ]; then
+                    MON_ARGS="$MON_ARGS $2"
+                    shift
+                fi
+                ;;
             [0-9]*)      MON_INTERVAL="$1" ;;
             -*)          MON_ARGS="$MON_ARGS $1" ;;
             *)           MON_ARGS="$MON_ARGS $1" ;;
