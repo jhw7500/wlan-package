@@ -190,7 +190,7 @@ ck "wpa_cli 가 답하지 않으면 station dump 로 본다" staonly 0 'mlan0 �
 
 # --- 읽지 못한 값은 정상이라 하지 않는다 ---
 mk rotated; printf '[ 99.] something\n' >"$r/log"
-ck "부팅 로그가 밀려나면 로그 판정은 확인불가" rotated 3 '확인불가.*커널 로그 오류' '정상.*펌웨어 파일.*설정 파일 cts' '!\[실패\]'
+ck "부팅 로그가 밀려나면 로그 판정은 확인불가" rotated 3 '확인불가.*커널 로그 오류' '재부팅 직후 다시 실행' '정상.*펌웨어 파일.*설정 파일 cts' '!\[실패\]'
 mk nodbg; rm -rf "$sys/kernel/debug/mmc2"
 ck "debugfs 가 없으면 확인불가" nodbg 3 '확인불가.*속도 모드' '확인불가.*오류 카운터' '!정상.*속도 모드' '정상이라고 볼 수 없어요'
 mk nolog; shim "$r" dmesg 'exit 1'

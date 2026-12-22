@@ -283,7 +283,7 @@ else
         warn "커널 로그 오류" "$SLOT 관련 $n줄, 마지막: $(lg "$E" | tail -n 1 | sed 's/^\[[^]]*\] *//')" "부팅 뒤 누적이라 지금 상태와 다를 수 있어요. -v 로 전체를 볼 수 있어요"
         raw "$(lg "$E" | tail -n 20)"
     elif [ "$LOG_FULL" = 1 ]; then ok "커널 로그 오류" "$SLOT 초기화와 튜닝 오류 없음"
-    else na "커널 로그 오류" "남은 로그에는 없지만 부팅 초반이 빠져 있어요" "journalctl -k -b 로 저장해 -l 로 넘겨 주세요"; fi
+    else na "커널 로그 오류" "남은 로그에는 없지만 부팅 초반이 빠져 있어요" "재부팅 직후 다시 실행하거나, 그때 저장한 로그를 -l 로 넘겨 주세요"; fi
     CARDLN=$(lg "$SLOT: new .* card at address" | tail -n 1 | sed 's/^\[[^]]*\] *//')
     [ -z "$CARDLN" ] || info "카드 인식 로그" "$CARDLN"
 fi
