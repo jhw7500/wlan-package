@@ -307,6 +307,7 @@ usr/local/scripts/wifi_services.sh
 usr/local/scripts/wifi_services_lib.sh
 usr/local/scripts/wifi_snmp_trap.sh
 usr/local/scripts/wifi_thermal_state_update.sh
+usr/local/scripts/wired_peer_find.py
 usr/local/scripts/wired_peer_mac.py
 usr/local/scripts/wlan_fw_watch.sh
 usr/local/scripts/wlan_link_lib.sh

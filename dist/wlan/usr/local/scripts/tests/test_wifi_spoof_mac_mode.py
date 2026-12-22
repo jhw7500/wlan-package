@@ -8,7 +8,7 @@ wifi_init.sh 원문에서 잘라 낸 설정 읽기·정규화·브리지 활성 
 같다(logger·sync·systemctl 스텁, 잠금은 WIFI_RUN_DIR). 유선 peer MAC 파일은
 WIFI_ETH_CLIENT_MAC_FILE 로 옮긴다.
 
-#603 부터 `spoof static` 은 부팅 파일이 아니라 지금 eth0 에 보이는 유선 장치를 `br peer` 헬퍼
+#603 부터 `spoof static` 은 부팅 파일이 아니라 지금 eth0 에 보이는 유선 장치를 `mac find` 듣기 헬퍼
 (wired_peer_mac.py)로 관찰해 정한다. 헬퍼는 WIFI_PEER_SCRIPT_DIR 의 가짜 wired_peer_mac.py 로 바꿔
 출력·종료 코드를 정하고 호출 인자를 기록한다. 헬퍼가 eth0·라우트·neigh·/tmp 를 바꾸지 않는다는 것은
 test_wired_peer_mac.py 가 고정한다.

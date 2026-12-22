@@ -664,7 +664,7 @@ update_json_spoof() {
 }
 
 # spoof static 이 고정할 MAC(#603): 부팅 때 남은 파일이 아니라 지금 eth0 에 보이는 유선 장치를 쓴다.
-# br peer 와 같은 헬퍼(_bridge_peer, 기본 3초)로 한 번 관찰해 후보가 정확히 하나면 SPOOF_MAC 에 남기고
+# `mac find` 듣기와 같은 헬퍼(_bridge_peer, 기본 3초)로 한 번 관찰해 후보가 정확히 하나면 SPOOF_MAC 에 남기고
 # 0 을 돌려준다. 후보가 0개·여럿이거나 링크 down·오류면 이유와 고정 방법을 stderr 에 적고 1 을 돌려준다.
 # 부팅 때 찾은 값($WIFI_ETH_CLIENT_MAC_FILE)은 출처로 쓰지 않고, 관찰과 다를 때 알림과 거부 안내에만 보인다.
 # 관찰하는 동안 호출부가 쥔 설정 변경 잠금(shared)을 그대로 쥔다.
@@ -2715,18 +2715,18 @@ usage() {
     echo "       wifi ip apply : deprecated → wifi net restart 와 동일 (별칭 유지)"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} gt {address|0} : persist (0=Gateway 삭제, netmask 없는 순수 주소)"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} mac {0|1|base|target} {mac_address} : persist"
+    echo "       wifi {2|eth0} mac find [2..10] | find {0|ip} [IP] | find {1|link} [1..10] : eth0 에 직결된 유선 장치 MAC 찾기 (옵션 없음=듣기 기본 3초, ip=ARP(대상: IP → wbridge.eth_client_ip), link=eth0 1초 재연결 후 기본 10초 관찰·경로 복원; 등록은 mac target, 0=있음 1=없음 2=인자 오류 3=링크 down 4=오류)"
     echo "       wifi {0|1|mlan0|mlan1} br {up|down|start|stop|restart} : runtime"
     echo "       wifi {0|1|mlan0|mlan1} br status : peer_route/hairpin/브릿지 설정·런타임·정합성 진단 (읽기 전용)"
     echo "       wifi {0|1|mlan0|mlan1} br profile {mlan0-ip|hairpin|dual|peer-route|eth0-ip} [apply] : 연계 설정 묶음 조회/적용 (dry-run 기본)"
     echo "       wifi {0|1|mlan0|mlan1} br factory-profile [show|eth0-ip|peer-route] [apply] : 공장 초기화 토폴로지 조회/설정 (dry-run 기본)"
     echo "       wifi {0|1|mlan0|mlan1} br route {find [<subnet>]|set <ip>|auto [<subnet>]} : eth 지연연결 후 peer host route 탐색/등록"
-    echo "       wifi {0|1|mlan0|mlan1} br peer [1..10] : 지금 eth0 에 보이는 유선 장치 MAC 후보 출력 (읽기 전용, 기본 3초 관찰, 0=있음 1=없음 2=인자 오류 3=링크 down 4=오류)"
     echo "       wifi {0|1|mlan0|mlan1} br {moal|pcap|tpacket} : wbridge engine+bridge_iface persist"
     echo "       wifi {0|1|mlan0|mlan1} br txq [64..10000] : moal STA 브리지 무선 송신 큐 길이 조회/설정 (persist+runtime)"
     echo "       wifi {0|1|mlan0|mlan1} txpwr {0|1|2|3|no|default|low|test|*.conf} : persist+runtime"
     txpwr_runtime_usage
     echo "       wifi {0|1|mlan0|mlan1} config {conf} {value} : persist"
-    echo "       wifi {0|1|mlan0|mlan1} spoof {0|1|dynamic|static} : persist (브리지 iface 면 wbridge.mac_mode 도 함께, static=지금 eth0 에 보이는 유선 장치 MAC(br peer 와 같은 3초 관찰, 후보가 하나일 때만) 고정, 다음 부팅 적용)"
+    echo "       wifi {0|1|mlan0|mlan1} spoof {0|1|dynamic|static} : persist (브리지 iface 면 wbridge.mac_mode 도 함께, static=지금 eth0 에 보이는 유선 장치 MAC(mac find 듣기와 같은 3초 관찰, 후보가 하나일 때만) 고정, 다음 부팅 적용)"
     echo "       wifi {0|1|mlan0|mlan1} standard {n|ac|ax|4|5|6} : persist (mlan1은 ax 불가)"
     echo "       wifi {0|1|mlan0|mlan1} cal {0|1|2|none|WlanCalData_ext.conf|*} : persist (인터페이스별)"
     echo "       wifi {0|1|mlan0|mlan1} log {cp [dir]|compress} : 로그 복사/압축(현재 디렉터리)"
@@ -3880,17 +3880,11 @@ _bridge_route() {
     esac
 }
 
-# wifi <0|1|mlan0|mlan1> br peer [초] (#600): 지금 eth0 에 보이는 유선 장치 MAC 후보를 읽기 전용으로 출력한다.
-# 헬퍼(wired_peer_mac.py)가 eth0 수신 프레임만 관찰하며 링크·라우트·/tmp 파일을 바꾸지 않는다.
-# iface 는 결과에 영향이 없다(항상 eth0). 종료 코드는 헬퍼 것을 그대로 돌려준다:
-#   0=후보 있음(stdout 한 줄 한 MAC), 1=없음(stdout 비어 있음), 2=사용법, 3=eth0 링크 down, 4=오류
-_bridge_peer() {
-    local helper="${WIFI_PEER_SCRIPT_DIR:-/usr/local/scripts}/wired_peer_mac.py"
-    # 인자는 받은 그대로(빈 문자열 포함) 헬퍼에 넘겨 헬퍼가 판정하게 한다. 개수만 여기서 본다.
-    if [ "$#" -gt 1 ]; then
-        echo "Usage: wifi {0|1|mlan0|mlan1} br peer [1..10]" >&2
-        return 2
-    fi
+# eth0 유선 장치 MAC 찾기 헬퍼를 부른다. $1=헬퍼 파일 이름, 나머지 인자는 받은 그대로(빈 문자열 포함)
+# 넘겨 헬퍼가 판정하게 한다. 헬퍼·python3 가 없으면 4, 그 밖에는 헬퍼의 종료 코드를 그대로 돌려준다.
+_peer_helper() {
+    local helper="${WIFI_PEER_SCRIPT_DIR:-/usr/local/scripts}/$1"
+    shift
     if [ ! -r "$helper" ]; then
         echo "Error: $helper not found" >&2
         return 4
@@ -3900,6 +3894,69 @@ _bridge_peer() {
         return 4
     fi
     python3 "$helper" "$@"
+}
+
+# 듣기(#600): wired_peer_mac.py 가 eth0 수신 프레임만 관찰하며 링크·라우트·/tmp 파일을 바꾸지 않는다.
+# `mac find` 의 기본 방식이고 spoof static 도 쓴다. 종료 코드는 헬퍼 것을 그대로 돌려준다:
+#   0=후보 있음(stdout 한 줄 한 MAC), 1=없음(stdout 비어 있음), 2=사용법, 3=eth0 링크 down, 4=오류
+_bridge_peer() {
+    _peer_helper wired_peer_mac.py "$@"
+}
+
+MAC_FIND_USAGE="Usage: wifi {2|eth0} mac find [2..10] | mac find {0|ip} [IP] | mac find {1|link} [1..10]"
+
+# wifi 2 mac find ... (#611): eth0 에 직결된 유선 장치 MAC 을 찾아 한 줄에 하나씩 출력한다. 등록은 `mac target` 이 따로 한다.
+#   (옵션 없음)|[초]  듣기만 한다(기본 3초). 0·1 은 방식 선택이라 초로는 2..10 을 쓴다.
+#   0|ip [IP]       ARP 로 찾는다(대상: 인자 → wbridge.eth_client_ip). 링크를 바꾸지 않는다.
+#   1|link [초]     eth0 를 1초 내렸다 올려 장치가 알리게 하고, 캐리어부터 관찰한다(기본 10초).
+#                   eth0 change lock 을 배타로 잡는다. 지워진 경로·고정 neigh 는 헬퍼(wired_peer_find.py)가 되돌린다.
+# 종료 코드: 0=찾음 1=없음 2=사용법 3=eth0 링크 down 4=오류(link 가 이미 실행 중이면 busy 로 4).
+_mac_find() {
+    local mode="" rc net_dir flags up_before
+    if [ "$IFACE" != eth0 ]; then
+        echo "$MAC_FIND_USAGE (eth0 only)" >&2
+        return 2
+    fi
+    if [ "$#" -ge 1 ]; then
+        case "$1" in
+            0|ip) mode=ip ;;
+            1|link) mode=link ;;
+        esac
+    fi
+    if [ -z "$mode" ]; then
+        if [ "$#" -gt 1 ]; then
+            echo "$MAC_FIND_USAGE" >&2
+            return 2
+        fi
+        _bridge_peer "$@"
+        return
+    fi
+    shift
+    if [ "$#" -gt 1 ]; then
+        echo "$MAC_FIND_USAGE" >&2
+        return 2
+    fi
+    if [ "$mode" = ip ]; then
+        _peer_helper wired_peer_find.py ip "$@"
+        return
+    fi
+    if ! wifi_change_guard_acquire eth0 exclusive; then
+        echo "Error: eth0 link change busy (another 'mac find link' is running)" >&2
+        return 4
+    fi
+    # 헬퍼가 링크를 내린 채 죽었을 때(SIGKILL 등)를 대비해 실행 전후의 IFF_UP 을 본다. 실행 전에 올라가 있던
+    # 링크만 올린다(운영자가 내려 둔 eth0 는 그대로 둔다). 경로·neigh 복원은 헬퍼 몫이다.
+    net_dir="${WIRED_PEER_MAC_NET_DIR:-/sys/class/net}"
+    up_before=0
+    flags=$(cat "$net_dir/eth0/flags" 2>/dev/null) || flags=""
+    if [[ "$flags" =~ ^0x[0-9a-fA-F]+$ ]] && [ $(( flags & 1 )) -eq 1 ]; then up_before=1; fi
+    if _peer_helper wired_peer_find.py link "$@"; then rc=0; else rc=$?; fi
+    flags=$(cat "$net_dir/eth0/flags" 2>/dev/null) || flags=""
+    if [ "$up_before" = 1 ] && [[ "$flags" =~ ^0x[0-9a-fA-F]+$ ]] && [ $(( flags & 1 )) -eq 0 ]; then
+        echo "Warning: eth0 was left down; bringing it up. eth0 routes (table 100, peer route) may stay missing until reboot" >&2
+        ip link set eth0 up || true
+    fi
+    return "$rc"
 }
 
 # `wifi <iface> mon c help` (#577): 현장용 한국어 사용법. curses·장치 조회 없이 출력만 한다.
@@ -4365,6 +4422,9 @@ if [ "$IFACE" = mlan0 ] || [ "$IFACE" = mlan1 ]; then
             case "${3:-}" in ''|get) CHANGE_GUARD=0 ;; esac ;;
         mscan)
             [ "${3:-}" != get ] || CHANGE_GUARD=0 ;;
+        mac)
+            # mac find 는 eth0 전용이라 무선 iface 에서는 사용법 오류로 끝난다(#611).
+            [ "${3:-}" != find ] || CHANGE_GUARD=0 ;;
         roam)
             case "${3:-}" in
                 '') CHANGE_GUARD=0 ;;
@@ -4373,7 +4433,7 @@ if [ "$IFACE" = mlan0 ] || [ "$IFACE" = mlan1 ]; then
             esac ;;
         br)
             case "${3:-}" in
-                status|peer) CHANGE_GUARD=0 ;;
+                status) CHANGE_GUARD=0 ;;
                 txq) [ -n "${4:-}" ] || CHANGE_GUARD=0 ;;
                 profile|factory-profile)
                     [ "${5:-}" = apply ] || CHANGE_GUARD=0 ;;
@@ -4477,8 +4537,6 @@ case "$2" in
         _factory_profile "${4:-}" "${5:-}" "${6:-}"
     elif [ "$3" == "route" ]; then
         _bridge_route "${4:-}" "${5:-}" "$IFACE"
-    elif [ "$3" == "peer" ]; then
-        _bridge_peer "${@:4}"
     elif [ "$3" == "txq" ]; then
         # wifi 0 br txq     → 설정값(wbridge.optimize.wlan_txqueuelen)과 현재 큐 길이 표시
         # wifi 0 br txq 512 → persist + 조건이 맞으면 무재시작 runtime 적용
@@ -4957,6 +5015,9 @@ case "$2" in
         if MAC_NOTE_BRIDGE=$(wifi_mac_bridge_iface) && MAC_NOTE_MODE=$(wifi_mac_mode); then
             wifi_mac_target_notice "$IFACE" "$MAC_NOTE_BRIDGE" "$MAC_NOTE_MODE"
         fi
+    elif [ "$3" == "find" ]; then
+        _mac_find "${@:4}"
+        exit $?
     else
         usage
     fi
