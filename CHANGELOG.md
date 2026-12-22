@@ -38,6 +38,11 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_net_cli.py`.
   - 2026-12-23 랩 보드(0.8.14 설치)에서 고친 `wifi.sh` 만 임시 경로로 실행했다. AP 에 연결되지 않은 mlan0 에 `wifi 0 net apply` 를 하자 mlan0 만 다시 설정되고 eth0 주소와 접속은 그대로였다. AP 에 연결된 상태와 `wifi_lan_apply.service` 를 통한 실행은 보드에서 확인하지 않았다.
 
+- **mlan0 로거를 멈출 때 남던 틀린 캡처 정지 기록을 없앤다**(SemVer patch)
+  - `wifi_logger_stop.sh` 가 `systemctl stop wifi_capture` 를 불렀지만 패키지에는 `wifi_capture@.service` 만 있어 실패했고, 로그에는 멈춘 것처럼 남았다. 그 줄을 지웠다. 동작은 그대로다. 캡처는 운영자가 `systemctl start|stop wifi_capture@mlan0` 으로 켜고 끈다.
+  - 2026-12-23 랩 보드(0.8.14 설치)에서 캡처를 켠 채 mlan0 로거를 멈추자 캡처는 같은 프로세스로 계속 돌았고, `systemctl stop wifi_capture` 는 `not loaded` 로 종료 코드 5 였다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_logger_control.py`.
+
 ## 0.8.17 (2026-12-22)
 
 > SemVer **patch** — 0.8.16 이후 수정 1건(#611). `wifi 2 mac find` 로 eth0 에 직결된 유선 장치 MAC 을 듣기·IP(ARP)·링크 재연결 세 방식으로 찾고, `wifi {0|1} br peer` 를 없앤다. 설정 키·기본값과 드라이버는 0.8.16 과 같다.

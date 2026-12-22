@@ -453,3 +453,27 @@ def test_logctl_is_only_a_wifi_sh_compatibility_wrapper(tmp_path, action, expect
 
     assert cp.returncode == 23
     assert calls.read_text().split() == expected
+
+
+@pytest.mark.parametrize("iface", ["mlan0", "mlan1", "eth0"])
+def test_logger_stop_script_leaves_the_capture_to_the_operator(tmp_path, iface):
+    # wifi_capture@* 는 운영자가 직접 켜고 끈다(wifi_apply_enabled.sh). 로거 정지·재시작이 건드리지 않는다.
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    for name in ("logger", "systemctl", "rm"):
+        _write_exe(fake_bin / name, f'#!/bin/sh\necho "{name} $*" >> "{calls}"\n')
+
+    cp = subprocess.run(
+        ["bash", str(WLAN_ROOT / "usr/local/scripts/wifi_logger_stop.sh"), iface],
+        env=os.environ | {"PATH": f"{fake_bin}:/usr/bin:/bin"},
+        text=True,
+        capture_output=True,
+        timeout=5,
+    )
+
+    assert cp.returncode == 0
+    lines = calls.read_text().splitlines()
+    assert f"rm /dev/shm/json/{iface}/*" in lines
+    assert not [line for line in lines if line.startswith("systemctl") or "wifi_capture" in line]
