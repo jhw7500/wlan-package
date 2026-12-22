@@ -161,7 +161,8 @@ fi
 
 # ── 2. 속도 모드 ────────────────────────────────────────────────────────
 sect "SDIO 속도 ($SLOT)"
-SPEED_OK=0
+SPEED_OK=0   # 속도 모드, 클럭, 버스 폭, 전압 중 정상인 항목 수. 4면 요약에서 목표에 맞다고 한다.
+speed_ok() { SPEED_OK=$((SPEED_OK + 1)); ok "$1" "$2"; }
 if [ "$CARD" = 0 ]; then
     na "속도 모드" "카드가 없어 판정하지 않았어요"
 elif [ ! -d "$DBG" ]; then
@@ -181,7 +182,7 @@ else
 
     case "$WANT:$TIMING" in
         sdr104:"sd uhs SDR104"|sdr50:"sd uhs SDR50"|sdr50:"sd uhs SDR104")
-            ok "속도 모드" "${TIMING#sd uhs }"; SPEED_OK=1 ;;
+            speed_ok "속도 모드" "${TIMING#sd uhs }" ;;
         *:"sd uhs SDR50"|*:"sd uhs DDR50")
             warn "속도 모드" "${TIMING#sd uhs } (목표 $WANT 보다 낮아요)" "아래 컨트롤러 지원과 device tree 항목을 확인해 주세요" ;;
         *:"")
@@ -205,16 +206,16 @@ else
     elif [ "$C" -lt "$MIN" ]; then
         warn "버스 클럭" "$(mhz "$C") ($CS), $TIMING 치고 낮아요" "device tree의 max-frequency와 usdhc 클럭 설정을 확인해 주세요"
     else
-        ok "버스 클럭" "$(mhz "$C") ($CS)"
+        speed_ok "버스 클럭" "$(mhz "$C") ($CS)"
     fi
 
     case "$WIDTH" in
-        "4 bits") ok "버스 폭" "4비트" ;;
+        "4 bits") speed_ok "버스 폭" "4비트" ;;
         "") na "버스 폭" "값을 읽지 못했어요" ;;
         *) fail "버스 폭" "$WIDTH" "device tree의 bus-width = <4> 와 DAT1~DAT3 배선을 확인해 주세요" ;;
     esac
     case "$VOLT" in
-        "1.80 V") ok "신호 전압" "1.8V" ;;
+        "1.80 V") speed_ok "신호 전압" "1.8V" ;;
         "") na "신호 전압" "값을 읽지 못했어요" ;;
         *) fail "신호 전압" "$VOLT (SDR50/SDR104에는 1.8V가 필요해요)" "no-1-8-v 설정과 IO 전원(vqmmc, VDDIO)을 확인해 주세요" ;;
     esac
@@ -269,8 +270,11 @@ if [ -z "$ES" ]; then
 else
     # 명령 타임아웃은 카드가 없는 슬롯을 탐색할 때도 늘어서 판정에서 뺀다.
     BAD=$(printf '%s\n' "$ES" | sed -n 's/^# \(.*\):[[:space:]]*\([0-9][0-9]*\)$/\2 \1/p' | grep -v '^0 ' | grep -v 'Command Timeout Occurred')
+    # 해석하지 못한 줄이 있으면 0이라고 말할 수 없다.
+    UNP=$(printf '%s\n' "$ES" | grep -cv '^# .*:[[:space:]]*[0-9][0-9]*$')
     raw "$ES"
-    if [ -z "$BAD" ]; then ok "오류 카운터" "CRC, 튜닝, 데이터 오류 0"
+    if [ -z "$BAD" ] && [ "$UNP" -gt 0 ]; then na "오류 카운터" "err_stats 형식을 해석하지 못했어요 ($UNP줄)" "-v 로 원본을 확인해 주세요"
+    elif [ -z "$BAD" ]; then ok "오류 카운터" "CRC, 튜닝, 데이터 오류 0"
     else warn "오류 카운터" "$(printf '%s\n' "$BAD" | sed 's/^\([0-9]*\) \(.*\)$/\2=\1/' | tr '\n' ',' | sed 's/,$//; s/,/, /g')" \
         "부하를 준 뒤 다시 실행해 값이 늘면 배선 길이, 풀업, 구동 세기를 의심해 주세요"; fi
 fi
@@ -319,6 +323,7 @@ else
         8) fail "드라이버 상태" "8 (스캔 타임아웃)" ;;
         9) fail "드라이버 상태" "9 (펌웨어 덤프 중)" ;;
         11) fail "드라이버 상태" "11 (펌웨어 복구 실패)" ;;
+        12) fail "드라이버 상태" "12 (비상 온도 도달)" "모듈이 너무 뜨거워 드라이버가 펌웨어를 리셋했어요. 방열과 주변 온도를 확인해 주세요" ;;
         *) warn "드라이버 상태" "$WS (모르는 값)" ;;
     esac
 fi
@@ -369,6 +374,12 @@ MU=/usr/local/bin/mlanutl; [ -x "$MU" ] || MU=$(command -v mlanutl 2>/dev/null)
 if [ -z "$IFS_FOUND" ]; then
     fail "인터페이스" "mlan0, mlan1 이 없어요" "위의 카드 인식과 드라이버 항목부터 봐 주세요"
 else
+    if [ -n "$FN1" ] && [ ! -e "$R/sys/class/net/mlan0" ]; then
+        warn "mlan0" "첫 번째 기능($FN1)은 있는데 인터페이스가 없어요" "드라이버 로그에서 인터페이스 생성 오류를 확인해 주세요"
+    fi
+    if [ -n "$FN2" ] && [ ! -e "$R/sys/class/net/mlan1" ]; then
+        warn "mlan1" "두 번째 기능($FN2)은 있는데 인터페이스가 없어요" "mlan1을 안 쓰도록 설정했다면 괜찮아요. 쓴다면 드라이버 로그를 확인해 주세요"
+    fi
     first=1
     for i in $IFS_FOUND; do
         n="$R/sys/class/net/$i"
@@ -376,12 +387,15 @@ else
         up=알수없음
         case "$fl" in 0x*) if [ $((fl & 1)) = 1 ]; then up=켜짐; else up=꺼짐; fi ;; esac
         case "$ma" in
-            ""|00:00:00:00:00:00) fail "$i" "MAC 주소가 없어요 ($up, operstate ${st:-모름})" ;;
+            "") na "$i" "MAC 주소를 읽지 못했어요 ($up, operstate ${st:-모름})" ;;
+            00:00:00:00:00:00) fail "$i" "MAC 주소가 없어요 ($up, operstate ${st:-모름})" ;;
             *) case "$up" in
                 켜짐)
                     case "$st" in
                         up) ok "$i" "켜짐, 링크 있음, MAC $ma" ;;
-                        *) ok "$i" "켜짐, 아직 AP에 연결 안 됨(operstate ${st:-모름}), MAC $ma" ;;
+                        "") na "$i" "켜져 있지만 operstate를 읽지 못했어요, MAC $ma" ;;
+                        unknown) ok "$i" "켜짐, 드라이버가 링크 상태를 알리지 않음(operstate unknown), MAC $ma" ;;
+                        *) ok "$i" "켜짐, 링크 없음(operstate $st), MAC $ma" ;;
                     esac ;;
                 꺼짐) warn "$i" "꺼져 있어요, MAC $ma" "안 쓰는 인터페이스면 괜찮아요. 쓴다면 ip link set $i up" ;;
                 *) na "$i" "켜졌는지 읽지 못했어요, MAC $ma" ;;
@@ -401,7 +415,8 @@ else
         # 연결 판정은 wlan_link_lib.sh 와 같은 규칙이다(iw link 를 쓰지 않는다): COMPLETED 이고
         # BSSID 가 0이 아니거나, station dump 에 Station 이 있으면 연결로 본다. 단독으로 복사해
         # 돌릴 수 있고 조회마다 시간 제한이 필요해 라이브러리를 불러오지 않는다.
-        S=""; CONN=0
+        # 둘 다 답하지 않으면(시간 초과, 도구 없음) 미연결이 아니라 확인불가다.
+        S=""; CONN=0; ANS=0
         if have wpa_cli; then
             W=$(bounded wpa_cli -i "$i" status)
             WST=$(printf '%s\n' "$W" | sed -n 's/^wpa_state=//p' | sed -n 1p)
@@ -409,10 +424,11 @@ else
             FQ=$(printf '%s\n' "$W" | sed -n 's/^freq=//p' | sed -n 1p)
             if [ "$WST" = COMPLETED ] && [ -n "$BS" ] && [ "$BS" != 00:00:00:00:00:00 ]; then
                 CONN=1; S="${FQ:+, $FQ MHz}"
-            elif [ -n "$WST" ]; then S="wpa_state=$WST"; fi
+            elif [ -n "$WST" ]; then S=", wpa_state=$WST"; fi
+            [ -z "$WST" ] || ANS=1
         fi
         if have iw; then
-            Q=$(bounded iw dev "$i" station dump)
+            Q=$(bounded iw dev "$i" station dump) && ANS=1
             if printf '%s\n' "$Q" | grep -q '^Station '; then
                 [ "$CONN" = 1 ] || S=""
                 CONN=1
@@ -421,8 +437,8 @@ else
             fi
         fi
         if [ "$CONN" = 1 ]; then info "$i 연결" "연결됨$S"
-        elif [ -n "$S" ]; then info "$i 연결" "연결 안 됨, $S"
-        else info "$i 연결" "AP 연결 정보가 없어요 (미연결이거나 조회 도구가 없어요)"; fi
+        elif [ "$ANS" = 1 ]; then info "$i 연결" "연결 안 됨$S"
+        else na "$i 연결" "wpa_cli와 iw가 모두 답하지 않아 연결 여부를 몰라요" "잠시 뒤 다시 실행하고, 계속되면 드라이버와 wpa_supplicant 상태를 확인해 주세요"; fi
     done
     if [ -n "$WS" ] && [ "$WS" != 0 ]; then info "펌웨어 조회" "드라이버 상태가 정상이 아니라 건너뛰었어요"; fi
 fi
@@ -430,7 +446,7 @@ fi
 # ── 요약 ────────────────────────────────────────────────────────────────
 sect "요약"
 printf '정상 %s, 주의 %s, 실패 %s, 확인불가 %s\n' "$N_OK" "$N_WARN" "$N_FAIL" "$N_NA"
-[ "$SPEED_OK" = 1 ] && printf 'SDIO 속도는 목표(%s)에 맞아요.\n' "$WANT"
+[ "$SPEED_OK" = 4 ] && printf 'SDIO 속도는 목표(%s)에 맞아요.\n' "$WANT"
 if [ "$N_FAIL" -gt 0 ]; then echo "위에서부터 첫 [실패] 항목부터 보시면 돼요."; exit 1; fi
 [ "$N_WARN" -gt 0 ] && exit 2
 [ "$N_NA" -gt 0 ] && { echo "읽지 못한 항목이 있어 정상이라고 볼 수 없어요."; exit 3; }
