@@ -76,6 +76,10 @@ TRAP_STUB = r"""#!/bin/sh
 printf 'trap %s\n' "$*" >> "$WIFI_EVENT_CALLS"
 """
 
+# The iw stub ends after replaying its events. A real `iw event` never ends by itself, so the
+# script reports that as a failure and lets systemd restart it.
+IW_ENDED = 1
+
 LINK_LIB_STUB = "wlan_bssid() { :; }\n"
 FW_LIB_STUB = "wifi_fw_verify_mcs_connected() { return 0; }\n"
 
@@ -210,7 +214,7 @@ def test_enabled_sends_exact_garp_for_connected_and_roamed_paths(
         events=[event],
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == IW_ENDED, result.stdout + result.stderr
     assert harness.arping_starts() == [
         "arping:start -U -c 3 -I mlan0 192.0.2.10"
     ]
@@ -236,7 +240,7 @@ def test_non_true_configuration_never_sends_garp(
         events=["1700000000.0: mlan0 connected to 02:00:00:00:00:01"],
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == IW_ENDED, result.stdout + result.stderr
     assert harness.arping_starts() == []
     assert harness.garp_logs() == []
 
@@ -251,7 +255,7 @@ def test_enabled_without_interface_ipv4_logs_bounded_skip(
         tail_delay=2.3,
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == IW_ENDED, result.stdout + result.stderr
     assert harness.arping_starts() == []
     assert len([line for line in harness.call_lines() if line.startswith("ip ")]) == 21
     assert harness.call_lines().count("sleep 0.1") == 20
@@ -269,7 +273,7 @@ def test_enabled_waits_for_late_interface_ipv4(harness: WifiEventHarness) -> Non
         tail_delay=0.7,
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == IW_ENDED, result.stdout + result.stderr
     assert len([line for line in harness.call_lines() if line.startswith("ip ")]) == 4
     assert harness.call_lines().count("sleep 0.1") == 3
     assert harness.arping_starts() == [
@@ -293,7 +297,7 @@ def test_ipv4_wait_does_not_block_following_event(harness: WifiEventHarness) -> 
         tail_delay=2.3,
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == IW_ENDED, result.stdout + result.stderr
     lines = harness.call_lines()
     roamed = next(i for i, line in enumerate(lines) if "ROAMED bssid=" in line)
     skips = [i for i, line in enumerate(lines) if "ROAM_GARP skipped" in line]
@@ -307,7 +311,7 @@ def test_other_interface_event_is_ignored(harness: WifiEventHarness) -> None:
         events=["1700000000.0: mlan1 connected to 02:00:00:00:00:03"],
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == IW_ENDED, result.stdout + result.stderr
     assert harness.arping_starts() == []
     assert not any(line.startswith("trap ") for line in harness.call_lines())
 
@@ -324,7 +328,7 @@ def test_slow_arping_does_not_block_following_event(harness: WifiEventHarness) -
         tail_delay=1.2,
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == IW_ENDED, result.stdout + result.stderr
     lines = harness.call_lines()
     starts = [i for i, line in enumerate(lines) if line.startswith("arping:start ")]
     done = [i for i, line in enumerate(lines) if line.startswith("arping:done ")]
@@ -345,7 +349,7 @@ def test_failed_arping_does_not_stop_event_loop(harness: WifiEventHarness) -> No
         line_delay=0.05,
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == IW_ENDED, result.stdout + result.stderr
     assert harness.arping_starts() == [
         "arping:start -U -c 3 -I mlan0 192.0.2.10",
         "arping:start -U -c 3 -I mlan0 192.0.2.10",
@@ -363,7 +367,7 @@ def test_garp_logs_ip_and_exit_code_after_arping_returns(
         tail_delay=0.5,
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == IW_ENDED, result.stdout + result.stderr
     lines = harness.call_lines()
     logs = [i for i, line in enumerate(lines) if "ROAM_GARP" in line]
     done = [i for i, line in enumerate(lines) if line.startswith("arping:done ")]
@@ -373,3 +377,48 @@ def test_garp_logs_ip_and_exit_code_after_arping_returns(
         f"[mlan0] ROAM_GARP ip=192.0.2.10 rc={arping_rc}"
     )
     assert done and done[0] < logs[0], lines
+
+
+def _iw_ended_logs(harness: WifiEventHarness) -> list[str]:
+    return [line for line in harness.call_lines() if "iw event ended" in line]
+
+
+def test_iw_death_fails_the_service_so_systemd_restarts_it(harness: WifiEventHarness) -> None:
+    result, _ = harness.run(config={}, events=[], tail_delay=0)
+
+    # Restart=on-failure only reacts to a non-zero exit; the pipeline alone would report 0.
+    unit = SCRIPTS_DIR.parents[2] / "etc/systemd/system/wifi_event@.service"
+    assert "Restart=on-failure" in unit.read_text().splitlines()
+    assert result.returncode == 1
+    logs = _iw_ended_logs(harness)
+    assert len(logs) == 1
+    assert logs[0].startswith("logger -p local0.err ")
+
+
+def test_service_stop_is_a_clean_exit_without_an_error_log(harness: WifiEventHarness) -> None:
+    env = {
+        **os.environ,
+        "PATH": f"{harness.bin}:{os.environ['PATH']}",
+        "WIFI_INIT_CONF_JSON": str(harness.config),
+        "WIFI_EVENT_CALLS": str(harness.calls),
+        "WIFI_EVENT_EVENTS": str(harness.events),
+        "WIFI_EVENT_TAIL_DELAY": "30",
+    }
+    proc = subprocess.Popen(["bash", str(harness.script), "mlan0"], env=env, start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 5
+        while "sleep 30" not in harness.call_lines():
+            assert time.monotonic() < deadline, harness.call_lines()
+            time.sleep(0.02)
+        # systemd signals the main process first, then the rest of the control group.
+        os.kill(proc.pid, signal.SIGTERM)
+        os.killpg(proc.pid, signal.SIGTERM)
+        assert proc.wait(timeout=5) == 0
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+    assert _iw_ended_logs(harness) == []

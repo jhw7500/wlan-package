@@ -176,3 +176,10 @@ iw event -t 2>&1 | while IFS= read -r line; do
             ;;
     esac
 done
+
+# iw event 는 스스로 끝나지 않으므로 여기까지 왔으면 iw 가 죽었거나 시작하지 못한 것이다. 파이프라인의
+# 종료 코드는 while 의 0 이라 그대로 끝내면 유닛의 Restart=on-failure 가 걸리지 않는다.
+# 유닛 정지(SIGTERM)는 위 trap 이 먼저 받아 0 으로 끝난다.
+iw_rc=${PIPESTATUS[0]}
+logger -p local0.err "[$tag:$LINENO] [$IFACE] iw event ended (rc=$iw_rc) - exiting for restart"
+exit 1
