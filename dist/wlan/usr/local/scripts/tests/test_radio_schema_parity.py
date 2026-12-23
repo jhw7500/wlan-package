@@ -1,7 +1,7 @@
 """WebUI 계약(스키마·핸드오프 문서)을 무선 모드·대역폭과 on_connect 의 실제 동작에 맞출 것(#505).
 
 `wifi <iface> mode|bw` 가 radio-apply 에 성공하면 `mlanN.radio.mode`·`radio.bw` 를 저장하고,
-부팅 때 `wifi_init.sh` 의 `apply_radio_mode_bw()` 가 연결 전에 다시 적용한다. 값 해석은
+부팅 때 `wifi_radio_setup_lib.sh` 의 `apply_radio_mode_bw()` 가 연결 전에 다시 적용한다. 값 해석은
 `wifi_init_config_lib.sh` 의 매핑 함수 한 곳이다. WebUI 는 스키마의 enum 으로 입력을 고르므로,
 스키마가 코드가 받지 않는 값을 허용하면 UI 설정이 부팅 때 조용히 건너뛰어지고, 받는 값을
 빠뜨리면 UI 가 쓸 수 없는 값이 생긴다. 그래서 enum 을 매핑 함수의 실제 결과와 비교한다.
@@ -86,7 +86,7 @@ def test_schema_bw_enum_matches_boot_mapping(iface):
 def test_schema_mode_enum_matches_boot_mapping(iface):
     accepted = _accepted(["wifi_init_mode_to_bandcfg_mask"], MODE_CANDIDATES)
     if iface == "mlan1":
-        # wifi_init.sh apply_radio_mode_bw 와 wifi.sh 모두 mlan1 의 ax 를 거부한다.
+        # wifi_radio_setup_lib.sh apply_radio_mode_bw 와 wifi.sh 모두 mlan1 의 ax 를 거부한다.
         accepted = accepted - {"ax"}
     prop = _radio_prop(iface, "mode")
     assert prop["type"] == "string"

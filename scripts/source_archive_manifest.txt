@@ -65,6 +65,7 @@ dist/wlan/etc/systemd/system/wifi_thermal_state.timer
 dist/wlan/etc/systemd/system/wlan-peer-net.service
 dist/wlan/etc/systemd/system/wlan_emergency_reboot.service
 dist/wlan/etc/systemd/system/wlan_fw_watch.service
+dist/wlan/etc/systemd/system/wlan_netdev_restore@.service
 dist/wlan/etc/udev/rules.d/99-wlan-arp-seal.rules
 dist/wlan/etc/udev/rules.d/99-wlan-wpa-reattach.rules
 dist/wlan/etc/wbridge/quick.conf.example
@@ -356,6 +357,7 @@ dist/wlan/usr/local/scripts/tests/test_logger_log_format.py
 dist/wlan/usr/local/scripts/tests/test_logger_shell_timeouts.py
 dist/wlan/usr/local/scripts/tests/test_logger_supervision_units.py
 dist/wlan/usr/local/scripts/tests/test_manual_reboot_log.py
+dist/wlan/usr/local/scripts/tests/test_netdev_restore.py
 dist/wlan/usr/local/scripts/tests/test_opc_radio_apply.py
 dist/wlan/usr/local/scripts/tests/test_opcd_essid_restore_unit.py
 dist/wlan/usr/local/scripts/tests/test_opcd_unit_install.py
@@ -467,10 +469,12 @@ dist/wlan/usr/local/scripts/wifi_logger_stop.sh
 dist/wlan/usr/local/scripts/wifi_logger_temp.sh
 dist/wlan/usr/local/scripts/wifi_mfg.sh
 dist/wlan/usr/local/scripts/wifi_mgmt_log.sh
+dist/wlan/usr/local/scripts/wifi_mod_para_restore.sh
 dist/wlan/usr/local/scripts/wifi_nss_antcfg_test.sh
 dist/wlan/usr/local/scripts/wifi_peer_net_reapply.sh
 dist/wlan/usr/local/scripts/wifi_periodic_roam.sh
 dist/wlan/usr/local/scripts/wifi_ping.sh
+dist/wlan/usr/local/scripts/wifi_radio_setup_lib.sh
 dist/wlan/usr/local/scripts/wifi_radio_test.sh
 dist/wlan/usr/local/scripts/wifi_raw_commit.py
 dist/wlan/usr/local/scripts/wifi_roam_cli_test.sh
@@ -485,6 +489,7 @@ dist/wlan/usr/local/scripts/wired_peer_mac.py
 dist/wlan/usr/local/scripts/wlan_fw_watch.sh
 dist/wlan/usr/local/scripts/wlan_link_lib.sh
 dist/wlan/usr/local/scripts/wlan_mac_ready.sh
+dist/wlan/usr/local/scripts/wlan_netdev_restore.sh
 dist/wlan/usr/local/scripts/wlan_reboot_policy.sh
 dist/wlan/usr/local/scripts/wlan_wpa_reattach.sh
 dist/wlan/usr/local/scripts/wpa_supplicant.sh

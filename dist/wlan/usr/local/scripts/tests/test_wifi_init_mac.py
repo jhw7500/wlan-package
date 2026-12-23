@@ -110,9 +110,9 @@ exec {shlex.quote(sys.executable)} "$@"
     block.touch()
     source = (SCRIPTS / "wifi_init.sh").read_text()
     functions = source[source.index("try_insmod() {"):
-                       source.index("apply_iface_txpwrlimit() {")]
+                       source.index("# BRIDGE: MAC_MODE")]
     phase = source[source.index("# BRIDGE: MAC_MODE"):
-                   source.index('apply_iface_txpwrlimit "mlan0" "$MLAN0_ENABLED"')]
+                   source.index("MLAN0_SETUP_IFINDEX=")]
     # Redirect OS paths, leaving the real decisions and update helper intact.
     prepare = source[source.index("# MAC 초기화 중이거나 실패한 동안"):
                      source.index("# 이미 로드된 모듈이 있으면")]

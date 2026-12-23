@@ -6,6 +6,7 @@ LIB="$SCRIPT_DIR/wifi_factory_reset_lib.sh"
 APPLY_SCRIPT="$SCRIPT_DIR/wifi_apply_enabled.sh"
 FACTORY_SCRIPT="$SCRIPT_DIR/factory_reset.sh"
 WIFI_INIT_SCRIPT="$SCRIPT_DIR/wifi_init.sh"
+MOD_PARA_RESTORE_SCRIPT="$SCRIPT_DIR/wifi_mod_para_restore.sh"
 
 PASS=0
 FAIL=0
@@ -917,13 +918,13 @@ if grep -Eq '^[[:space:]]*customctl disable fake-hwclock\.timer$' "$FACTORY_SCRI
 else
     pass "factory entrypoint no longer disables fake-hwclock.timer (#443)"
 fi
-grep -Fq '"$_DEFAULT_DIR/wlan/wifi_mod_para.conf"' "$WIFI_INIT_SCRIPT" \
-    && pass "wifi_init self-heals MOD_PARA from canonical factory source" \
-    || fail "wifi_init MOD_PARA fallback still uses legacy source"
-if grep -Fq '"$_DEFAULT_DIR/wifi_mod_para__.conf"' "$WIFI_INIT_SCRIPT"; then
-    fail "wifi_init still references legacy MOD_PARA fallback"
+grep -Fq '"/opt/wlan/config/wlan/wifi_mod_para.conf"' "$MOD_PARA_RESTORE_SCRIPT" \
+    && pass "boot self-heals MOD_PARA from canonical factory source" \
+    || fail "boot MOD_PARA fallback still uses legacy source"
+if grep -Fq 'wifi_mod_para__.conf' "$MOD_PARA_RESTORE_SCRIPT" "$WIFI_INIT_SCRIPT"; then
+    fail "boot still references legacy MOD_PARA fallback"
 else
-    pass "wifi_init has no legacy MOD_PARA fallback"
+    pass "boot has no legacy MOD_PARA fallback"
 fi
 for required_source in \
     /opt/wlan/config/wlan/txpwrlimit_cfg_9098.conf \

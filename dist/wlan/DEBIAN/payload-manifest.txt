@@ -55,6 +55,7 @@ etc/systemd/system/wifi_thermal_state.timer
 etc/systemd/system/wlan-peer-net.service
 etc/systemd/system/wlan_emergency_reboot.service
 etc/systemd/system/wlan_fw_watch.service
+etc/systemd/system/wlan_netdev_restore@.service
 etc/udev/rules.d/99-wlan-arp-seal.rules
 etc/udev/rules.d/99-wlan-wpa-reattach.rules
 etc/wbridge/quick.conf.example
@@ -300,9 +301,11 @@ usr/local/scripts/wifi_logger_stop.sh
 usr/local/scripts/wifi_logger_temp.sh
 usr/local/scripts/wifi_mfg.sh
 usr/local/scripts/wifi_mgmt_log.sh
+usr/local/scripts/wifi_mod_para_restore.sh
 usr/local/scripts/wifi_peer_net_reapply.sh
 usr/local/scripts/wifi_periodic_roam.sh
 usr/local/scripts/wifi_ping.sh
+usr/local/scripts/wifi_radio_setup_lib.sh
 usr/local/scripts/wifi_raw_commit.py
 usr/local/scripts/wifi_services.sh
 usr/local/scripts/wifi_services_lib.sh
@@ -313,6 +316,7 @@ usr/local/scripts/wired_peer_mac.py
 usr/local/scripts/wlan_fw_watch.sh
 usr/local/scripts/wlan_link_lib.sh
 usr/local/scripts/wlan_mac_ready.sh
+usr/local/scripts/wlan_netdev_restore.sh
 usr/local/scripts/wlan_reboot_policy.sh
 usr/local/scripts/wlan_wpa_reattach.sh
 usr/local/scripts/wpa_supplicant.sh

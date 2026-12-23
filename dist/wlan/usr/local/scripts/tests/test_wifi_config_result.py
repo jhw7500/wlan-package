@@ -14,6 +14,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1]
 WIFI_SH = SCRIPTS / "wifi.sh"
 WIFI_INIT = SCRIPTS / "wifi_init.sh"
+WIFI_INIT_UNIT = SCRIPTS.parents[2] / "etc/systemd/system/wifi_init.service"
 WIFI_CONFIG = SCRIPTS.parent / "logger/wifi_config.py"
 SHIPPED_CONF = SCRIPTS.parents[1] / "lib/firmware/cts/wifi_mod_para.conf"
 
@@ -209,3 +210,56 @@ def test_boot_continues_whatever_happens_to_the_firmware_name(board, state, leve
     assert log.startswith(f"-p {level} ") and "fw_name auto-update" in log
     if state == "outdated":
         assert NEW_FW in board.block("SD9098_0") and NEW_FW in board.block("SD9098_1")
+
+
+@pytest.mark.parametrize("lost", ["missing", "empty"])
+@pytest.mark.parametrize("source_of_restore,bluetooth,mode,firmware", [
+    ("backup", False, "1", "cts/sd9098_wlan.bin"),
+    ("backup", False, "0", "cts/sd9098_wlan_v1.bin"),
+    ("default", True, "0", "cts/sduart9098_combo_v1.bin"),
+])
+def test_boot_judges_the_restored_parameter_file(board, lost, source_of_restore, bluetooth, mode, firmware):
+    """제조 모드 판정과 fw_name 은 복구가 끝난 파일을 봐야 한다.
+
+    복구가 판정보다 늦으면 판정은 빈 파일로 끝나고, 드라이버는 복구된 파일의 값으로 올라온다.
+    wifi_init.service 의 순서대로 복구, wifi_apply_enabled.sh 의 판정, wifi_init.sh 의 판정을 실행한다.
+    """
+    backup = board.conf.with_name(board.conf.name + ".bak")
+    if source_of_restore == "backup":
+        backup.write_text(board.conf.read_text().replace(NEW_FW, f"{NEW_FW}\n\tmfg_mode={mode}"))
+    default = board.tmp / "default"
+    (default / "wlan").mkdir(parents=True)
+    (default / "wlan/wifi_mod_para.conf").write_text(SHIPPED_CONF.read_text())
+    board.conf.unlink()
+    if lost == "empty":
+        board.conf.touch()
+    (board.tmp / "wifi_init_conf.json").write_text(
+        '{"global": {"BLUETOOTH": {"enable": %s}}, "mlan0": {}, "mlan1": {}}\n' % str(bluetooth).lower())
+
+    steps = re.findall(r"^ExecStart(?:Pre)?=-?/usr/local/scripts/(\S+)", WIFI_INIT_UNIT.read_text(), re.M)
+    assert steps.index("wifi_apply_enabled.sh") < steps.index("wifi_init.sh")
+    body = ""
+    for step in steps:
+        text = (SCRIPTS / step).read_text()
+        if step == "wifi_mod_para_restore.sh":
+            body += f"(\n{text}\n)\n"
+        elif step == "wifi_apply_enabled.sh":
+            found = re.findall(r"^MFG_MODE=\$\(grep .*\n", text, re.M)
+            assert len(found) == 1, found
+            body += "_MOD_PARA=cts/wifi_mod_para.conf\n" + found[0] + 'echo "units=$MFG_MODE"\n'
+        elif step == "wifi_init.sh":
+            body += text[text.index("MFG_MODE=$(grep"):text.index("# 인터페이스 활성 폴백 기본값")]
+    for real, fake in (("/lib/firmware/", f"{board.conf.parents[1]}/"), ("/opt/wlan/config", str(default)),
+                       ("/usr/local/scripts/backup_file.sh", f"bash {SCRIPTS}/backup_file.sh"),
+                       ("/usr/local/etc/wifi_init_conf.json", str(board.tmp / "wifi_init_conf.json"))):
+        body = body.replace(real, fake)
+    script = board.tmp / "boot.sh"
+    script.write_text("set -euo pipefail\ntag=t; BUS_TYPE=sdio; MOD_PARA=cts/wifi_mod_para.conf\n"
+                      + body + 'echo "judged=$MFG_MODE"\n')
+
+    res = board.run(["bash", str(script)])
+
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert [l for l in res.stdout.splitlines() if "=" in l] == [f"units={mode}", f"judged={mode}"]
+    for name in ("SD9098_0", "SD9098_1"):
+        assert f"fw_name={firmware}" in board.block(name), (name, board.block(name))

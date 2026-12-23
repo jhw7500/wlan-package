@@ -478,7 +478,7 @@ expect_equal "httx invalid → empty" "$(wifi_init_bw_to_httx 160 || true)" ""
 # 40·80·auto 값은 부팅 기본값(apply_iface_radio_defaults 의 httxcfg)과 같아야 한다 — 둘이 어긋나면
 # bw 를 되돌려도 부팅 때와 다른 송신 설정이 남는다.
 expect_equal "httx default matches the boot default" \
-    "$(grep -c "mlanutl \"\$iface\" httxcfg $(wifi_init_bw_to_httx 40) " "$WIFI_INIT_SH")" 1
+    "$(grep -c "mlanutl \"\$iface\" httxcfg $(wifi_init_bw_to_httx 40) " "$SCRIPT_DIR/wifi_radio_setup_lib.sh")" 1
 
 # --- wpa_supplicant common frequency resolver ---
 
@@ -1507,10 +1507,10 @@ for _httx_fault in httx_set_fail httx_set_ignore httx_get_fail; do
     expect_equal "httx restore with $_httx_fault fails (rc)" "$_rc" 1
 done
 
-# 부팅 경로: wifi_init.sh 의 apply_radio_mode_bw 본문을 그대로 꺼내 실행한다.
-_he_fn=$(awk '/^apply_radio_mode_bw\(\) \{$/ {f = 1} f {print} f && /^\}$/ {exit}' "$WIFI_INIT_SH")
+# 부팅 경로: wifi_init.sh 가 쓰는 apply_radio_mode_bw 본문을 그대로 꺼내 실행한다.
+_he_fn=$(awk '/^apply_radio_mode_bw\(\) \{$/ {f = 1} f {print} f && /^\}$/ {exit}' "$SCRIPT_DIR/wifi_radio_setup_lib.sh")
 if [ -z "$_he_fn" ]; then
-    log_fail "boot: apply_radio_mode_bw extracted from wifi_init.sh"
+    log_fail "boot: apply_radio_mode_bw extracted from wifi_radio_setup_lib.sh"
 else
     eval "$_he_fn"
     tag=he-test
