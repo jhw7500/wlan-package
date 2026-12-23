@@ -5,6 +5,31 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+- **`wifi log dump` 에서 설정 백업을 빼고, 깨진 묶음을 성공으로 알리지 않는다**(SemVer patch)
+  - `wifi backup` 은 `/etc`·`/usr/local` 전체를 `/var/log/cantops/backup` 에 묶어 두는데, `wifi log dump` 가 이 폴더까지 담아 무선 비밀번호가 로그와 함께 나갈 수 있었다. 이제 `backup/` 을 빼고, 폴더가 있으면 뺐다고 알린다. `wifi log dump today` 는 원래 담지 않았다.
+  - 제품 이미지의 tar 는 BusyBox 1.36.1 이고 디스크가 차서 쓰다 말아도 종료 코드가 1 이다. `wifi log dump` 는 1 을 경고로 보고 잘린 묶음을 성공으로 알렸다. 묶는 중에 로그가 줄어 중간에 그만둔 때도 같다. 이제 1 이면 묶음을 끝까지 읽어 보고, 잘렸으면 지우고 종료 코드 1 로 끝난다.
+  - `wifi backup` 은 결과와 관계없이 성공으로 끝났다. 이제 실패한 묶음의 이름을 알리고 종료 코드 1 로 끝난다. 자기 폴더를 빼는 패턴이 BusyBox tar 에서는 맞지 않아 이전 백업이 새 백업 안에 쌓이던 것도 고친다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_log_scope.py`. 같은 버전의 BusyBox 를 PC 에서 빌드해 고치기 전과 후도 비교했다. 보드에서는 아직 확인하지 않았다.
+
+- **`wifi <iface> config`·`wifi [iface] mfg` 가 설정 파일에 쓰지 못하면 실패로 끝난다**(SemVer patch)
+  - 쓰기 전에 성공을 알렸고, 드라이버 설정 파일(`wifi_mod_para.conf`)을 읽거나 쓰지 못해도, 대상 블록이 없어도 종료 코드가 0 이었다. 이제 쓴 뒤에 알리고, 실패하면 표준 오류에 이유를 내고 종료 코드 1 로 끝난다. 성공했을 때의 출력은 그대로다.
+  - `mfg` 는 값 두 개를 차례로 쓴다. 중간에 실패하면 일부가 바뀌었을 수 있다고 알린다.
+  - 부팅 때 펌웨어 이름을 맞추는 `wifi_init.sh` 도 같은 도구를 쓴다. 기록하지 못하면 오류를 남기고 부팅을 계속한다. 예전에는 실패해도 바꿨다고 남겼다. 이 파일이 없거나 비었거나 `SD9098_0` 블록이 없으면 파일을 복구하는 단계에 가기 전에 부팅 스크립트가 끝나던 것도 고친다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_config_result.py`.
+
+- **`iw event` 가 죽으면 `wifi_event` 가 다시 시작된다**(SemVer patch)
+  - `wifi_event@` 는 실패했을 때만 다시 시작하는데, 스크립트는 `iw event` 가 죽어도 종료 코드 0 으로 끝났다. 그 뒤로 접속·끊김 기록, on_connect 명령, SNMP 트랩이 재부팅하거나 `wifi_init` 을 다시 시작할 때까지 멈췄다. 이제 오류를 남기고 종료 코드 1 로 끝나 5초 뒤 다시 시작된다. 서비스를 멈출 때는 전과 같이 0 이다.
+  - 다시 시작될 때 이미 접속해 있으면 부팅 때처럼 on_connect 명령을 한 번 더 실행한다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_event_garp.py`.
+
+- **`wifi info` 가 인터페이스별 CAL·송신 출력 파일을 보인다**(SemVer patch)
+  - 부팅은 `mlanN` 값이 있으면 전역 값 대신 쓰는데 `wifi info` 는 전역 값만 보였다. `wifi 0 cal 1` 로 바꾼 뒤에도 `wifi 0 info` 에는 바뀌지 않은 것처럼 나왔다. 이제 `wifi 0 info` 는 mlan0 에 쓰일 값을 보이고, `wifi info` 는 전역 값 아래에 인터페이스별 값을 따로 보인다. 인터페이스별 값이 없으면 출력은 그대로다. 전역 CAL 값이 없거나 비었으면 부팅과 같이 `none` 으로 보인다. 제조 모드 부팅은 이 값과 관계없이 CAL 파일을 쓰지 않는다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_info_driver_config.py`.
+
+- **`wifi <iface> ip apply` 의 안내가 전체 네트워크 재시작을 권하지 않는다**(SemVer patch)
+  - 이 오타에 폐기 예정인 `wifi ip apply`(모든 인터페이스가 잠시 끊긴다)를 권했다. 이제 `wifi <iface> net apply` 를 권한다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_net_cli.py`.
+
 ## 0.8.18 (2026-12-23)
 
 > SemVer **patch** — 0.8.17 이후 변경 5건(#614·#616·#618·#619). i.MX93 드라이버를 wlan-driver-v2 0786970 으로 올려 스캔이 운용 채널을 건너뛰어도 survey `[in use]` 행이 남고, SDIO·Wi-Fi 브링업 상태를 판정하는 `diag-9098-sdio.sh` 가 들어간다. `wifi <iface> mon` 은 띄어 쓴 옵션 값을 받고, `wifi net apply`·`net status` 의 인터페이스는 `wifi` 바로 다음에 쓴다. 설정 키·기본값은 0.8.17 과 같다.

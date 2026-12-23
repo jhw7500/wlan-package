@@ -7,6 +7,7 @@ IFACE = "mlan0"
 WIFI_INIT_CONF_JSON = "/usr/local/etc/wifi_init_conf.json"
 
 def insert_config(conf_path, conf, val, target_block="SD9098_0"):
+    """블록에 값을 기록하면 True, 블록이 없거나 기록하지 못하면 False."""
     try:
         with open(conf_path, "r") as f:
             lines = f.readlines()
@@ -37,18 +38,25 @@ def insert_config(conf_path, conf, val, target_block="SD9098_0"):
                 if stripped == "}":
                     if not inserted:
                         updated_lines.append(f"{block_indent}    {conf}={val}\n")
+                        inserted = True
                     inside_target = False
 
             updated_lines.append(line)
+
+        if not inserted:
+            raise ValueError(f"block {target_block} not found in {conf_path}")
 
         with open(conf_path, "w") as f:
             f.writelines(updated_lines)
 
         #print(f"[INFO] {conf}={val} successfully written into block {target_block}.")
         logger.message("info", f"[{IFACE}] {conf}={val} successfully written into block {target_block}", _EXTRA_())
+        return True
 
     except Exception as e:
-        print(f"[ERROR] {e}")
+        print(f"[ERROR] {e}", file=sys.stderr)
+        logger.message("err", f"[{IFACE}] {conf}={val} not written into block {target_block}: {e}", _EXTRA_())
+        return False
 
 if __name__ == "__main__":
     logger = Logger(app_name="wifi_config", facility=logging.handlers.SysLogHandler.LOG_LOCAL0)
@@ -79,16 +87,15 @@ if __name__ == "__main__":
         pass
 
     if IFACE == "mlan0" or IFACE == "0" :
-        block = f"{block_prefix}_0"
-        insert_config(conf_file, conf, val, block)
+        blocks = [f"{block_prefix}_0"]
     elif IFACE == "mlan1" or IFACE == "1" :
-        block = f"{block_prefix}_1"
-        insert_config(conf_file, conf, val, block)
+        blocks = [f"{block_prefix}_1"]
     elif IFACE == "2":
-        block = f"{block_prefix}_0"
-        insert_config(conf_file, conf, val, block)
-        block = f"{block_prefix}_1"
-        insert_config(conf_file, conf, val, block)
+        blocks = [f"{block_prefix}_0", f"{block_prefix}_1"]
     else:
-        logger.message("info", f"[{IFACE}] interface is wrong", _EXTRA_())
+        logger.message("err", f"[{IFACE}] interface is wrong", _EXTRA_())
+        sys.exit(1)
+
+    results = [insert_config(conf_file, conf, val, block) for block in blocks]
+    sys.exit(0 if all(results) else 1)
 

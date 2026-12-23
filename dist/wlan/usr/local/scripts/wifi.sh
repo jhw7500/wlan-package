@@ -2763,7 +2763,7 @@ usage() {
     echo "       wifi ant {0|1|internal|external} : runtime"
     echo "       wifi set {fem|azure} : apply preset configuration profile"
     echo "       wifi stand {n|ac|ax|4|5|6} : persist"
-    echo "       wifi log dump [all|today] : all(기본) /var/log/cantops 전체, today 오늘 레코드만 압축(현재 디렉터리)"
+    echo "       wifi log dump [all|today] : all(기본) /var/log/cantops 전체(backup/ 제외), today 오늘 레코드만 압축(현재 디렉터리)"
     echo "       wifi log clear [today|all] : 대상 로그(logrotate.rsyslog cantops 항목+전역 ping.log) 비움, all 은 회전본·압축본도 삭제"
     echo "       wifi log reset : 전체 로그 초기화(clear all + journald 날짜별 스냅샷·err 삭제, 상태 파일·커서 유지)"
     echo "       wifi log system {start|stop|restart|status|enable|disable} : 시스템 로거 그룹 제어"
@@ -2989,6 +2989,14 @@ resolve_iface() {
         2|eth0)  echo eth0 ;;
         *)       return 1 ;;
     esac
+}
+
+# mfg_mode 와 fw_name 을 함께 기록한다. $1=wifi_config.py 대상 $2=mfg_mode 값 $3=fw_name.
+wifi_mfg_write() {
+    python3 /usr/local/logger/wifi_config.py "$1" mfg_mode "$2" \
+        && python3 /usr/local/logger/wifi_config.py "$1" fw_name "$3" && return 0
+    echo "Error: mfg settings not fully written (mfg_mode=$2, fw_name=$3); some of them may have changed" >&2
+    return 1
 }
 
 # iface에 해당하는 .network 파일 경로. 같은 iface에 여러 개면 가장 최근(mtime) 것 —
@@ -3263,16 +3271,32 @@ show_info() {
         fi
         echo ""
 
+        # 부팅은 mlanN 값이 있으면 전역 값 대신 쓴다(wifi_init.sh). 표시도 같은 순서로 고른다.
+        # $1=표시 이름 $2=JSON 키 $3=전역 값
+        show_driver_file() {
+            local _if _val
+            if [ "$only_iface" != "all" ]; then
+                _val=$(jq -r --arg i "$only_iface" --arg k "$2" '.[$i][$k] // ""' "$WIFI_INIT_CONF_JSON" 2>/dev/null)
+                printf '  %-14s: %s\n' "$1" "${_val:-$3}"
+                return
+            fi
+            printf '  %-14s: %s\n' "$1" "$3"
+            for _if in mlan0 mlan1; do
+                _val=$(jq -r --arg i "$_if" --arg k "$2" '.[$i][$k] // ""' "$WIFI_INIT_CONF_JSON" 2>/dev/null)
+                [ -z "$_val" ] || printf '    %-12s: %s (overrides global)\n' "$_if" "$_val"
+            done
+        }
+
         echo "[Driver Config]"
         if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
             BUS_TYPE=$(jq -r '.global.BUS_TYPE // "sdio"' "$WIFI_INIT_CONF_JSON")
             MOD_PARA=$(jq -r '.global.MOD_PARA // "cts/wifi_mod_para.conf"' "$WIFI_INIT_CONF_JSON")
-            CAL_DATA_CFG=$(jq -r '.global.CAL_DATA_CFG // "cts/WlanCalData_ext_RD.conf"' "$WIFI_INIT_CONF_JSON")
+            CAL_DATA_CFG=$(jq -r '.global.CAL_DATA_CFG // ""' "$WIFI_INIT_CONF_JSON")
             TXPWRLIMIT_PATH=$(jq -r '.global.TXPWRLIMIT_PATH // "/lib/firmware/cts/txpwrlimit_cfg_9098.conf"' "$WIFI_INIT_CONF_JSON")
             echo "  BUS_TYPE      : $BUS_TYPE"
             echo "  MOD_PARA      : $MOD_PARA"
-            echo "  CAL_DATA_CFG  : $CAL_DATA_CFG"
-            echo "  TXPWRLIMIT    : $TXPWRLIMIT_PATH"
+            show_driver_file CAL_DATA_CFG CAL_DATA_CFG "${CAL_DATA_CFG:-none}"
+            show_driver_file TXPWRLIMIT TXPWRLIMIT_PATH "$TXPWRLIMIT_PATH"
         else
             echo "  (no JSON config)"
         fi
@@ -4105,13 +4129,11 @@ case "$1" in
     if [ "$2" == "0" ] || [ "$2" == "off" ]; then
         if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo_v1.bin"
         else FW_NAME="cts/sd9098_wlan_v1.bin"; fi
-        python3 /usr/local/logger/wifi_config.py 2 mfg_mode 0
-        python3 /usr/local/logger/wifi_config.py 2 fw_name "$FW_NAME"
+        wifi_mfg_write 2 0 "$FW_NAME" || exit 1
     elif [ "$2" == "1" ] || [ "$2" == "on" ]; then
         if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo.bin"
         else FW_NAME="cts/sd9098_wlan.bin"; fi
-        python3 /usr/local/logger/wifi_config.py 2 mfg_mode 1
-        python3 /usr/local/logger/wifi_config.py 2 fw_name "$FW_NAME"
+        wifi_mfg_write 2 1 "$FW_NAME" || exit 1
     else
         usage
     fi
@@ -4359,12 +4381,20 @@ case "$1" in
         fi
         ARCHIVE="$(pwd)/cantops_log_$(date +%Y%m%d_%H%M%S).tar.gz"
         # --exclude: pwd가 cantops 하위일 때 생성 중인 아카이브 자신만 제외(기존 덤프는 보존).
-        # pwd가 cantops 하위면 디렉터리 변경으로 tar가 rc=1(경고) 반환 — 아카이브는 정상이므로 허용,
-        # rc>=2(fatal)만 실패로 처리한다.
-        tar -czf "$ARCHIVE" --exclude="$(basename "$ARCHIVE")" -C "$(dirname "$LOG_BASE")" "$(basename "$LOG_BASE")"
+        # backup/ 은 `wifi backup` 이 만든 /etc·/usr/local 사본이라 무선 비밀번호가 들어 있다.
+        # 로그를 넘길 때 함께 나가지 않게 뺀다.
+        LOG_NAME="$(basename "$LOG_BASE")"
+        tar -czf "$ARCHIVE" --exclude="$(basename "$ARCHIVE")" --exclude="$LOG_NAME/backup" \
+            -C "$(dirname "$LOG_BASE")" "$LOG_NAME"
         rc=$?
-        if [ "$rc" -le 1 ]; then
+        # rc=1: GNU tar 는 읽는 중에 파일이 바뀐 경고(pwd가 cantops 하위일 때 등)라 아카이브가 정상이고,
+        # 보드의 BusyBox tar 는 쓰기 실패도, 읽는 중에 파일이 줄어 중간에 그만둔 것도 1 이다. 뒤의 경우는
+        # 압축이 정상으로 닫혀 gzip -t 로는 모른다. 묶음을 끝까지 읽어 보고 가른다.
+        if [ "$rc" -eq 0 ] || { [ "$rc" -eq 1 ] && tar -tzf "$ARCHIVE" >/dev/null 2>&1; }; then
             echo "Compressed $LOG_BASE to $ARCHIVE"
+            if [ -d "$LOG_BASE/backup" ]; then
+                echo "Skipped $LOG_BASE/backup (config backups may contain passwords)"
+            fi
             exit 0
         else
             rm -f "$ARCHIVE"
@@ -4991,8 +5021,11 @@ case "$2" in
         echo "Error: use 'wifi $1 mfg {on|off}' instead — setting mfg_mode alone desyncs fw_name" >&2
         exit 1
     fi
+    if ! python3 /usr/local/logger/wifi_config.py "$1" "$_CFG_KEY" "$_CFG_VAL"; then
+        echo "Error: config $_CFG_KEY not written for $IFACE" >&2
+        exit 1
+    fi
     echo "config $_CFG_KEY value set to $_CFG_VAL for $IFACE"
-    python3 /usr/local/logger/wifi_config.py "$1" "$_CFG_KEY" "$_CFG_VAL"
     ;;
   mac)
     if [ "$3" == "base" ] || [ "$3" == "0" ]; then
@@ -5068,15 +5101,13 @@ case "$2" in
     if [ "$3" == "off" ] || [ "$3" == "0" ]; then
         if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo_v1.bin"
         else FW_NAME="cts/sd9098_wlan_v1.bin"; fi
+        wifi_mfg_write "$1" 0 "$FW_NAME" || exit 1
         echo "mfg_mode set to off for $IFACE (BUS_TYPE=$BUS_TYPE, BLUETOOTH=$BT)"
-        python3 /usr/local/logger/wifi_config.py $1 mfg_mode 0
-        python3 /usr/local/logger/wifi_config.py $1 fw_name "$FW_NAME"
     elif [ "$3" == "on" ] || [ "$3" == "1" ]; then
         if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo.bin"
         else FW_NAME="cts/sd9098_wlan.bin"; fi
+        wifi_mfg_write "$1" 1 "$FW_NAME" || exit 1
         echo "mfg_mode set to on for $IFACE (BUS_TYPE=$BUS_TYPE, BLUETOOTH=$BT)"
-        python3 /usr/local/logger/wifi_config.py $1 mfg_mode 1
-        python3 /usr/local/logger/wifi_config.py $1 fw_name "$FW_NAME"
     else
         usage
     fi
@@ -7021,9 +7052,10 @@ case "$2" in
         if ! is_valid_ipv4 "$NEW_IP" && ! is_valid_ipv4_cidr "$NEW_IP"; then
             echo "Error: invalid IP address '$NEW_IP' (expected A.B.C.D or A.B.C.D/0-32)" >&2
             # 'wifi <iface> ip apply'는 iface 인자 탓에 전역 apply arm에 닿지 못하고
-            # 여기로 떨어진다 — 흔한 오타라 올바른 형태를 짚어준다.
+            # 여기로 떨어진다 — 흔한 오타라 올바른 형태를 짚어준다. 전역 'wifi ip apply'는
+            # networkd 전체 재시작이라 권하지 않는다.
             if [ "$NEW_IP" = "apply" ]; then
-                echo "       설정을 반영하려면 iface 없이: wifi ip apply" >&2
+                echo "       저장된 설정을 반영하려면: wifi $IFACE net apply" >&2
             fi
             exit 1
         fi

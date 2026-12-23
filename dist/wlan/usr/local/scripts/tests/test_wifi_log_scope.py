@@ -361,16 +361,151 @@ def test_unusable_conf_fails_without_touching_logs(tmp_path, conf_state, argv):
 
 
 @pytest.mark.parametrize("argv", [["log", "dump"], ["log", "dump", "all"]])
-def test_dump_and_dump_all_archive_the_whole_tree(shipped, argv):
-    expected = {f"cantops/{rel}" for rel in _snapshot(shipped.base)}
+def test_dump_and_dump_all_archive_everything_but_the_config_backups(shipped, argv):
+    """backup/ 에는 `wifi backup` 이 만든 /etc 사본이 있다. 로그와 함께 나가면 안 된다."""
+    _write(shipped.base / "backup/etc.tar.gz", b"wpa psk")
+    _write(shipped.base / "err/backup/kept.log", "same name elsewhere\n")
+    tree = _snapshot(shipped.base)
+    expected = {f"cantops/{rel}" for rel in tree if not rel.startswith("backup/")}
+    assert len(expected) == len(tree) - 2
 
     cp = shipped.run(*argv)
 
     assert cp.returncode == 0, cp.stderr
+    assert "backup (config backups may contain passwords)" in cp.stdout
     archive = shipped.out / f"cantops_log_{STAMP}.tar.gz"
     with tarfile.open(archive) as tar:
         members = {m.name for m in tar.getmembers() if m.isfile()}
     assert members == expected
+
+
+# 디스크가 차면 압축이 잘리고, 읽는 중에 파일이 줄면 압축은 정상으로 닫히고 안의 tar 만 그 파일 중간에서 끝난다.
+# 묶음의 절반이 큰 파일 안에 오도록 BIG 을 함께 묶는다.
+BIG = 1 << 20
+CUTS = {"disk-full": 'truncate -s 200 "$2"',
+        "short-read": f'gzip -dc "$2" | head -c {BIG // 2} | gzip > "$2.cut" && mv "$2.cut" "$2"'}
+
+
+def _tar_stub(path, rc, cut="", only="*"):
+    """실제 tar 로 묶은 뒤 이름이 only 에 맞는 묶음을 cut 으로 자르고 rc 로 끝난다. 읽기는 그대로 넘긴다."""
+    real = shutil.which("tar")
+    _exe(path, f'#!/bin/sh\ncase "$1" in -t*) exec "{real}" "$@" ;; esac\n"{real}" "$@" || exit 9\n'
+               f'case "$2" in {only}) {cut or ":"}; exit {rc} ;; esac\n')
+
+
+@pytest.mark.parametrize("cut", CUTS)
+def test_dump_fails_when_the_archive_was_cut_short(shipped, cut):
+    """보드의 BusyBox tar 는 두 경우 모두 1 로 끝난다. 잘린 묶음을 성공으로 알리면 안 된다."""
+    _write(shipped.base / "big.log", bytes(BIG))
+    _tar_stub(shipped.tmp / "bin/tar", 1, CUTS[cut])
+
+    cp = shipped.run("log", "dump")
+
+    assert cp.returncode == 1
+    assert "Compressed" not in cp.stdout
+    assert "tar failed (rc=1)" in cp.stderr
+    assert list(shipped.out.iterdir()) == []
+
+
+def test_dump_accepts_a_complete_archive_with_a_warning(shipped):
+    """GNU tar 는 읽는 중에 로그가 바뀌면 1 로 끝나지만 묶음은 온전하다."""
+    _tar_stub(shipped.tmp / "bin/tar", 1)
+
+    cp = shipped.run("log", "dump")
+
+    assert cp.returncode == 0, cp.stderr
+    assert (shipped.out / f"cantops_log_{STAMP}.tar.gz").exists()
+
+
+# --- backup.sh ---------------------------------------------------------------
+
+
+class Backup:
+    """backup.sh 사본. 백업 대상 네 경로를 임시 트리로 옮긴다."""
+
+    def __init__(self, tmp_path):
+        self.root = tmp_path / "root"
+        for rel in ("var/log/cantops/journald/20261108/journal.log", "var/log/cantops/logger.log",
+                    "usr/local/a", "opt/wlan/b", "etc/c"):
+            _write(self.root / rel, rel)
+        self.dir = self.root / "var/log/cantops/backup"
+        source = (SCRIPTS / "backup.sh").read_text()
+        for path in ("/var/log/cantops", "/usr/local", "/opt/wlan", "/etc"):
+            assert path in source
+            source = re.sub(rf"(?<![\w.]){re.escape(path)}(?=[\s/}}])", f"{self.root}{path}", source)
+        self.script = tmp_path / "backup.sh"
+        self.script.write_text(source)
+        self.bin = tmp_path / "bin"
+        self.bin.mkdir()
+        _exe(self.bin / "logger", "#!/bin/sh\nexit 0\n")
+
+    def run(self):
+        return subprocess.run(["bash", str(self.script), str(self.dir)], text=True, capture_output=True, timeout=30,
+                              env=os.environ | {"PATH": f"{self.bin}:{os.environ['PATH']}"})
+
+    def members(self, name):
+        with tarfile.open(self.dir / name) as tar:
+            return [m.name for m in tar.getmembers() if m.isfile()]
+
+
+ARCHIVES = {"logs.tar.gz", "journald.tar.gz", "local.tar.gz", "wlan.tar.gz", "etc.tar.gz"}
+
+
+@pytest.fixture
+def backup(tmp_path):
+    return Backup(tmp_path)
+
+
+def test_backup_writes_every_archive_and_never_nests_older_backups(backup):
+    for _ in range(2):  # 두 번째에는 앞서 만든 백업이 폴더에 있다
+        cp = backup.run()
+        assert cp.returncode == 0, cp.stderr
+        assert cp.stdout.splitlines()[-1] == "complete"
+    assert {p.name for p in backup.dir.iterdir()} == ARCHIVES
+    names = backup.members("logs.tar.gz")
+    assert any(n.endswith("cantops/logger.log") for n in names)
+    assert not [n for n in names if "/cantops/backup/" in n]
+
+
+def test_backup_excludes_itself_in_the_form_busybox_tar_matches(backup):
+    """BusyBox tar 는 앞의 / 를 뗀 이름과 패턴을 비교한다(1.36.1 archival/tar.c writeFileToTarball)."""
+    _exe(backup.bin / "tar", f'#!/bin/sh\necho "$*" >> "{backup.root}/tar.calls"\n'
+                             f'exec "{shutil.which("tar")}" "$@"\n')
+    assert backup.run().returncode == 0
+    excludes = re.findall(r"--exclude=(\S+)", (backup.root / "tar.calls").read_text())
+    assert excludes == [str(backup.dir).lstrip("/")]
+
+
+@pytest.mark.parametrize("rc,cut", [(1, "disk-full"), (1, "short-read"), (2, "disk-full")])
+def test_backup_reports_the_archive_that_failed_and_still_makes_the_others(backup, rc, cut):
+    _write(backup.root / "usr/local/a", bytes(BIG))
+    _tar_stub(backup.bin / "tar", rc, CUTS[cut], "*/local.tar.gz")
+    cp = backup.run()
+    assert cp.returncode == 1
+    assert "complete" not in cp.stdout.splitlines()
+    assert cp.stderr.splitlines()[-1] == "Error: backup failed: local.tar.gz"
+    assert any(n.endswith("etc/c") for n in backup.members("etc.tar.gz"))
+
+
+def test_backup_accepts_a_complete_archive_with_a_warning(backup):
+    _tar_stub(backup.bin / "tar", 1)
+    cp = backup.run()
+    assert cp.returncode == 0, cp.stderr
+    assert {p.name for p in backup.dir.iterdir()} == ARCHIVES
+
+
+def test_backup_without_a_usable_directory_fails(backup):
+    backup.dir.write_text("not a directory")
+    cp = backup.run()
+    assert cp.returncode == 1
+    assert "complete" not in cp.stdout
+
+
+def test_backup_without_journald_snapshots_is_complete(backup):
+    shutil.rmtree(backup.root / "var/log/cantops/journald")
+    cp = backup.run()
+    assert cp.returncode == 0, cp.stderr
+    assert {p.name for p in backup.dir.iterdir()} == ARCHIVES - {"journald.tar.gz"}
 
 
 def _today_members(tree):

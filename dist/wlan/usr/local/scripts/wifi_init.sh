@@ -236,12 +236,16 @@ _BUS="$BUS_TYPE"
         [ "${_MFG:-0}" == "1" ] && _FW="cts/sd9098_wlan.bin" || _FW="cts/sd9098_wlan_v1.bin"
     fi
 
-    # 현재 fw_name과 다르면 갱신
+    # 현재 fw_name과 다르면 갱신. 파일이나 블록이 없으면 빈 값으로 둔다(파일은 아래 backup_file.sh 가 복구한다).
     _BLK="SD9098"
-    _CUR_FW=$(grep -A20 "^${_BLK}_0 " "$_MOD_FILE" 2>/dev/null | grep -m1 'fw_name=' | sed 's/.*fw_name=//' | tr -d ' ')
+    _CUR_FW=$(grep -A20 "^${_BLK}_0 " "$_MOD_FILE" 2>/dev/null | grep -m1 'fw_name=' | sed 's/.*fw_name=//' | tr -d ' ') || _CUR_FW=""
     if [ "${_CUR_FW:-}" != "$_FW" ]; then
-        python3 /usr/local/logger/wifi_config.py 2 fw_name "$_FW"
-        logger -p local0.info "[$tag:$LINENO] fw_name auto-update: $_CUR_FW -> $_FW (BUS=$_BUS, BT=$_BT, MFG=${_MFG:-0})"
+        # 기록에 실패해도 부팅을 계속한다(set -e 라 조건문으로 받는다).
+        if python3 /usr/local/logger/wifi_config.py 2 fw_name "$_FW"; then
+            logger -p local0.info "[$tag:$LINENO] fw_name auto-update: $_CUR_FW -> $_FW (BUS=$_BUS, BT=$_BT, MFG=${_MFG:-0})"
+        else
+            logger -p local0.err "[$tag:$LINENO] fw_name auto-update not fully written: $_CUR_FW -> $_FW (BUS=$_BUS, BT=$_BT, MFG=${_MFG:-0})"
+        fi
     fi
 fi
 

@@ -106,3 +106,28 @@ def test_unsupported_forms_are_rejected_without_touching_the_network(wifi, args,
     assert res.returncode == 1
     assert changes == []
     assert message in res.stderr
+
+
+@pytest.mark.parametrize("sel,iface", [("0", "mlan0"), ("1", "mlan1"), ("2", "eth0")])
+def test_ip_apply_typo_points_to_the_command_that_only_applies_saved_changes(tmp_path, sel, iface):
+    """`wifi 0 ip apply` 는 주소 자리로 들어간다. 안내가 networkd 전체 재시작을 권하면 안 된다."""
+    network = tmp_path / "network"
+    network.mkdir()
+    saved = network / f"30-{iface}.network"
+    saved.write_text(f"[Match]\nName={iface}\n\n[Network]\nAddress=192.0.2.10/24\n")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for path in WIFI_SH.parent.glob("*.sh"):
+        (scripts / path.name).symlink_to(path)
+    copy = scripts / "wifi.sh"
+    copy.unlink()
+    copy.write_text(WIFI_SH.read_text().replace("/etc/systemd/network", str(network)))
+    before = saved.read_text()
+
+    res = subprocess.run(["bash", str(copy), sel, "ip", "apply"], cwd=tmp_path, capture_output=True, text=True,
+                         timeout=30, env=dict(os.environ, WIFI_RUN_DIR=str(tmp_path / "run")))
+
+    assert res.returncode == 1
+    assert f"wifi {iface} net apply" in res.stderr
+    assert "wifi ip apply" not in res.stderr
+    assert saved.read_text() == before
