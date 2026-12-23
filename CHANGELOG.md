@@ -31,6 +31,12 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 이 오타에 폐기 예정인 `wifi ip apply`(모든 인터페이스가 잠시 끊긴다)를 권했다. 이제 `wifi <iface> net apply` 를 권한다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_net_cli.py`.
 
+- **i.MX93 드라이버를 wlan-driver-v2 305ade55 로 올려, 짧은 수신 프레임에서 프레임 뒤의 메모리를 읽지 않게 한다**(#623, wlan-driver-v2 #173, PR #174, SemVer patch)
+  - 패키지 드라이버 고정이 0786970 에서 305ade55 로 바뀐다. 그 사이에 바뀐 드라이버 소스는 `mlan/mlan_11n_aggr.c`·`mlan/mlan_sta_rx.c`·`mlan/mlan_uap_txrx.c`·`mlinux/moal_shim.c` 네 개다(mlan srcversion F3A7EA3B… → D3C47F52…, moal CA5924B4… → F76562E2…). `mlanutl_imx93` 과 펌웨어는 그대로다.
+  - 이전 드라이버는 페이로드가 8바이트보다 짧은 프레임에서도 SNAP 헤더를 비교하고 8바이트를 떼어 냈다. 프레임 뒤의 메모리 값에 따라 위로 올라가는 프레임의 타입과 길이가 달라졌다. 이제 짧은 프레임은 언제나 원래 길이 그대로 올라간다. 길이 필드가 실제보다 큰 A-MSDU 조각은 버린다.
+  - 2026-12-23 랩 보드(5 GHz 20 MHz)에서 두 드라이버의 A-MSDU 하향 수신을 비교했다. UDP 세 부하의 처리량 차이는 -0.1~+0.1%였다. 작은 조각 TCP(전후 32회씩)는 +2.2%였지만 흔들림이 커서 10% 안쪽의 차이는 가리지 못했다.
+  - 현장에서 이 결함으로 생긴 문제가 확인된 적은 없고, 짧은 프레임을 실제 무선으로 보내는 재현도 하지 않았다.
+
 ## 0.8.18 (2026-12-23)
 
 > SemVer **patch** — 0.8.17 이후 변경 5건(#614·#616·#618·#619). i.MX93 드라이버를 wlan-driver-v2 0786970 으로 올려 스캔이 운용 채널을 건너뛰어도 survey `[in use]` 행이 남고, SDIO·Wi-Fi 브링업 상태를 판정하는 `diag-9098-sdio.sh` 가 들어간다. `wifi <iface> mon` 은 띄어 쓴 옵션 값을 받고, `wifi net apply`·`net status` 의 인터페이스는 `wifi` 바로 다음에 쓴다. 설정 키·기본값은 0.8.17 과 같다.
