@@ -62,6 +62,7 @@ class Board:
             "logger": '#!/bin/bash\necho "$*" >> "$T/log"\n',
             "mlanutl": '#!/bin/bash\necho "mlanutl $*" >> "$T/calls"\n[ -e "$T/on_mlanutl" ] && . "$T/on_mlanutl"\nexit 0\n',
             "sleep": '#!/bin/bash\necho "sleep $*" >> "$T/sleeps"\n[ -e "$T/on_sleep" ] && . "$T/on_sleep"\nexit 0\n',
+            "mv": '#!/bin/bash\n[ -e "$T/on_mv" ] && . "$T/on_mv"\nexec /bin/mv "$@"\n',
             "wpa_cli": "#!/bin/bash\nexit 1\n",
             "iw": "#!/bin/bash\nexit 1\n",
         }.items():
@@ -119,7 +120,7 @@ class Board:
     def booted(self, *ifaces):
         """wifi_init 이 설정을 다 넣은 상태."""
         for iface in ifaces or ("mlan0",):
-            self.lib(f"wlan_netdev_mark_ready {iface}")
+            self.lib(f'wlan_netdev_mark_ready {iface} "$(wlan_netdev_ifindex {iface})" {self.linkdown(iface)}')
 
     def lines(self, name):
         path = self.t / name
@@ -270,6 +271,17 @@ def test_settings_do_not_bring_back_a_marker_that_wifi_init_removed(board):
     assert not (board.t / "run/netdev_ready_mlan0").exists()
 
 
+def test_a_marker_removed_at_the_last_moment_stays_removed(board):
+    """과열 차단·wifi_init 은 표식을 지워 복구를 막는다. 끝났다고 적는 바로 그 순간에 지워도 되살아나면 안 된다."""
+    board.booted()
+    board.ifindex("mlan0", 5)
+    (board.t / "on_mv").write_text(
+        'case "$*" in *netdev_*) echo x >> "$T/raced"; rm -f "$T/run/netdev_ready_mlan0" ;; esac\n')
+    assert board.run("settings", "mlan0").returncode == 0
+    assert board.lines("calls") and board.lines("raced") == ["x"]
+    assert not (board.t / "run/netdev_ready_mlan0").exists()
+
+
 # ── 유닛: 돌던 것만 ───────────────────────────────────────────────────────
 
 def test_record_keeps_only_units_that_were_running(board):
@@ -290,6 +302,7 @@ def test_nothing_is_recorded_unless_boot_setup_is_complete(board):
     board.states(**{u: "active" for u in LOGGERS})
     assert board.run("record", "mlan0").returncode == 0
     assert not (board.t / "run/netdev_units_mlan0").exists()
+    assert board.lines("queries") == [], "wifi_init 이 도는 동안에는 systemd 에 묻지도 않는다"
 
 
 def test_second_removal_keeps_units_not_started_yet(board):
@@ -308,9 +321,29 @@ def test_boot_setup_forgets_an_unfinished_record(board):
     board.bound(LOGGERS)
     board.states(**{u: "active" for u in LOGGERS})
     board.run("record", "mlan0")
-    assert board.record
+    board.ifindex("mlan0", 5)
+    board.run("settings", "mlan0")
+    assert board.record and board.lines("run/netdev_applied_mlan0") == ["5"]
     board.lib("wlan_netdev_forget")
     assert list((board.t / "run").glob("netdev_*mlan*")) == []
+
+
+def test_a_record_in_progress_does_not_outlive_the_marker(board):
+    """적는 사이에 과열 차단이나 wifi_init 이 표식과 기록을 지웠으면, 늦게 쓴 기록도 남기지 않는다."""
+    board.booted()
+    board.bound(LOGGERS)
+    board.states(**{u: "active" for u in LOGGERS})
+    (board.t / "on_mv").write_text('rm -f "$T/run/netdev_ready_mlan0" "$T/run/netdev_units_mlan0"\n')
+    assert board.run("record", "mlan0").returncode == 0
+    assert not (board.t / "run/netdev_units_mlan0").exists()
+
+
+def test_units_stay_stopped_without_the_marker(board):
+    """과열 차단은 표식을 지운다. 그때 기록이 남아 있어도 켜지 않고, 다음 복구로도 넘기지 않는다."""
+    (board.t / "run/netdev_units_mlan0").write_text(f"{LOGGERS[0]}\n{BRIDGE}\n")
+    assert board.run("units", "mlan0").returncode == 0
+    assert board.lines("calls") == []
+    assert not (board.t / "run/netdev_units_mlan0").exists()
 
 
 def test_only_recorded_units_are_started(board):
@@ -456,15 +489,61 @@ def test_boot_setup_clears_state_first_and_marks_ready_before_connecting():
     assert marks and all(last_setting < m < connect for m in marks)
 
 
+def _boot_code(first, last):
+    """wifi_init.sh 에서 first 로 시작하는 줄부터 last 로 시작하는 줄 앞까지."""
+    lines = WIFI_INIT.read_text(encoding="utf-8").splitlines()
+    begin = [i for i, l in enumerate(lines) if l.strip().startswith(first)]
+    end = [i for i, l in enumerate(lines) if l.strip().startswith(last)]
+    assert len(begin) == 1 and end and end[-1] > begin[0], (first, begin, last, end)
+    return "\n".join(lines[begin[0]:next(i for i in end if i > begin[0])])
+
+
+def _boot(board, during, *, peer_route=False):
+    """wifi_init.sh 의 표식 관련 부분을 순서대로 실행한다. during 은 네트워크 설정을 넣은 뒤, 표식 전에 일어난 일."""
+    for name, body in {
+        "ip": "#!/bin/bash\nexit 0\n",
+        "sysctl": '#!/bin/bash\nIFS=. read -r _ _ _ iface key <<< "${2%%=*}"\n'
+                  '[ -e "$T/ipv4/$iface/$key" ] && echo "${2#*=}" > "$T/ipv4/$iface/$key"\nexit 0\n',
+    }.items():
+        (board.t / "bin" / name).write_text(body)
+        (board.t / "bin" / name).chmod(0o755)
+    (board.t / "net/eth0").mkdir()
+    network = _boot_code("_safe_sysctl() {", "# === eth0 대표주소")
+    network = network.replace("/sys/class/net", f"{board.t}/net").replace("/etc/systemd/network", str(board.t))
+    board.lib("\n".join([
+        "MLAN0_ENABLED=true MLAN1_ENABLED=true", _boot_code("MLAN0_SETUP_IFINDEX=", "apply_iface_"),
+        f"_peer_route_enabled={str(peer_route).lower()}", network, during,
+        _boot_code('if [ "$MLAN0_ENABLED" = "true" ]; then wlan_netdev_mark_ready', "# supplicant 데몬 게이트")]))
+
+
 def test_boot_marks_the_device_that_received_the_settings(board):
     """설정을 넣는 도중에 장치가 바뀌면 새 장치는 설정을 받지 못했다. 처음 본 ifindex 로 표식을 남겨야 다시 넣는다."""
     code = [l.strip() for l in WIFI_INIT.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("#")]
     seen = [i for i, l in enumerate(code) if "=$(wlan_netdev_ifindex mlan" in l]
-    first_setting = next(i for i, l in enumerate(code) if l.startswith("apply_iface_"))
-    marks = [l for l in code if "wlan_netdev_mark_ready" in l]
-    assert len(seen) == 2 and max(seen) < first_setting and len(marks) == 2
-    board.lib("\n".join(["MLAN0_ENABLED=true MLAN1_ENABLED=true", *(code[i] for i in seen),
-                         f"echo 9 > {board.t}/net/mlan0/ifindex", *marks]))
+    assert len(seen) == 2 and max(seen) < next(i for i, l in enumerate(code) if l.startswith("apply_iface_"))
+    _boot(board, f"echo 9 > {board.t}/net/mlan0/ifindex")
     assert board.lines("run/netdev_ready_mlan0") == ["3 0"]
     assert board.run("settings", "mlan0").returncode == 0
     assert board.lines("calls"), "바뀐 장치에 설정을 넣지 않았다"
+
+
+@pytest.mark.parametrize("peer_route,fallback,address,want", [
+    (True, False, "192.0.2.10/24", ("1", "1")),
+    (False, True, "192.0.2.10/24", ("1", "0")),
+    (True, True, "192.0.2.10/24", ("1", "1")),
+    (False, False, "192.0.2.10/24", ("0", "0")),
+    (False, True, "not-an-address", ("0", "0")),  # 주소가 없으면 부팅도 넣지 않는다
+])
+def test_linkdown_policy_survives_a_device_change_during_boot(board, peer_route, fallback, address, want):
+    """새 장치의 커널 값은 0 이다. 표식에는 지금 장치의 값이 아니라 부팅이 넣은 값을 남겨야 한다."""
+    board.conf["wbridge"]["eth_fallback"]["enabled"] = fallback
+    board.save()
+    (board.t / "20-mlan0.network").write_text(f"[Network]\nAddress={address}\n")
+    nodes = {i: board.t / "ipv4" / i / "ignore_routes_with_linkdown" for i in ("mlan0", "mlan1")}
+    _boot(board, "\n".join([f'echo "$(cat {n})" >> {board.t}/applied' for n in nodes.values()] +
+                           [f"echo 0 > {n}; echo 9 > {board.t}/net/{i}/ifindex" for i, n in nodes.items()]),
+          peer_route=peer_route)
+    assert tuple(board.lines("applied")) == want, "부팅이 넣는 값부터 다르다"
+    for iface in nodes:
+        assert board.run("settings", iface).returncode == 0
+    assert (board.linkdown("mlan0"), board.linkdown("mlan1")) == want

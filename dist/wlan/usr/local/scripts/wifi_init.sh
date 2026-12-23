@@ -1080,6 +1080,9 @@ rm -f /run/wifi/mac-contract-blocked || exit 78
 # 여기부터 넣는 설정은 지금 장치에 들어간다. 도중에 장치가 바뀌면 아래 표식의 ifindex 가 달라 다시 넣는다(#622).
 MLAN0_SETUP_IFINDEX=$(wlan_netdev_ifindex mlan0)
 MLAN1_SETUP_IFINDEX=$(wlan_netdev_ifindex mlan1)
+# 아래 peer_route·eth_fallback 이 넣는 ignore_routes_with_linkdown. 장치와 함께 사라지는 값이라 표식에 남긴다.
+MLAN0_SETUP_LINKDOWN=0
+MLAN1_SETUP_LINKDOWN=0
 apply_iface_txpwrlimit "mlan0" "$MLAN0_ENABLED"
 apply_iface_txpwrlimit "mlan1" "$MLAN1_ENABLED"
 
@@ -1158,6 +1161,8 @@ if command -v systemctl >/dev/null 2>&1; then
     }
 
     if [ "$_peer_route_enabled" = "true" ]; then
+        MLAN0_SETUP_LINKDOWN=1
+        MLAN1_SETUP_LINKDOWN=1
         # === ENABLED: eth0 ↔ mlan0 IP/라우팅 동기화 (옵션 X) ===
         # 20-mlan0.network의 mlan0 Address를 기준으로 다음을 모두 동적 부여 (정적 부여 시
         # enabled=false에서 부여 후 제거 패턴이 발생하므로 의도적으로 wifi_init.sh가 일원 관리):
@@ -1303,11 +1308,13 @@ if command -v systemctl >/dev/null 2>&1; then
                     # S1 병용 대응: 철회가 없는 구성에서도 linkdown 라우트 제외로 절체 성립
                     _safe_sysctl net.ipv4.conf.mlan0.ignore_routes_with_linkdown=1
                     logger -p local0.info "[$tag:$LINENO] eth_fallback=on: ${_m_ip}/32 + $_m_net metric 200 + mlan0 linkdown-skip -> eth0"
+                    exit 0
                 else
                     logger -p local0.warn "[$tag:$LINENO] eth_fallback skipped: invalid mlan0 Address ($_m_addr)"
                 fi
             fi
-        ) || true
+            exit 1
+        ) && MLAN0_SETUP_LINKDOWN=1 || true
     else
         # 잔재 정리: 이전 부팅의 fallback route(metric 200 한정)만 제거 —
         # peer_route 산출물(/32·host route)은 건드리지 않는다.
@@ -1409,8 +1416,8 @@ if command -v systemctl >/dev/null 2>&1; then
     wifi_fw_mcs_cold_success
 
     # 연결 전 설정을 다 넣었다. 이 뒤에 장치가 다시 생기면 wlan_netdev_restore.sh 가 되돌린다(#622).
-    if [ "$MLAN0_ENABLED" = "true" ]; then wlan_netdev_mark_ready mlan0 "$MLAN0_SETUP_IFINDEX" || true; fi
-    if [ "$MLAN1_ENABLED" = "true" ]; then wlan_netdev_mark_ready mlan1 "$MLAN1_SETUP_IFINDEX" || true; fi
+    if [ "$MLAN0_ENABLED" = "true" ]; then wlan_netdev_mark_ready mlan0 "$MLAN0_SETUP_IFINDEX" "$MLAN0_SETUP_LINKDOWN" || true; fi
+    if [ "$MLAN1_ENABLED" = "true" ]; then wlan_netdev_mark_ready mlan1 "$MLAN1_SETUP_IFINDEX" "$MLAN1_SETUP_LINKDOWN" || true; fi
 
     # supplicant 데몬 게이트 — .<iface>.enabled(인터페이스 전체)와
     # .<iface>.wpa_supplicant.enabled(데몬 개별, 기본 true)가 모두 참일 때만 직접 start한다.

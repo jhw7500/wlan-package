@@ -7,10 +7,10 @@
 #   settings  wpa_supplicant@ 의 ExecStartPre: 장치가 바뀌었으면 연결 전에 부팅 때의 설정을 다시 넣는다.
 #   units     wlan_netdev_restore@.service: 적어 둔 유닛만 시작한다. 끈 유닛과 멈춘 유닛은 켜지 않는다.
 #
-# wifi_init 이 설정을 다 넣은 표식이 있을 때만 움직인다. 첫 부팅, wifi_init 재시작, 제조 모드에서는 표식이
-# 없거나 ifindex 가 같아 아무 일도 하지 않는다. 복구에 실패하면 wlan_fw_watch.sh 가 wifi_init 을 다시
-# 시작하고, 그때 기록을 버린다. 브리지가 꺼져 있던 장치의 송신 큐 길이와 rps_cpus 는 브리지가 시작할 때
-# 넣는 값이라 여기서 되돌리지 않는다.
+# wifi_init 이 설정을 다 넣은 표식이 있을 때만 움직이고, 표식을 만들거나 고치지 않는다. 첫 부팅, wifi_init
+# 재시작, 제조 모드에서는 표식이 없거나 ifindex 가 같아 아무 일도 하지 않는다. 복구에 실패하면
+# wlan_fw_watch.sh 가 wifi_init 을 다시 시작하고, 그때 기록을 버린다. 브리지가 꺼져 있던 장치의 송신 큐
+# 길이와 rps_cpus 는 브리지가 시작할 때 넣는 값이라 여기서 되돌리지 않는다.
 set -uo pipefail
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -40,6 +40,7 @@ _log() {
 # shellcheck source=./wifi_radio_setup_lib.sh
 . "$SCRIPT_DIR/wifi_radio_setup_lib.sh" || exit 1
 ready=$(wlan_netdev_ready_path "$iface")
+applied=$(wlan_netdev_applied_path "$iface")
 record=$(wlan_netdev_units_path "$iface")
 
 record_units() {
@@ -62,6 +63,11 @@ record_units() {
         _log err "cannot record running units: ${running[*]}"
         return 1
     fi
+    # 적는 사이에 wifi_init 이 다시 시작했거나 과열 차단이 걸렸으면 표식이 없다. 늦게 쓴 기록을 남기지 않는다.
+    if [ ! -s "$ready" ]; then
+        rm -f -- "$record"
+        return 0
+    fi
     _log info "device removed; units to start again: ${running[*]}"
 }
 
@@ -69,7 +75,7 @@ settings_needed() {
     local index
     [ -s "$ready" ] || return 1
     index=$(wlan_netdev_ifindex "$iface")
-    [ -n "$index" ] && [ "$(cut -d' ' -f1 "$ready")" != "$index" ]
+    [ -n "$index" ] && [ "$(cut -d' ' -f1 "$ready")" != "$index" ] && [ "$(cat "$applied" 2>/dev/null)" != "$index" ]
 }
 
 apply_settings() {
@@ -106,17 +112,17 @@ apply_settings() {
             _log warn "cannot restore ignore_routes_with_linkdown"
     fi
     apply_iface_radio_defaults "$iface" true || _log err "radio settings not fully applied"
-    # 그사이 wifi_init 이 다시 시작했으면 표식이 없다. 그때는 wifi_init 이 처음부터 넣는다.
-    [ ! -s "$ready" ] || wlan_netdev_mark_ready "$iface" "$index" "$linkdown"
+    # 그사이 지워졌을 수 있는 표식은 건드리지 않는다. ifindex 는 다시 쓰이지 않아 이 파일은 남아도 해가 없다.
+    printf '%s\n' "$index" > "$applied.tmp" && mv -f -- "$applied.tmp" "$applied"
 }
 
 start_units() {
     local units=() states=() failed=() index i
     [ -s "$record" ] || return 0
-    # 그사이 wifi_init 을 멈췄으면 딸린 유닛도 멈춘 것이 맞다.
-    if [ "$("$SYSTEMCTL" is-active wifi_init.service 2>/dev/null)" != active ]; then
+    # 그사이 wifi_init 을 멈췄으면 딸린 유닛도 멈춘 것이 맞다. 표식이 없으면 과열 차단이 걸린 것이다.
+    if [ ! -s "$ready" ] || [ "$("$SYSTEMCTL" is-active wifi_init.service 2>/dev/null)" != active ]; then
         rm -f -- "$record"
-        _log info "wifi_init is not active; leaving units stopped"
+        _log info "wifi_init is not active or wifi was shut down; leaving units stopped"
         return 0
     fi
     mapfile -t units < "$record"
