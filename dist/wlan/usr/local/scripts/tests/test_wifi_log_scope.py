@@ -379,6 +379,37 @@ def test_dump_and_dump_all_archive_everything_but_the_config_backups(shipped, ar
     assert members == expected
 
 
+@pytest.mark.parametrize("inside", [False, True], ids=["elsewhere", "in-log-dir"])
+def test_dump_leaves_out_earlier_dumps(shipped, inside):
+    """0.8.18 까지의 묶음에는 backup/etc.tar.gz 가 들어 있을 수 있다. 로그 폴더에 남아 있어도 새 묶음에 담지 않는다."""
+    earlier = ["cantops_log_20261101_000000.tar.gz", "err/cantops_log_20261102_000000.tar.gz"]
+    for rel in earlier:
+        _write(shipped.base / rel, b"old dump")
+    _write(shipped.base / "cantops_log_note.txt", "not an archive\n")
+    expected = {f"cantops/{rel}" for rel in _snapshot(shipped.base)
+                if not rel.startswith("backup/") and rel not in earlier}
+    if inside:
+        shipped.out = shipped.base
+
+    cp = shipped.run("log", "dump")
+
+    assert cp.returncode == 0, cp.stderr
+    assert "Skipped earlier dumps" in cp.stdout
+    with tarfile.open(shipped.out / f"cantops_log_{STAMP}.tar.gz") as tar:
+        members = {m.name for m in tar.getmembers() if m.isfile()}
+    assert members == expected
+    assert all((shipped.base / rel).exists() for rel in earlier)
+
+
+def test_dump_does_not_count_itself_as_an_earlier_dump(shipped):
+    shipped.out = shipped.base
+
+    cp = shipped.run("log", "dump")
+
+    assert cp.returncode == 0, cp.stderr
+    assert "earlier dumps" not in cp.stdout
+
+
 # 디스크가 차면 압축이 잘리고, 읽는 중에 파일이 줄면 압축은 정상으로 닫히고 안의 tar 만 그 파일 중간에서 끝난다.
 # 묶음의 절반이 큰 파일 안에 오도록 BIG 을 함께 묶는다.
 BIG = 1 << 20

@@ -264,7 +264,7 @@ as `unknown` rather than `0`.
 ### Log Dump and Cleanup
 
 ```bash
-wifi log dump [all|today]    # all (default): /var/log/cantops except backup/; today: only today's records
+wifi log dump [all|today]    # all (default): /var/log/cantops except backup/ and earlier dumps; today: only today's records
 wifi log clear [today|all]   # today (default): empty the target logs; all: also delete rotated copies
 wifi log reset               # clear all + delete dated journald snapshots and err/ files
 ```

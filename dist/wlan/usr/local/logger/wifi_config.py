@@ -1,10 +1,30 @@
 import sys
 import json
 import logging
+import os
+import stat
+import tempfile
 from sUTILS import Logger, _EXTRA_
 
 IFACE = "mlan0"
 WIFI_INIT_CONF_JSON = "/usr/local/etc/wifi_init_conf.json"
+
+def replace_file(path, lines):
+    """옆에 만든 임시 파일에 다 쓴 뒤 바꿔 넣는다. 쓰다가 실패하면 원래 파일이 그대로 남는다."""
+    path = os.path.realpath(path)
+    old = os.stat(path)
+    fd, tmp = tempfile.mkstemp(prefix=".wifi_config.", suffix=".tmp", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.writelines(lines)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chown(tmp, old.st_uid, old.st_gid)
+        os.chmod(tmp, stat.S_IMODE(old.st_mode))
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 def insert_config(conf_path, conf, val, target_block="SD9098_0"):
     """블록에 값을 기록하면 True, 블록이 없거나 기록하지 못하면 False."""
@@ -46,8 +66,7 @@ def insert_config(conf_path, conf, val, target_block="SD9098_0"):
         if not inserted:
             raise ValueError(f"block {target_block} not found in {conf_path}")
 
-        with open(conf_path, "w") as f:
-            f.writelines(updated_lines)
+        replace_file(conf_path, updated_lines)
 
         #print(f"[INFO] {conf}={val} successfully written into block {target_block}.")
         logger.message("info", f"[{IFACE}] {conf}={val} successfully written into block {target_block}", _EXTRA_())

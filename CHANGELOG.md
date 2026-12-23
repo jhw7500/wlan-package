@@ -6,13 +6,14 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 ## Unreleased
 
 - **`wifi log dump` 에서 설정 백업을 빼고, 깨진 묶음을 성공으로 알리지 않는다**(SemVer patch)
-  - `wifi backup` 은 `/etc`·`/usr/local` 전체를 `/var/log/cantops/backup` 에 묶어 두는데, `wifi log dump` 가 이 폴더까지 담아 무선 비밀번호가 로그와 함께 나갈 수 있었다. 이제 `backup/` 을 빼고, 폴더가 있으면 뺐다고 알린다. `wifi log dump today` 는 원래 담지 않았다.
+  - `wifi backup` 은 `/etc`·`/usr/local` 전체를 `/var/log/cantops/backup` 에 묶어 두는데, `wifi log dump` 가 이 폴더까지 담아 무선 비밀번호가 로그와 함께 나갈 수 있었다. 이제 `backup/` 을 빼고, 폴더가 있으면 뺐다고 알린다. 로그 폴더에 남아 있는 예전 묶음(`cantops_log_*.tar.gz`)도 그 안에 설정 백업이 있을 수 있어 담지 않는다. 파일은 그대로 두고, 있으면 뺐다고 알린다. `wifi log dump today` 는 원래 담지 않았다.
   - 제품 이미지의 tar 는 BusyBox 1.36.1 이고 디스크가 차서 쓰다 말아도 종료 코드가 1 이다. `wifi log dump` 는 1 을 경고로 보고 잘린 묶음을 성공으로 알렸다. 묶는 중에 로그가 줄어 중간에 그만둔 때도 같다. 이제 1 이면 묶음을 끝까지 읽어 보고, 잘렸으면 지우고 종료 코드 1 로 끝난다.
   - `wifi backup` 은 결과와 관계없이 성공으로 끝났다. 이제 실패한 묶음의 이름을 알리고 종료 코드 1 로 끝난다. 자기 폴더를 빼는 패턴이 BusyBox tar 에서는 맞지 않아 이전 백업이 새 백업 안에 쌓이던 것도 고친다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_log_scope.py`. 같은 버전의 BusyBox 를 PC 에서 빌드해 고치기 전과 후도 비교했다. 보드에서는 아직 확인하지 않았다.
 
 - **`wifi <iface> config`·`wifi [iface] mfg` 가 설정 파일에 쓰지 못하면 실패로 끝난다**(SemVer patch)
   - 쓰기 전에 성공을 알렸고, 드라이버 설정 파일(`wifi_mod_para.conf`)을 읽거나 쓰지 못해도, 대상 블록이 없어도 종료 코드가 0 이었다. 이제 쓴 뒤에 알리고, 실패하면 표준 오류에 이유를 내고 종료 코드 1 로 끝난다. 성공했을 때의 출력은 그대로다.
+  - 디스크가 차서 쓰지 못하면 설정 파일이 비워지던 것도 고친다. 옆에 새 파일을 다 쓴 뒤 바꿔 넣으므로 실패하면 원래 내용이 남는다.
   - `mfg` 는 값 두 개를 차례로 쓴다. 중간에 실패하면 일부가 바뀌었을 수 있다고 알린다.
   - 부팅 때 펌웨어 이름을 맞추는 `wifi_init.sh` 도 같은 도구를 쓴다. 기록하지 못하면 오류를 남기고 부팅을 계속한다. 예전에는 실패해도 바꿨다고 남겼다. 이 파일이 없거나 비었거나 `SD9098_0` 블록이 없으면 파일을 복구하는 단계에 가기 전에 부팅 스크립트가 끝나던 것도 고친다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_config_result.py`.

@@ -139,6 +139,35 @@ def test_mfg_fails_when_only_the_firmware_name_cannot_be_written(board, args):
     assert "mfg_mode=1" in board.block("SD9098_0")  # 일부는 바뀌었으므로 안내도 그렇게 말해야 한다
 
 
+@pytest.mark.parametrize("args", COMMANDS, ids=" ".join)
+def test_a_full_disk_leaves_the_file_as_it_was(board, args):
+    """쓰다가 실패해도 원래 파일이 남아야 한다. 비워지면 드라이버 설정이 사라진다."""
+    before = board.conf.read_bytes()
+    wrapper = board.tmp / "bin/python3"
+    exe(wrapper, wrapper.read_text().replace("#!/bin/sh\n", "#!/bin/sh\nulimit -f 0\n", 1))
+
+    res = board.wifi(*args)
+
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert res.stdout == ""
+    assert "File too large" in res.stderr  # 쓰기 단계에서 실패했다는 확인
+    assert board.conf.read_bytes() == before
+    assert [p.name for p in board.conf.parent.iterdir()] == [board.conf.name]
+
+
+def test_a_written_file_keeps_its_mode_and_symlink(board):
+    real = board.tmp / "real.conf"
+    board.conf.rename(real)
+    real.chmod(0o640)
+    board.conf.symlink_to(real)
+
+    res = board.wifi("0", "config", "drvdbg", "0x7")
+
+    assert res.returncode == 0, res.stderr
+    assert board.conf.is_symlink() and "drvdbg=0x7" in real.read_text()
+    assert real.stat().st_mode & 0o7777 == 0o640
+
+
 def test_wifi_config_rejects_an_unknown_interface(board):
     before = board.conf.read_text()
     res = board.run([sys.executable, str(board.wifi_config), "wlan9", "drvdbg", "1"])

@@ -2763,7 +2763,7 @@ usage() {
     echo "       wifi ant {0|1|internal|external} : runtime"
     echo "       wifi set {fem|azure} : apply preset configuration profile"
     echo "       wifi stand {n|ac|ax|4|5|6} : persist"
-    echo "       wifi log dump [all|today] : all(기본) /var/log/cantops 전체(backup/ 제외), today 오늘 레코드만 압축(현재 디렉터리)"
+    echo "       wifi log dump [all|today] : all(기본) /var/log/cantops 전체(backup/·예전 묶음 제외), today 오늘 레코드만 압축(현재 디렉터리)"
     echo "       wifi log clear [today|all] : 대상 로그(logrotate.rsyslog cantops 항목+전역 ping.log) 비움, all 은 회전본·압축본도 삭제"
     echo "       wifi log reset : 전체 로그 초기화(clear all + journald 날짜별 스냅샷·err 삭제, 상태 파일·커서 유지)"
     echo "       wifi log system {start|stop|restart|status|enable|disable} : 시스템 로거 그룹 제어"
@@ -4380,11 +4380,11 @@ case "$1" in
             exit 1
         fi
         ARCHIVE="$(pwd)/cantops_log_$(date +%Y%m%d_%H%M%S).tar.gz"
-        # --exclude: pwd가 cantops 하위일 때 생성 중인 아카이브 자신만 제외(기존 덤프는 보존).
         # backup/ 은 `wifi backup` 이 만든 /etc·/usr/local 사본이라 무선 비밀번호가 들어 있다.
-        # 로그를 넘길 때 함께 나가지 않게 뺀다.
+        # 로그를 넘길 때 함께 나가지 않게 뺀다. 로그 폴더에 남은 예전 묶음도 0.8.18 까지는 backup/ 을
+        # 담았으므로 뺀다(파일은 그대로 둔다). 이 패턴은 pwd 가 로그 폴더일 때 만드는 중인 묶음도 뺀다.
         LOG_NAME="$(basename "$LOG_BASE")"
-        tar -czf "$ARCHIVE" --exclude="$(basename "$ARCHIVE")" --exclude="$LOG_NAME/backup" \
+        tar -czf "$ARCHIVE" --exclude='cantops_log_*.tar.gz' --exclude="$LOG_NAME/backup" \
             -C "$(dirname "$LOG_BASE")" "$LOG_NAME"
         rc=$?
         # rc=1: GNU tar 는 읽는 중에 파일이 바뀐 경고(pwd가 cantops 하위일 때 등)라 아카이브가 정상이고,
@@ -4394,6 +4394,9 @@ case "$1" in
             echo "Compressed $LOG_BASE to $ARCHIVE"
             if [ -d "$LOG_BASE/backup" ]; then
                 echo "Skipped $LOG_BASE/backup (config backups may contain passwords)"
+            fi
+            if [ -n "$(find "$LOG_BASE/" -name 'cantops_log_*.tar.gz' ! -name "${ARCHIVE##*/}")" ]; then
+                echo "Skipped earlier dumps in $LOG_BASE (cantops_log_*.tar.gz may contain passwords)"
             fi
             exit 0
         else
