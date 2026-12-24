@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-# sUTILS pulls heavy runtime deps (paho, serial); stub before importing the module.
+# These tests do not need sUTILS; stub before importing the module.
 sys.modules.setdefault("sUTILS", MagicMock())
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import wifi_logger_stat as stat  # noqa: E402

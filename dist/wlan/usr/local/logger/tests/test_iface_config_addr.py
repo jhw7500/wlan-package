@@ -2,7 +2,7 @@ import sys
 import os
 from unittest.mock import MagicMock
 
-# wired_mac_ip_get는 import 시 scapy/sUTILS(무거운/부재 deps)를 로드하므로 stub 후 import.
+# wired_mac_ip_get는 import 시 scapy(무겁고 호스트에 없을 수 있다)와 sUTILS 를 로드하므로 stub 후 import.
 for _m in ("scapy", "scapy.config", "scapy.sendrecv", "scapy.layers", "scapy.layers.l2",
            "scapy.layers.inet", "scapy.layers.dhcp", "scapy.arch", "sUTILS"):
     sys.modules.setdefault(_m, MagicMock())

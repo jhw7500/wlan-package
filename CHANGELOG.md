@@ -38,7 +38,14 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 0.4.1 의 설명과 달리, 제조 모드로 바꾸는 것은 `wifi_init` 재시작만으로 적용되지 않는다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_chip_firmware.py`.
 
-- 위 세 항목은 PC 의 자동 시험으로 확인했다. 새 버전을 설치한 보드에서는 아직 확인하지 않았다.
+- **데몬이 메모리를 덜 쓰고, 바뀐 유닛이 없으면 `wifi_init` 이 systemd 재로딩을 기다리지 않는다**(#633, SemVer patch)
+  - 로거·로밍·bgscan 데몬이 쓰지 않는 numpy 와 paho-mqtt 를 메모리에 올리고 있었다. 공용 파일 `sUTILS.py` 가 맨 위에서 읽었기 때문이다. 이 라이브러리를 쓰는 함수와 클래스 10개는 부르는 곳이 없어 import 와 함께 지웠다. 기본 데몬 7개에서 합쳐 약 83 MiB 줄 것으로 계산한다(보드에서 import 만 비교한 추정).
+  - `sUTILS.py` 에서 `MQTTClient`, `shift_and_convert`, `parse_s24be_to_32bit`, `parse_s24le_to_32bit`, `convert_to_hex`, `convert_to_hex_float`, `hex_to_float_array`, `check_serial_connection`, `check_connection`, `check_interface_type` 이 없어졌다. 패키지 밖의 스크립트가 이것을 가져다 쓰면 `ImportError` 가 난다.
+  - `wifi_apply_enabled.sh` 가 끝에서 항상 부르던 `systemctl daemon-reload` 를 뺐다. 랩 보드의 부팅에서 1.4초가 걸렸다. 유닛을 켜거나 끄면 `systemctl` 이 스스로 재로딩한다.
+  - 유닛 파일을 손으로 고쳤다면 `systemctl daemon-reload` 를 직접 실행해야 한다. 전에는 `wifi_init` 재시작이 대신 해 주었다.
+  - 고정하는 테스트: `dist/wlan/usr/local/logger/tests/test_sutils_light_import.py`, `dist/wlan/usr/local/scripts/tests/test_apply_enabled_no_reload.py`.
+
+- 위 네 항목은 PC 의 자동 시험으로 확인했다. 새 버전을 설치한 보드에서는 아직 확인하지 않았다.
 
 ## 0.8.19 (2026-12-24)
 

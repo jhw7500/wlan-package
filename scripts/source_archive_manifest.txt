@@ -286,6 +286,7 @@ dist/wlan/usr/local/logger/tests/test_schema_inert_in_mode.py
 dist/wlan/usr/local/logger/tests/test_staged_scan.py
 dist/wlan/usr/local/logger/tests/test_stat_logger_ap_totals.py
 dist/wlan/usr/local/logger/tests/test_supplicant_state.py
+dist/wlan/usr/local/logger/tests/test_sutils_light_import.py
 dist/wlan/usr/local/logger/tests/test_wifi_link_monitor_beacons.py
 dist/wlan/usr/local/logger/tests/test_wifi_link_monitor_upstream.py
 dist/wlan/usr/local/logger/tests/test_wifi_snmp_logging.py
@@ -339,6 +340,7 @@ dist/wlan/usr/local/scripts/ovs.sh
 dist/wlan/usr/local/scripts/switchd.sh
 dist/wlan/usr/local/scripts/tests/__init__.py
 dist/wlan/usr/local/scripts/tests/test_admin_ssh_deny.py
+dist/wlan/usr/local/scripts/tests/test_apply_enabled_no_reload.py
 dist/wlan/usr/local/scripts/tests/test_apply_enabled_ntp.py
 dist/wlan/usr/local/scripts/tests/test_apply_enabled_partof_stop.py
 dist/wlan/usr/local/scripts/tests/test_arping_eth0_unmanaged.py

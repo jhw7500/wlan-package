@@ -2,7 +2,7 @@ import sys
 import os
 from unittest.mock import MagicMock
 
-# sUTILS has heavy runtime deps; stub before importing wifi_roam.
+# These tests do not need sUTILS; stub before importing wifi_roam.
 sys.modules.setdefault("sUTILS", MagicMock())
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

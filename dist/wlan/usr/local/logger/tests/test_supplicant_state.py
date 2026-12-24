@@ -11,7 +11,7 @@ import os
 import sys
 from unittest.mock import MagicMock
 
-# sUTILS(paho.mqtt 의존)·curses 는 호스트에 없으므로 import 전에 stub.
+# sUTILS 는 이 시험에 필요 없고 curses 는 호스트에 없을 수 있으므로 import 전에 stub.
 sys.modules.setdefault("sUTILS", MagicMock())
 sys.modules.setdefault("curses", MagicMock())
 

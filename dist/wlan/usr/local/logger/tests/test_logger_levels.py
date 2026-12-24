@@ -4,18 +4,14 @@ Logger.message()는 levels 에 없는 이름이면 원문을 버리고 "Unknown 
 남긴다. 그래서 소스의 .message(<레벨>, ...) 호출이 넘기는 문자열 레벨은 모두 levels 에 있어야 한다.
 
 다른 시험이 수집 때 sys.modules["sUTILS"] 를 MagicMock 으로 채우므로, 실제 sUTILS.py 를 파일 경로로
-따로 읽는다. 호스트에 없는 런타임 의존성(paho·serial 등)만 이 시험 동안 가짜로 두고, SysLogHandler 는
-메모리 handler 로 바꾼다(/dev/log 불필요).
+따로 읽는다. SysLogHandler 는 메모리 handler 로 바꾼다(/dev/log 불필요).
 """
 
 import ast
-import importlib
 import importlib.util
 import logging
 import logging.handlers
-import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -34,11 +30,6 @@ class _Capture(logging.Handler):
 
 @pytest.fixture
 def real_logger(monkeypatch):
-    for name in ("paho", "paho.mqtt", "paho.mqtt.client", "serial", "numpy"):
-        try:
-            importlib.import_module(name)
-        except ImportError:
-            monkeypatch.setitem(sys.modules, name, MagicMock())
     spec = importlib.util.spec_from_file_location("_sutils_t470", LOGGER_DIR / "sUTILS.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

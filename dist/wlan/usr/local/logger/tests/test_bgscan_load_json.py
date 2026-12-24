@@ -3,7 +3,7 @@ import os
 import json
 from unittest.mock import MagicMock
 
-# sUTILS has heavy runtime deps (paho, serial, numpy); stub it before importing wifi_bgscan.
+# These tests do not need sUTILS; stub it before importing wifi_bgscan.
 sys.modules.setdefault("sUTILS", MagicMock())
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
