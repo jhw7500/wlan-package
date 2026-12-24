@@ -1364,6 +1364,22 @@ exec /bin/rm "$@"
                 self.assertIn('ssid="unreachable"', self.conf.read_text())
                 self.assertNotIn("fallback restored", result.stdout + result.stderr)
 
+    def test_checker_can_refuse_to_wait_for_a_held_scan_lock(self):
+        """wifi_checker 의 송신 멈춤 복구(#631): 로밍이 잠금을 쥐고 있으면 재연결하지 않고 바로 끝난다."""
+        env = {"WIFI_CONNECT_ORIGIN": "checker", "WIFI_SCAN_TRANSITION_LOCK_TIMEOUT": "0"}
+        self.run_dir.mkdir(exist_ok=True)
+        with open(self.run_dir / "mlan0.scan-transition.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            started = time.monotonic()
+            result = self.run_connect(extra_env=env)
+            self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        calls = self.state / "calls.log"
+        self.assertNotIn(" reassociate", calls.read_text() if calls.exists() else "")
+        result = self.run_connect(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(" reassociate", calls.read_text())
+
     def test_multi_network_reconnect_remains_supplicant_owned(self):
         self.write_conf(_cli.CONF_MODE_A)
         (self.state / "runtime.conf").write_text(_cli.CONF_MODE_A)

@@ -55,6 +55,14 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - AP 에 연결된 채로 여러 채널을 돌면 통신이 약 3초 끊긴다(보드 실측). 통신 중이면 `scan --ssid` 를 쓴다. 실측값과 `scan` 과의 차이는 `docs/roaming_scan_guide.md` §6.1 에 있다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_mscan_cli.py`.
 
+- **연결은 유지되는데 송신만 멈춘 상태를 기록하고, 설정하면 재연결한다**(#631, SemVer patch)
+  - 신호와 연결 표시는 정상인데 보낸 프레임이 나가지 않는 상태는 끊김도 station dump 결함도 아니라서 지금까지 아무 기록이 남지 않았다.
+  - `wifi_logger_link.py` 가 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 10초마다 비교한다. 넘긴 수가 10 이상인데 보낸 수가 1/4 미만인 창이 3번 이어지면(30초) `logger.log` 에 `TX_STALL suspect` 를, 회복되면 `TX_STALL cleared` 를 한 줄씩 남긴다. 끄려면 `<iface>.logger.tx_stall_enabled` 를 `false` 로 한다.
+  - `<iface>.checker.TX_STALL_RECONNECT` 를 `true` 로 하면 `wifi_checker` 가 재연결한다. 한 시간에 최대 3번이고 재부팅은 하지 않는다. 기본은 꺼짐이다.
+  - 알려진 한계: 10초에 10개도 보내지 않는 동안에는 판정하지 않는다. A-MSDU 로 묶어 보내도록 설정한 보드에서는 대량 전송 중의 멈춤을 놓칠 수 있다. 같은 MAC 을 쓰는 보드가 둘일 때의 수신 불가(`RX_MISMATCH`)는 전처럼 기록만 한다.
+  - 아직 보드에서 시험하지 않았다. 판정 기준은 저장된 시험 기록의 수치로 정했다.
+  - 고정하는 테스트: `dist/wlan/usr/local/logger/tests/test_link_tx_stall.py`, `dist/wlan/usr/local/scripts/tests/test_wifi_checker_tx_stall.py`.
+
 ## 0.8.19 (2026-12-24)
 
 > SemVer **patch** — 0.8.18 이후 PR 3건(#621·#624·#625). 드라이버가 펌웨어를 복구한 뒤 재부팅하지 않아도 로거·브리지 유닛과 무선 설정이 돌아온다. `wifi log dump` 는 무선 비밀번호가 든 설정 백업을 담지 않고, 설정 파일에 쓰지 못한 명령은 실패로 끝난다. i.MX93 드라이버를 wlan-driver-v2 305ade55 로 올린다. 설정 키·기본값은 0.8.18 과 같다.

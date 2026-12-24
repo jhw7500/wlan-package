@@ -1613,6 +1613,14 @@
               "x-apply-timing": "daemon-restart",
               "x-consumer": "wifi_logger_link.py"
             },
+            "tx_stall_enabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "송신 멈춤 감지 로그. 10초 창마다 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 비교해, 넘긴 수가 10 이상인데 보낸 수가 1/4 미만인 창이 3번 이어지면 logger.log 에 warn 1줄, 1/2 이상으로 회복되면 info 1줄 남긴다. 복구는 checker.TX_STALL_RECONNECT 가 맡는다",
+              "x-ui-editable": "yes",
+              "x-apply-timing": "daemon-restart",
+              "x-consumer": "wifi_logger_link.py"
+            },
             "enabled": {
               "type": "boolean",
               "default": true,
@@ -2172,6 +2180,14 @@
               "x-apply-timing": "daemon-restart",
               "x-consumer": "wifi_checker.sh"
             },
+            "TX_STALL_RECONNECT": {
+              "type": "boolean",
+              "default": false,
+              "description": "송신 멈춤이 감지되면 재연결한다. 한 시간에 최대 3번이고 재부팅은 하지 않는다. 로밍 조건이 켜져 있거나, reconfigure 직후거나, 다른 연결·스캔·설정 변경이 진행 중이면 건너뛴다. logger.enabled 와 logger.tx_stall_enabled 가 켜져 있어야 동작한다",
+              "x-ui-editable": "yes",
+              "x-apply-timing": "daemon-restart",
+              "x-consumer": "wifi_checker.sh"
+            },
             "enabled": {
               "type": "boolean",
               "default": true,
@@ -2664,6 +2680,14 @@
               "type": "boolean",
               "default": true,
               "description": "RX 불일치 감지 로그. 10초 창마다 펌웨어 유니캐스트 수신 대비 호스트 수신이 1/4 미만이면 같은 MAC 중복·키 불일치 의심을 logger.log 에 warn 1줄(최대 1분 1줄), 1/2 이상으로 회복되면 info 1줄 남긴다. 디버깅 보조 — 복구 동작 없음",
+              "x-ui-editable": "yes",
+              "x-apply-timing": "daemon-restart",
+              "x-consumer": "wifi_logger_link.py"
+            },
+            "tx_stall_enabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "송신 멈춤 감지 로그. 10초 창마다 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 비교해, 넘긴 수가 10 이상인데 보낸 수가 1/4 미만인 창이 3번 이어지면 logger.log 에 warn 1줄, 1/2 이상으로 회복되면 info 1줄 남긴다. 복구는 checker.TX_STALL_RECONNECT 가 맡는다",
               "x-ui-editable": "yes",
               "x-apply-timing": "daemon-restart",
               "x-consumer": "wifi_logger_link.py"
@@ -3220,6 +3244,14 @@
               "default": 20,
               "minimum": 1,
               "description": "conf 재로드(reconfigure) 직후 재연결 과도기 동안 불안정 사다리 억제 유예(초)",
+              "x-ui-editable": "yes",
+              "x-apply-timing": "daemon-restart",
+              "x-consumer": "wifi_checker.sh"
+            },
+            "TX_STALL_RECONNECT": {
+              "type": "boolean",
+              "default": false,
+              "description": "송신 멈춤이 감지되면 재연결한다. 한 시간에 최대 3번이고 재부팅은 하지 않는다. 로밍 조건이 켜져 있거나, reconfigure 직후거나, 다른 연결·스캔·설정 변경이 진행 중이면 건너뛴다. logger.enabled 와 logger.tx_stall_enabled 가 켜져 있어야 동작한다",
               "x-ui-editable": "yes",
               "x-apply-timing": "daemon-restart",
               "x-consumer": "wifi_checker.sh"

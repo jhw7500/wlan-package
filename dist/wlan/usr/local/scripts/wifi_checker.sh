@@ -32,6 +32,8 @@ FAULT_RESTART_CNT=4
 FAULT_REBOOT_CNT=6
 RECONFIGURE_GRACE_SEC=20
 HANDSHAKE_STALL_SEC=30
+TX_STALL_RECONNECT=false
+TX_STALL_CHECKED=true
 
 # Load from JSON config
 if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
@@ -46,6 +48,11 @@ if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
     FAULT_RESTART_CNT=$(jq -r ".${IFACE}.checker.FAULT_RESTART_CNT // 4" "$WIFI_INIT_CONF_JSON")
     FAULT_REBOOT_CNT=$(jq -r ".${IFACE}.checker.FAULT_REBOOT_CNT // 6" "$WIFI_INIT_CONF_JSON")
     RECONFIGURE_GRACE_SEC=$(jq -r ".${IFACE}.checker.RECONFIGURE_GRACE_SEC // 20" "$WIFI_INIT_CONF_JSON")
+    # JSON true 일 때만 켠다. 판정은 링크 로거가 하므로 그쪽 설정이 꺼져 있는지도 본다
+    # (해석 순서는 wifi_logger_link.py 의 tx_stall_enabled_from_conf 와 같다).
+    TX_STALL_RECONNECT=$(jq -r ".${IFACE}.checker.TX_STALL_RECONNECT == true" "$WIFI_INIT_CONF_JSON")
+    TX_STALL_CHECKED=$(jq -r ".${IFACE}.logger.enabled != false and
+        ([.${IFACE}.logger.tx_stall_enabled, .logger.tx_stall_enabled] | map(values) | first) != false" "$WIFI_INIT_CONF_JSON")
 fi
 
 # 미연결 상태가 MAX_UNSTABLE_DURATION 이상 지속되면 한 번만 재연결을 요청한다.
@@ -101,6 +108,116 @@ reconfigure_grace_active() {
     now="${1:-$(date +%s)}"
     (( now - mt >= 0 && now - mt < RECONFIGURE_GRACE_SEC ))
 }
+
+# 송신 멈춤 복구(#631, <iface>.checker.TX_STALL_RECONNECT). 링크 로거가 판정이 서 있는 동안
+# TX_STALL_STATE 에 근거를 새로 쓰고(10초 창마다), 여기서는 그 파일을 보고 재연결만 한다. 재부팅은
+# 하지 않는다. 재연결이 통하면 로거가 기준을 다시 잡으며 파일을 지운다.
+TX_STALL_STATE="/run/wifi/${IFACE}.tx-stall"
+# 재연결한 시각(uptime 초)을 한 줄에 하나씩. checker 가 다시 떠도 상한이 이어지게 파일에 둔다.
+TX_STALL_HISTORY="/run/wifi/${IFACE}.tx-stall-reconnects"
+TX_STALL_FRESH_SEC=30        # 이보다 오래된 근거는 쓰지 않는다(로거가 멈췄거나 통신이 없다)
+TX_STALL_RETRY_SEC=30        # 재연결 뒤 이만큼 더 멈춰 있어야 다시 재연결한다
+TX_STALL_MAX_PER_HOUR=3
+TX_STALL_NOTED=""
+TX_STALL_BUSY="reconnect skipped: another connect, scan or setting change is running"
+
+# 재연결하지 않는 이유는 판정이 풀릴 때까지 한 번만 남긴다.
+tx_stall_note() {
+    [ "$TX_STALL_NOTED" != "$1" ] || return 0
+    TX_STALL_NOTED=$1
+    logger -p local0.warning "[$tag:$LINENO] [$IFACE] TX_STALL $1"
+}
+
+# 인자의 시각들과 함께 TX_STALL_HISTORY 를 새로 쓴다.
+tx_stall_save_history() {
+    if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; fi > "$TX_STALL_HISTORY.tmp" \
+        && mv -f "$TX_STALL_HISTORY.tmp" "$TX_STALL_HISTORY"
+}
+
+# wifi_roam 이 로밍 조건을 켜 둔 동안인지. lease 형식과 판정은 roam_state.py 의 lease_active 와 같다.
+roam_condition_active() {
+    local on="" pid="" start="" stat
+    read -r on pid start 2>/dev/null < "/run/wifi/roam_condition_${IFACE}"
+    [ "$on" = 1 ] && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    stat=$(cat "/proc/$pid/stat" 2>/dev/null) || return 1
+    # shellcheck disable=SC2086  # 필드로 나눈다. comm 에는 공백과 ')' 가 들 수 있어 마지막 ')' 뒤부터 센다.
+    set -- ${stat##*) }
+    [ "${20:-}" = "$start" ]
+}
+
+tx_stall_recover() {
+    local uptime key value rc result ts status last=0
+    local up="" bssid="" handed="" sent="" failed="" seconds="" signal=""
+    local -a recent=()
+    [ "$TX_STALL_RECONNECT" = true ] || return 0
+    if [ ! -f "$TX_STALL_STATE" ]; then
+        TX_STALL_NOTED=""
+        return 0
+    fi
+    while IFS='=' read -r key value; do
+        case "$key" in
+            up) up=$value ;;
+            bssid) bssid=$value ;;
+            handed) handed=$value ;;
+            sent) sent=$value ;;
+            failed) failed=$value ;;
+            seconds) seconds=$value ;;
+            signal) signal=$value ;;
+        esac
+    done 2>/dev/null < "$TX_STALL_STATE"
+    [[ "$up" =~ ^[0-9]+$ && -n "$bssid" ]] || return 0
+    read -r uptime _ < /proc/uptime
+    uptime=${uptime%%.*}
+    (( uptime - up <= TX_STALL_FRESH_SEC )) || return 0
+    if [ -f "$TX_STALL_HISTORY" ]; then
+        while read -r ts; do
+            [[ "$ts" =~ ^[0-9]+$ ]] || continue
+            last=$ts
+            (( uptime - ts >= 3600 )) || recent+=("$ts")
+        done < "$TX_STALL_HISTORY"
+    fi
+    (( last == 0 || up - last >= TX_STALL_RETRY_SEC )) || return 0
+    if roam_condition_active; then
+        tx_stall_note "reconnect skipped: roam condition active"
+        return 0
+    fi
+    if reconfigure_grace_active; then
+        tx_stall_note "reconnect skipped: reconfigure in progress"
+        return 0
+    fi
+    if (( ${#recent[@]} >= TX_STALL_MAX_PER_HOUR )); then
+        tx_stall_note "persists: $TX_STALL_MAX_PER_HOUR reconnect attempts within an hour, limit reached"
+        return 0
+    fi
+    # 근거를 쓴 뒤에 다른 AP 로 옮겼으면 그 근거는 지금 연결의 것이 아니다.
+    status=$(wpa_cli -i "$IFACE" status 2>/dev/null)
+    grep -qx "wpa_state=COMPLETED" <<< "$status" && grep -qix "bssid=$bssid" <<< "$status" || return 0
+    # 로밍·스캔이 잠금을 쥐고 있으면 물러난다. 기다렸다가 재연결하면 방금 맺은 연결을 끊게 되므로
+    # 아래 connect 도 잠금을 기다리지 않게 부른다.
+    if ! flock -n "/run/wifi/${IFACE}.scan-transition.lock" true 2>/dev/null; then
+        tx_stall_note "$TX_STALL_BUSY"
+        return 0
+    fi
+    # 재연결 도중 checker 가 죽어도 상한에 들어가도록 먼저 적는다.
+    tx_stall_save_history "${recent[@]}" "$uptime" || return 0
+    WIFI_SCAN_TRANSITION_LOCK_TIMEOUT=0 WIFI_CONNECT_ORIGIN=checker wifi "$IFACE" connect >/dev/null 2>&1
+    rc=$?
+    if [ "$rc" -eq 6 ]; then
+        # 설정·연결을 바꾸는 다른 작업이 진행 중이라 아무것도 하지 않았다. 세지 않고 다음 주기에 다시 본다.
+        tx_stall_save_history "${recent[@]}"
+        tx_stall_note "$TX_STALL_BUSY"
+        return 0
+    fi
+    result=failed
+    [ "$rc" -ne 0 ] || result="done"
+    read -r uptime _ < /proc/uptime
+    tx_stall_save_history "${recent[@]}" "${uptime%%.*}"
+    logger -p local0.warning "[$tag:$LINENO] [$IFACE] TX_STALL reconnect $((${#recent[@]} + 1))/$TX_STALL_MAX_PER_HOUR $result (rc=$rc): handed=+$handed sent=+$sent failed=+$failed in ${seconds}s signal=$signal"
+}
+
+if [ "$TX_STALL_RECONNECT" = true ] && [ "$TX_STALL_CHECKED" = false ]; then
+    logger -p local0.warning "[$tag:$LINENO] [$IFACE] TX_STALL_RECONNECT is on but the link logger does not check for TX_STALL (logger.enabled, logger.tx_stall_enabled)"
+fi
 
 # operstate 를 그대로 돌려준다: up / down / dormant / lowerlayerdown /
 # notpresent / unknown. 예전에는 wpa_state 나 COMPLETED/DISCONNECTED 를
@@ -370,6 +487,7 @@ while true; do
                 fi
             else
                 FAULT_CNT=0
+                tx_stall_recover
             fi
         fi
     fi
