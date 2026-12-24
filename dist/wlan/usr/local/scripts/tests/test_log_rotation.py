@@ -20,6 +20,7 @@ LOGROTATE_CONF = CONFIG / "logrotate.d/logrotate.rsyslog"
 CRONTAB = CONFIG / "crontab"
 POSTINST = WLAN_ROOT / "DEBIAN/postinst"
 SNAPSHOT = SCRIPTS / "journald_snapshot.sh"
+WATCHDOG = SCRIPTS / "log_watchdog.sh"
 LOGROTATE = shutil.which("logrotate", path="/usr/sbin:/usr/bin:/sbin:/bin")
 needs_logrotate = pytest.mark.skipif(LOGROTATE is None, reason="logrotate not installed")
 
@@ -72,7 +73,7 @@ class Rotation:
         path.chmod(0o640)
         return path
 
-    def hourly(self):
+    def hourly_script(self):
         text = _hourly_script()
         assert text.count("/usr/sbin/logrotate ") == 1
         for old, new in (("/usr/sbin/logrotate ", f"{LOGROTATE} -s {self.state} "),
@@ -82,8 +83,33 @@ class Rotation:
         assert "/etc/" not in text and "/var/log" not in text
         script = self.conf.with_name("hourly")
         _exe(script, text)
-        return subprocess.run([str(script)], env=os.environ | {"TMPDIR": str(self.run_tmp)},
+        return script
+
+    def hourly(self):
+        return subprocess.run([str(self.hourly_script())], env=os.environ | {"TMPDIR": str(self.run_tmp)},
                               text=True, capture_output=True, timeout=60)
+
+    def watchdog(self):
+        """로그 파티션이 95% 였다가 1단계 뒤에 50% 가 된 것으로 하고 log_watchdog.sh 를 한 번 돌린다."""
+        bin_dir = self.conf.with_name("bin")
+        bin_dir.mkdir(exist_ok=True)
+        _exe(bin_dir / "logger", "#!/bin/sh\nexit 0\n")
+        _exe(bin_dir / "logrotate", f'#!/bin/sh\nexec {LOGROTATE} -s {self.state} "$@"\n')
+        _exe(bin_dir / "df", '#!/bin/sh\necho header\nif [ -e "$0.used" ]; then echo "x 1 1 1 50% /"; '
+                             'else touch "$0.used"; echo "x 1 1 1 95% /"; fi\n')
+        (bin_dir / "df.used").unlink(missing_ok=True)
+        text = WATCHDOG.read_text(encoding="utf-8")
+        for old, new in (("/var/log/cantops", str(self.base)),
+                         ("/etc/logrotate.d/logrotate.rsyslog", str(self.conf)),
+                         ("/etc/cron.hourly/logrotate-wlan", str(self.hourly_script()))):
+            text = text.replace(old, new)
+        assert "/etc/" not in text and "/var/log" not in text
+        script = self.conf.with_name("log_watchdog.sh")
+        _exe(script, text)
+        cp = subprocess.run([str(script)], text=True, capture_output=True, timeout=60,
+                            env=os.environ | {"TMPDIR": str(self.run_tmp), "PATH": f"{bin_dir}:/usr/bin:/bin"})
+        assert (bin_dir / "df.used").exists()
+        return cp
 
     def run(self, *args):
         return subprocess.run([str(LOGROTATE), *args, "-s", str(self.state), str(self.conf)],
@@ -151,18 +177,28 @@ def test_the_hourly_check_leaves_small_logs_to_the_daily_rotation(rotation):
 
 
 @needs_logrotate
-@pytest.mark.parametrize("rel", BOTH_BLOCKS)
-def test_a_forced_rotation_works_after_todays_rotation(rotation, rel):
-    """log_watchdog.sh 1단계(logrotate -f)."""
-    rotation.write(rel)
-    assert rotation.run().returncode == 0
-    _next_second()
-    rotation.write(rel, 1000)
+def test_the_disk_watchdog_rotates_only_large_logs_and_keeps_earlier_days(rotation):
+    """파티션이 찬 채로 있으면 10분마다 돈다. 작은 로그까지 돌리면 회전본 자리가 그날 것으로 찬다."""
+    earlier = {}
+    for rel in BOTH_BLOCKS:
+        live = rotation.write(rel, 1000)
+        for i in range(1, KEEP + 1):
+            stamp = time.strftime("%Y%m%d", time.localtime(time.time() - i * 86400))
+            live.with_name(f"{live.name}-{stamp}-000000.gz").write_bytes(gzip.compress(b"day %d" % i))
+        earlier[rel] = rotation.copies(rel)
+        assert len(earlier[rel]) == KEEP
 
-    cp = rotation.run("-f")
+    for expected in (1, 2):
+        rotation.write("sys.log")
+        cp = rotation.watchdog()
+        assert cp.returncode == 0, cp.stderr
+        assert len(rotation.copies("sys.log")) == expected
+        for rel in BOTH_BLOCKS:
+            rotation.write(rel, 1000)
+        _next_second()
 
-    assert cp.returncode == 0, cp.stderr
-    assert len(rotation.copies(rel)) == 2
+    assert {rel: rotation.copies(rel) for rel in BOTH_BLOCKS} == earlier
+    assert list(rotation.run_tmp.iterdir()) == []
 
 
 @needs_logrotate
