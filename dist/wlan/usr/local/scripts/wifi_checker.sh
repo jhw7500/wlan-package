@@ -193,7 +193,7 @@ tx_stall_recover() {
     status=$(wpa_cli -i "$IFACE" status 2>/dev/null)
     grep -qx "wpa_state=COMPLETED" <<< "$status" && grep -qix "bssid=$bssid" <<< "$status" || return 0
     # 로밍·스캔이 잠금을 쥐고 있으면 물러난다. 기다렸다가 재연결하면 방금 맺은 연결을 끊게 되므로
-    # 아래 connect 도 잠금을 기다리지 않게 부른다.
+    # 아래 connect 도 잠금을 기다리지 않게 부른다(설정 파일 잠금까지, 잡혀 있으면 6).
     if ! flock -n "/run/wifi/${IFACE}.scan-transition.lock" true 2>/dev/null; then
         tx_stall_note "$TX_STALL_BUSY"
         return 0
