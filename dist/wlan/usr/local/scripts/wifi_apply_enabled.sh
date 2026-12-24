@@ -252,7 +252,6 @@ if [ "${MFG_MODE:-0}" = "1" ]; then
                 ;;
         esac
     done
-    systemctl daemon-reload 2>/dev/null || true
     logger -p local0.info "[$tag:$LINENO] MFG profile applied: disabled=${#DISABLED_UNITS[@]} failed=${#FAILED_UNITS[@]}"
     if [ "$OWNER_POLICY_FAILED" -ne 0 ] \
        || { [ "$STRICT" -eq 1 ] && [ "${#FAILED_UNITS[@]}" -gt 0 ]; }; then
@@ -364,8 +363,8 @@ for iface in mlan0 mlan1; do
     fi
 done
 
-# enable/disable 결과를 systemd가 즉시 인식하도록 reload
-systemctl daemon-reload 2>/dev/null || true
+# daemon-reload 는 부르지 않는다(#633) — 바뀐 유닛이 없는 부팅도 1.4초를 기다렸다. 켜거나 끈 것은 systemctl
+# enable·disable 이 스스로 재로딩한다. 유닛 파일을 쓰는 쪽은 직접 재로딩하거나 재부팅으로 반영한다.
 
 # 처리 요약 — logger (local0 → /var/log/cantops)
 _log_summary() {

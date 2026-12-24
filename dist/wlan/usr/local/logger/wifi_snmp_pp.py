@@ -510,8 +510,7 @@ def main():
         base = DEFAULT_BASE
 
     # 다른 cantops 데몬과 동일하게 로그를 local0(→ /var/log/cantops/logger.log)에 남긴다.
-    # sUTILS 는 top-level 에서 무거운 선택적 의존성(paho/numpy/serial)을 import 하므로,
-    # 순수 함수 테스트/의존성 없는 환경을 깨지 않도록 여기서 lazy import 한다. Logger 생성이
+    # 순수 함수 테스트가 sUTILS 없이도 되도록 여기서 lazy import 한다. Logger 생성이
     # 실패해도(백엔드는 계속 서빙해야 하므로) best-effort 로 로깅만 비활성화한다.
     logger = None
     _extra = None

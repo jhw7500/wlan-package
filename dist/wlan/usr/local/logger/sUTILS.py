@@ -2,11 +2,7 @@ import logging
 import logging.handlers
 from collections import deque
 from queue import Queue, Full, Empty
-import paho.mqtt.client as mqtt
-import threading
-import numpy as np
 import struct
-import serial
 import socket
 import inspect
 import os
@@ -79,73 +75,6 @@ class LimitedDeque(deque):
         for item in self:
             combined_data.extend(item)
         return combined_data
-
-class MQTTClient:
-    def __init__(self, host, port, logger, max_retries=None, retry_delay=3):
-        self.host = host
-        self.port = port
-        self.logger = logger
-        self.retries = 0
-        self.max_retries = max_retries
-        self.retry_delay = retry_delay
-        self.connected = False
-
-        self.mqttc = mqtt.Client()
-        self.mqttc.on_connect = self.on_connect
-        self.mqttc.on_disconnect = self.on_disconnect
-
-        self.stop_event = threading.Event()
-        self.thread = threading.Thread(target=self.do)
-        self.thread.start()
-
-    def stop(self):
-        self.stop_event.set()
-        self.thread.join()
-        self.logger.message('warn', "Mqtt closed")
-
-    def do(self):
-        self.logger.message('warn', "Mqtt thread start")
-        self.logger.message('warn', f"Mqtt Attempting to connect to {self.host}:{self.port} (Attempt {self.retries + 1}/{self.max_retries if self.max_retries is not None else 'INF'})")
-        self.mqttc.connect_async(self.host, self.port, keepalive=self.retry_delay)
-        self.mqttc.loop_start()
-        try:
-            while not self.stop_event.is_set():
-                if not self.connected:
-                    cnt = int(self.retry_delay / 0.1)
-                    for _ in range(cnt):
-                        self.stop_event.wait(0.1)
-                        if self.stop_event.is_set():
-                            break
-                        elif self.connected:
-                            break
-                    if not self.connected:
-                        self.retries += 1
-                        if self.max_retries is not None and self.retries >= self.max_retries:
-                            self.logger.message('warn', "Mqtt Max retries reached")
-                            break
-                else:
-                    self.stop_event.wait(self.retry_delay)
-        finally:
-            self.mqttc.disconnect()
-            self.mqttc.loop_stop()
-            self.logger.message('warn', "Mqtt thread exit")
-
-    def sendData(self, topic, data):
-        if self.connected == True:
-            self.mqttc.publish(topic, data)
-
-    def on_connect(self, client, userdata, flags, rc):
-        if rc == 0:
-            self.logger.message('warn', f"Mqtt conneted")
-            self.retries = 0
-            self.connected = True
-        else:
-            self.logger.message('warn', f"Mqtt Connect failed with result code {rc}")
-
-    def on_disconnect(self, client, userdata, rc):
-        if self.connected:
-            self.logger.message('warn', "Mqtt disconnected")
-            self.connected = False
 
 class _SyslogFormatter(logging.Formatter):
     def format(self, record):
@@ -298,81 +227,6 @@ def get_buffer_contents(b):
 def get_buffer_contents(d):
     return list(d)
 
-def shift_and_convert(array):
-    # 8비트 왼쪽으로 쉬프트
-    shifted_left = np.left_shift(array, 8)
-
-    # 더블형으로 변환
-    converted = shifted_left.astype(np.float64)
-
-    # 8비트 오른쪽으로 쉬프트
-    shifted_right = np.right_shift(converted.astype(np.int64), 8)
-
-    return shifted_right
-    
-def parse_s24be_to_32bit(data):
-    # Convert bytes to numpy array of int32
-    s24_data = np.frombuffer(data, dtype=np.uint8)
-        
-    # Reshape to a 2D array where each row is a 24-bit sample (3 bytes)
-    s24_data = s24_data.reshape(-1, 3)
-        
-    # Convert 24-bit data to 32-bit signed integer
-    s32_data = ((s24_data[:, 2].astype(np.int32)) |
-                (s24_data[:, 1].astype(np.int32) << 8) |
-                (s24_data[:, 0].astype(np.int32) << 16))
-    
-    # Adjust for sign bit
-    sign_mask = 0x800000
-    s32_data[s32_data & sign_mask != 0] -= 0x1000000
-
-    return s32_data
-    
-def parse_s24le_to_32bit(data):
-    # Convert bytes to numpy array of int32
-    s24_data = np.frombuffer(data, dtype=np.uint8)
-        
-    # Reshape to a 2D array where each row is a 24-bit sample (3 bytes)
-    s24_data = s24_data.reshape(-1, 3)
-        
-    # Convert 24-bit data to 32-bit signed integer
-    s32_data = (s24_data[:, 0].astype(np.int32) |
-                (s24_data[:, 1].astype(np.int32) << 8) |
-                (s24_data[:, 2].astype(np.int32) << 16))
-        
-    # Adjust for sign bit
-    sign_mask = 0x800000
-    s32_data[s32_data & sign_mask != 0] -= 0x1000000
-
-    return s32_data
-
-def convert_to_hex(self, data):
-    if isinstance(data, np.ndarray):
-        # numpy 배열인 경우
-        return data.tobytes().hex()
-    elif isinstance(data, bytes):
-        # 이미 bytes 객체인 경우
-        return data.hex()
-    else:
-        raise TypeError("data must be a numpy array or bytes object")
-        
-def convert_to_hex_float(self,data):
-    if isinstance(data, np.ndarray):
-        # numpy 배열을 리틀엔디안으로 바이트 변환
-        return data.astype('<f4').tobytes().hex()
-    elif isinstance(data, bytes):
-        # 이미 bytes 객체인 경우
-        return data.hex()
-    else:
-        raise TypeError("data must be a numpy array or bytes object")
-
-def hex_to_float_array(self, hex_str, dtype=np.float32):
-    # 헥사 문자열을 바이트로 변환
-    byte_data = bytes.fromhex(hex_str)
-    # 바이트 데이터를 리틀엔디안 numpy 배열로 변환
-    float_array = np.frombuffer(byte_data, dtype='<f4')
-    return float_array
-
 def hex_to_float_list(self, hex_str):
     # 헥사 문자열을 바이트로 변환
     byte_data = bytes.fromhex(hex_str)
@@ -434,55 +288,3 @@ def check_udp_binding(self, port):
         return False
     finally:
         s.close()
-        
-def check_serial_connection(self, devname, baud):
-    try:
-        s = serial.Serial(devname, baud, timeout=10)
-        if s.is_open:
-            return True
-    except (serial.SerialException, serial.SerialTimeoutException) as e:
-        #logger.message('err', f"serial connect fail: {e}")
-        return False
-    finally:
-        if 's' in locals() and s.is_open:
-            s.close()
-                 
-def check_connection(self, interface):
-    if isinstance(interface, serial.Serial):
-        #logging.warning("serial")
-        return interface.is_open
-    elif isinstance(interface, socket.socket):
-        if interface.type == socket.SOCK_STREAM:
-            #logging.warn("tcp")
-            try:
-                # TCP 연결 상태 확인
-                interface.send(b'')
-                return True
-            except socket.error:
-                return False
-        elif interface.type == socket.SOCK_DGRAM:
-            #logging.warn("udp")
-            return True
-            '''
-            try:
-                # UDP 연결 상태 확인 (패킷 전송 및 응답 대기)
-                interface.sendto(b'ping', (self.dev_ip, self.dev_port))
-                interface.settimeout(2)
-                data, _ = interface.recvfrom(1024)
-                if data:
-                    return True
-            except socket.error:
-                return False
-            '''
-    return False
-
-def check_interface_type(self, interface):
-    if isinstance(interface, serial.Serial):
-        return "serial"
-    elif isinstance(interface, socket.socket):
-        if interface.type == socket.SOCK_STREAM:
-            return "tcp"
-        elif interface.type == socket.SOCK_DGRAM:
-            return "udp"
-    else:
-        return "unknown"

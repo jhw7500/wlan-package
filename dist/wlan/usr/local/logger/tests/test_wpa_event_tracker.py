@@ -2,7 +2,7 @@ import sys
 import os
 from unittest.mock import MagicMock
 
-# sUTILS / curses have heavy or env-specific deps; stub before importing the module.
+# sUTILS is not needed here and curses is env-specific; stub before importing the module.
 sys.modules.setdefault("sUTILS", MagicMock())
 sys.modules.setdefault("curses", MagicMock())
 

@@ -2,7 +2,7 @@ import sys
 import os
 from unittest.mock import MagicMock
 
-# sUTILS pulls heavy runtime deps (paho, serial); stub before importing the module.
+# These tests do not need sUTILS; stub before importing the module.
 sys.modules.setdefault("sUTILS", MagicMock())
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

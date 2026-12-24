@@ -193,8 +193,8 @@ def get_metric(metric, data=None):
 def _log_err(msg):
     """best-effort local0(→ /var/log/cantops/logger.log) 에러 로깅 — 다른 cantops 데몬 규약.
 
-    sUTILS 는 top-level 에서 무거운 선택적 의존성을 import 하므로 여기서 lazy import 하고,
-    실패(의존성/dev-log 부재)해도 SNMP 응답을 막지 않도록 조용히 무시한다. 정상(값 출력)
+    에러가 있을 때만 필요하므로 sUTILS 는 여기서 lazy import 하고, 실패(dev-log 부재 등)해도
+    SNMP 응답을 막지 않도록 조용히 무시한다. 정상(값 출력)
     경로는 호출하지 않아 GET 핫패스에 오버헤드/소음이 없다.
     """
     try:
