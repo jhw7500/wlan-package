@@ -92,21 +92,30 @@ def extract_file(
 
     A timestamped line starts a record. Untimestamped lines following it are
     kept with that record, which preserves ap.log/freq.log/snap.log blocks.
+    Rotated copies of ``source`` are read before it, because a log over the size
+    limit also rotates within the day (#627). An unreadable copy is reported and
+    skipped.
     """
     start_key = start.strftime("%Y-%m-%d %H:%M:%S").encode("ascii")
     end_key = end.strftime("%Y-%m-%d %H:%M:%S").encode("ascii")
     include_record = False
     written = 0
 
-    with source.open("rb") as reader, destination.open("wb") as writer:
-        for line in reader:
-            match = LOG_TIMESTAMP_RE.match(line)
-            if match:
-                timestamp = match.group("date") + b" " + match.group("time")
-                include_record = start_key <= timestamp <= end_key
-            if include_record:
-                writer.write(line)
-                written += len(line)
+    with destination.open("wb") as writer:
+        for path in (*rotated_copies(source, start), source):
+            try:
+                for line in _log_lines(path):
+                    match = LOG_TIMESTAMP_RE.match(line)
+                    if match:
+                        timestamp = match.group("date") + b" " + match.group("time")
+                        include_record = start_key <= timestamp <= end_key
+                    if include_record:
+                        writer.write(line)
+                        written += len(line)
+            except SourceReadError as exc:
+                if path == source:
+                    raise OSError(str(exc)) from exc
+                print(f"Warning: unreadable log skipped: {path} ({exc})", file=sys.stderr)
 
     return written
 
@@ -140,7 +149,8 @@ def extract_logs(
     return len(source_list), nonempty
 
 
-ROTATED_NAME_RE = re.compile(r"-(?P<ymd>\d{8})(?:\.gz)?$")
+# ``-YYYYMMDD-HHMMSS`` now, ``-YYYYMMDD`` before #627.
+ROTATED_NAME_RE = re.compile(r"-(?P<ymd>\d{8})(?:-\d{6})?(?:\.gz)?$")
 
 
 class SourceReadError(Exception):
@@ -150,7 +160,7 @@ class SourceReadError(Exception):
 def is_day_source(path: Path, mtime: float, day: date, day_start: float) -> bool:
     """Return whether ``path`` can hold records of ``day``.
 
-    logrotate ``dateext`` names a rotated copy with the day it was rotated, so a
+    logrotate names a rotated copy with the day it was rotated (``dateformat``), so a
     copy named before ``day`` holds older records only, unless a writer kept
     appending to it after rotation (failed HUP). Its mtime then reaches ``day``.
     """
@@ -158,6 +168,25 @@ def is_day_source(path: Path, mtime: float, day: date, day_start: float) -> bool
     if not match:
         return True
     return match.group("ymd") >= day.strftime("%Y%m%d") or mtime >= day_start
+
+
+def rotated_copies(source: Path, start: datetime) -> List[Path]:
+    """Return rotated copies of ``source`` that can hold records since ``start``, oldest first."""
+    day = start.date()
+    day_start = datetime.combine(day, dtime()).timestamp()
+    return sorted(
+        path for path in source.parent.glob(f"{source.name}-*")
+        if ROTATED_NAME_RE.fullmatch(path.name, len(source.name))
+        and is_day_source(path, path.stat().st_mtime, day, day_start)
+    )
+
+
+def _log_lines(path: Path) -> Iterator[bytes]:
+    try:
+        with (gzip.open if path.name.endswith(".gz") else open)(path, "rb") as reader:
+            yield from reader
+    except (OSError, EOFError, zlib.error) as exc:
+        raise SourceReadError(str(exc)) from exc
 
 
 def _checked_lines(reader: Iterable[bytes]) -> Iterator[bytes]:

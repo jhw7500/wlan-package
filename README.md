@@ -275,7 +275,11 @@ The target logs are the `/var/log/cantops/` entries of
 enough to make it a target. `dump today` keeps the records whose leading date is
 today's local date, from the current files, the rotated copies named today or
 still written today, and today's journald snapshot, with paths relative to
-`/var/log/cantops`. `clear` truncates and then reopens rsyslog (HUP). `reset`
+`/var/log/cantops`. Logs rotate once a day, and also within the day when an
+hourly check finds them over 50 MB. The global `ping.log` is not rotated. Rotated
+copies are named `<log>-YYYYMMDD-HHMMSS` (`.gz` once compressed), and the newest
+30 copies of each log and the newest 30 dated journald snapshots are kept. The limit is a count,
+so a log that rotates several times a day covers fewer than 30 days. `clear` truncates and then reopens rsyslog (HUP). `reset`
 keeps state files (`json/`, `base_mac`, `.fake-hwclock.data`, `backup/`) and the
 journald cursor, so the next snapshot continues where it left off.
 `logctl clean` runs `wifi log clear today`.

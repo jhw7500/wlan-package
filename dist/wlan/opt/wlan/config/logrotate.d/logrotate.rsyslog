@@ -1,4 +1,8 @@
 # /etc/logrotate.d/rsyslog - Ported from Debian
+# cantops 로그는 하루 한 번, 그리고 매시 검사에서 maxsize 를 넘었을 때 회전한다(crontab 의 cron.hourly).
+# 회전본 이름에 시각이 있어야 같은 날 다시 회전할 수 있다. 이름 형식을 바꾸면 wifi.sh 의
+# wifi_log_rotated_files, wifi_log_extract.py 의 ROTATED_NAME_RE, postinst 의 이름 바꾸기도 함께 고친다.
+# rotate 는 날짜가 아니라 개수다. create 는 이 파일만 단독으로 실행할 때 필요하다.
 /var/log/cantops/kern.log
 /var/log/cantops/sys.log
 /var/log/cantops/logger.log
@@ -19,14 +23,16 @@
 /var/log/cantops/ping/mlan0/ping.log
 /var/log/cantops/ping/mlan1/ping.log
 {
-        rotate 14
+        rotate 30
         daily
         maxsize 50M
         missingok
         notifempty
+        create
         delaycompress
         compress
         dateext
+        dateformat -%Y%m%d-%H%M%S
         postrotate
                 /usr/bin/pkill -HUP rsyslogd 2> /dev/null || true
         endscript
@@ -61,14 +67,16 @@
 /var/log/cantops/stat/mlan0/*.log
 /var/log/cantops/stat/mlan1/*.log
 {
-        rotate 14
+        rotate 30
         daily
         maxsize 50M
         missingok
         notifempty
+        create
         delaycompress
         compress
         dateext
+        dateformat -%Y%m%d-%H%M%S
         postrotate
                 touch /tmp/wifi_stat_init_f_mlan0 /tmp/wifi_stat_init_f_mlan1
         endscript

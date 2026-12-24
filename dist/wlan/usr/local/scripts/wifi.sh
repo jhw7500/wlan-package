@@ -2777,6 +2777,8 @@ usage() {
 # 목록의 정본은 logrotate 설정이다. 새 로그는 그 설정에만 등록하면 dump today·clear·reset 대상이 된다.
 WIFI_LOG_CONF_PREFIX=/var/log/cantops/
 WIFI_LOG_DATE_GLOB='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+# 회전본 접미사: 지금 형식(-YYYYMMDD-HHMMSS, #627)과 옛 형식(-YYYYMMDD).
+WIFI_LOG_ROTATED_GLOBS=("$WIFI_LOG_DATE_GLOB-[0-9][0-9][0-9][0-9][0-9][0-9]" "$WIFI_LOG_DATE_GLOB")
 
 # stdout: LOG_BASE 기준 상대 패턴 한 줄씩. 설정을 못 읽거나 cantops 항목이 없으면 1.
 wifi_log_target_patterns() {
@@ -2815,23 +2817,27 @@ wifi_log_target_patterns() {
 
 # $@ = 상대 패턴. stdout: 그 패턴에 맞는 현재 로그 파일(일반 파일, 심볼릭 링크·회전본 제외).
 wifi_log_current_files() {
-    local p f
+    local p f g
     for p in "$@"; do
         while IFS= read -r f; do
-            case "$f" in *-$WIFI_LOG_DATE_GLOB|*-$WIFI_LOG_DATE_GLOB.gz) continue ;; esac
+            for g in "${WIFI_LOG_ROTATED_GLOBS[@]}"; do
+                case "$f" in *-$g|*-$g.gz) continue 2 ;; esac
+            done
             [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\n' "$f"
         done < <(compgen -G "$LOG_BASE/$p" || true)
     done | awk '!seen[$0]++'
 }
 
-# $@ = 상대 패턴. stdout: 그 패턴의 dateext 회전본(<패턴>-YYYYMMDD, .gz 포함). 현재 파일이 없어도 찾는다.
+# $@ = 상대 패턴. stdout: 그 패턴의 회전본(두 이름 형식, .gz 포함). 현재 파일이 없어도 찾는다.
 wifi_log_rotated_files() {
-    local p f
+    local p f g
     for p in "$@"; do
         while IFS= read -r f; do
             [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\n' "$f"
-        done < <(compgen -G "$LOG_BASE/$p-$WIFI_LOG_DATE_GLOB" || true
-                 compgen -G "$LOG_BASE/$p-$WIFI_LOG_DATE_GLOB.gz" || true)
+        done < <(for g in "${WIFI_LOG_ROTATED_GLOBS[@]}"; do
+                     compgen -G "$LOG_BASE/$p-$g" || true
+                     compgen -G "$LOG_BASE/$p-$g.gz" || true
+                 done)
     done | awk '!seen[$0]++'
 }
 

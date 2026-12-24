@@ -1,3 +1,4 @@
+import gzip
 import os
 import subprocess
 import sys
@@ -101,6 +102,51 @@ def test_extract_includes_millisecond_lines_at_end_second(tmp_path):
     assert destination.read_text() == (
         "2026-07-30 13:20:00.999 included\n"
     )
+
+
+def _rotated_tree(base):
+    """10:01 과 11:01 에 회전한 ap.log. 먼저 회전한 것은 압축돼 있다."""
+    base.mkdir()
+    (base / "ap.log-20260730-000001.gz").write_bytes(gzip.compress(b"2026-07-29 23:00:00 yesterday\n"))
+    (base / "ap.log-20260730-100100.gz").write_bytes(gzip.compress(
+        b"2026-07-30 08:00:00 early\n2026-07-30 09:10:00 A\nA body\n"))
+    (base / "ap.log-20260730-110100").write_bytes(b"A tail\n2026-07-30 10:30:00 B\n")
+    (base / "ap.log").write_bytes(b"2026-07-30 11:30:00 C\n2026-07-30 12:30:00 late\n")
+    for name in ("ap.log-20260730-100100.bak", "ap.log.old", "map.log-20260730-100100"):
+        (base / name).write_bytes(b"2026-07-30 09:20:00 not a rotated copy\n")
+    return base / "ap.log"
+
+
+def _extract_cli(source, output, start="2026-07-30 09:00", end="2026-07-30 12:00"):
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--iface", "mlan0", "--start", start, "--end", end,
+         "--output", str(output), str(source)], text=True, capture_output=True, check=False)
+
+
+def test_extract_reads_the_copies_rotated_within_the_range(tmp_path):
+    """로그가 크기 때문에 낮에 회전해도 그날 앞부분이 빠지지 않는다(#627)."""
+    output = tmp_path / "out"
+
+    result = _extract_cli(_rotated_tree(tmp_path / "logs"), output)
+
+    assert (result.returncode, result.stderr) == (0, "")
+    assert [p.name for p in output.iterdir()] == ["ap.log"]
+    assert (output / "ap.log").read_text() == (
+        "2026-07-30 09:10:00 A\nA body\nA tail\n2026-07-30 10:30:00 B\n2026-07-30 11:30:00 C\n")
+
+
+def test_extract_reports_an_unreadable_copy_and_keeps_the_rest(tmp_path):
+    source = _rotated_tree(tmp_path / "logs")
+    broken = source.with_name("ap.log-20260730-100100.gz")
+    broken.write_bytes(broken.read_bytes()[:-12])
+    output = tmp_path / "out"
+
+    result = _extract_cli(source, output)
+
+    assert result.returncode == 0
+    assert result.stderr.startswith("Warning: ") and str(broken) in result.stderr
+    assert (output / "ap.log").read_text().endswith(
+        "2026-07-30 10:30:00 B\n2026-07-30 11:30:00 C\n")
 
 
 def test_extract_logs_creates_empty_files_for_no_match(tmp_path):

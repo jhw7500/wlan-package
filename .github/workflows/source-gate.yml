@@ -59,8 +59,9 @@ jobs:
           # 실제 tshark 로 돌려 필드 추출부터 판정까지 확인한다(#460).
           # python3-cryptography 도 같다 — test_devinfo_record.py 가 출하 고정값 레코드의
           # Ed25519 서명을 실제 cryptography 로 만들고 검증한다(#481).
+          # logrotate 도 같다 — test_log_rotation.py 가 출하 설정을 실제 logrotate 로 돌린다(#627).
           # Compile the native FTP start logger in the handler contract tests.
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential jq wpasupplicant rsyslog tshark python3-cryptography
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential jq wpasupplicant rsyslog logrotate tshark python3-cryptography
           python3 -m pip install --upgrade pytest jsonschema
 
       # 도구 부재를 조용한 성공으로 넘기지 않는다. build-test 의 실패 은폐가
@@ -73,6 +74,7 @@ jobs:
           command -v cc
           command -v wpa_supplicant
           wpa_supplicant -v | head -1
+          test -x /usr/sbin/logrotate
           command -v tshark
           tshark -v | head -1
           python3 -c 'import pytest, jsonschema; print("pytest", pytest.__version__)'
