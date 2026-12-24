@@ -209,13 +209,10 @@ make_tree() {
     mkdir -p "$PKG/etc/systemd/system"
     cp "$REPO/dist/wlan/etc/systemd/system/wifi_init.service" \
         "$PKG/etc/systemd/system/wifi_init.service"
-    for rel in \
-        usr/local/scripts/wifi_config_backup.sh \
-        usr/local/scripts/wifi_cal_backup.sh \
-        usr/local/scripts/wifi_apply_enabled.sh \
-        usr/local/scripts/wifi_init.sh \
-        usr/local/scripts/wifi_logger_control.sh \
-        usr/local/scripts/wifi_services.sh; do
+    # wifi_init.service 가 부르는 스크립트는 유닛에서 읽는다. 목록을 따로 두면 유닛에 줄을 더할 때 어긋난다.
+    for rel in usr/local/scripts/wifi_logger_control.sh \
+        $(sed -nE 's#^Exec[A-Za-z]+=[-+!:@]*/(usr/local/scripts/[^[:space:]]+).*#\1#p' \
+            "$PKG/etc/systemd/system/wifi_init.service" | sort -u); do
         cp "$REPO/dist/wlan/$rel" "$PKG/$rel"
         chmod 0755 "$PKG/$rel"
     done
