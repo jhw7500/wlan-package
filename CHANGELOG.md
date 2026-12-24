@@ -10,6 +10,7 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 - 이미지의 `/etc/cron.hourly` 에 다른 스크립트가 있으면 그것도 매시 실행되기 시작한다. 확인한 랩 보드에는 이 패키지의 `logrotate-wlan` 하나뿐이었다.
 - `/var/log/cantops/err` 에 `module*` 파일이 100개를 넘게 쌓인 장비에서는 오래된 것부터 지워져 100개가 남는다.
 - 0.8.19 이하로 내리면 새 이름의 회전본은 자동으로 정리되지 않는다.
+- `wifi <if> mscan` 을 인자 없이 실행하면 오류로 끝나지 않고 전체 채널을 스캔한다.
 - 제조 모드로 바꾸고 재부팅하지 않으면 `/run/wifi/mfg_loaded` 가 생기지 않는다. 전에는 칩에 일반 펌웨어가 남아 있어도 생겼다. 칩의 펌웨어를 알 수 없을 때는 전과 같다.
 
 - **50 MB 를 넘은 로그가 그날 안에 회전한다**(#627, SemVer patch)
@@ -46,6 +47,12 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 고정하는 테스트: `dist/wlan/usr/local/logger/tests/test_sutils_light_import.py`, `dist/wlan/usr/local/scripts/tests/test_apply_enabled_no_reload.py`.
 
 - 위 네 항목은 PC 의 자동 시험으로 확인했다. 새 버전을 설치한 보드에서는 아직 확인하지 않았다.
+
+- **`wifi <if> mscan` 이 SSID 를 지정해 찾고, 채널을 안 주면 전체 채널을 스캔한다**(#634, SemVer patch)
+  - `mscan --ssid <이름> [채널·MHz 목록|2G|5G]` 을 받는다. 형식은 `scan --ssid` 와 같다. 채널·MHz 목록이나 `2G`·`5G` 만 주는 형식과 `mscan get` 은 그대로다.
+  - 이름은 `connect` 와 같은 규칙으로 검사한다. `mlanutl` 은 32바이트를 넘는 이름을 말없이 잘라 다른 이름을 찾으므로 넘기기 전에 거부한다. `*` 는 와일드카드가 아니라 글자 그대로 찾는다.
+  - 국가 설정이 막은 채널은 전체 스캔과 `2G`·`5G` 에서 빠진다. 그런 채널은 번호로 지정한다. `docs/roaming_scan_guide.md` §6.1 에 `scan` 과의 차이를 적었다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_mscan_cli.py`.
 
 ## 0.8.19 (2026-12-24)
 

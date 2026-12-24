@@ -387,6 +387,32 @@ backoff 가 상한에 머물지 못하는 주 원인은 곡선이 아니라 **go
 >
 > `start`/`up`은 lock 획득 뒤 service activity를 판정한다. already-active `start`/`up`은 scan/association을 변경하지 않고 0을 반환한다. active service의 연결 복구에는 `wifi <if> connect`(lightweight) 또는 `wifi <if> restart`(heavyweight)를 사용한다. inactive 경로만 bounded `ABORT_SCAN` quiescence, service start, bounded `COMPLETED` 확인을 수행하며 각각 transition busy=6, start 실패=7, association timeout=8을 반환한다.
 
+### 6.1 수동 스캔 — `scan` 과 `mscan`
+
+둘은 인자를 같은 형식으로 받지만 다른 도구를 쓴다. 이 명령들은 설정을 바꾸지 않는다.
+
+| | `wifi <if> scan` | `wifi <if> mscan` |
+|---|---|---|
+| 도구 | `iw <if> scan` | `mlanutl <if> setuserscan` |
+| 인자 없음 | 오류 | 전체 채널 |
+| `--ssid <이름>` | 전체 채널에서 그 SSID | 같음 |
+| 채널·MHz 목록, `2G`, `5G` | 그 채널만. `--ssid` 와 함께 쓸 수 있음 | 같음 |
+| 국가 설정이 막은 채널을 번호로 지정 | 오류. `iw` 가 `-22` 로 거부하고, 5825 MHz 를 넘는 채널(169 등)은 그 전에 `wifi` 가 거부 | 드라이버에 그대로 요청 |
+| 결과 | `iw` 형식 | AP 표와 채널 통계. `mscan get` 은 스캔하지 않고 드라이버에 남은 표를 출력 |
+
+```bash
+wifi 0 mscan                          # 전체 채널
+wifi 0 mscan --ssid "My AP"           # SSID, 전체 채널
+wifi 0 mscan --ssid "My AP" 36 5745   # SSID, 채널·MHz
+wifi 0 mscan --ssid "My AP" 5G        # SSID, 대역
+```
+
+- `--ssid` 는 맨 앞에 쓴다. 이름은 글자 그대로 찾으며 `*` 는 와일드카드가 아니다. `mscan` 은 `connect` 와 같은 규칙(UTF-8 1~32바이트, 제어 문자 제외)에 맞지 않는 이름을 거부한다.
+- **`mscan` 의 전체 채널과 `2G`·`5G` 에는 국가 설정이 막은 채널이 들어가지 않는다.** SSID 만 주고 결과가 없어도 막힌 채널에 그 AP 가 있을 수 있다. 막힌 채널은 번호로 지정한다. 번호로 지정해도 스캔되지 않는 채널이 있으므로, 출력 끝의 채널 통계에 그 채널이 있는지 본다.
+- 연결 중에는 스캔하는 동안 홈 채널을 비운다(§3.2). 통신 중인 장비에서는 채널을 좁혀 쓴다.
+
+실측(2026-12-24, 랩 보드, 88W9098, 드라이버 305ade55, `country=KR`, AP 연결 없음): 전체 스캔은 38채널에 4.9~5.4초(7회), `5G` 는 25채널에 3.5~3.9초(3회) 걸렸다. 막힌 채널 14·169·173·177 은 두 경우 모두 돌지 않았다. 번호로 지정했을 때 169 는 돌았고 14 와 173 은 돌지 않았다(원인 미확인, 177 은 시험하지 않음).
+
 ---
 
 ## 7. 검증 방법 — 재현 절차

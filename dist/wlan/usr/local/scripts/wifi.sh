@@ -2739,7 +2739,7 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} connectraw <ssid> : 빠른 SSID 전환 요청(기존 PSK), 연결 성공 시 비동기 SSID 저장"
     echo "       wifi {0|1|mlan0|mlan1} connect [--save|--no-save] [--] [ssid [freq_list|channel_list]] : 기본은 저장 후 연결; --no-save는 runtime만 변경"
     echo "       wifi {0|1|mlan0|mlan1} scan [--ssid <ssid>] [freq_list|channel_list|2G|5G] : runtime (--ssid permits full-band scan without a frequency list)"
-    echo "       wifi {0|1|mlan0|mlan1} mscan {get|channel_list|2G|5G} : runtime (setuserscan/getscantable)"
+    echo "       wifi {0|1|mlan0|mlan1} mscan {get|[--ssid <ssid>] [channel_list|2G|5G]} : runtime (setuserscan/getscantable; 채널을 안 주면 전체 스캔, 국가 설정이 막은 채널은 빠지므로 번호로 지정)"
     echo "       wifi {0|1|mlan0|mlan1} roam [0|1..N] : same-SSID BSS 전환 (0=auto best, N=Nth AP, RSSI order)"
     echo "       wifi {0|1|mlan0|mlan1} roam th [2G|5G] [rssi] : 로밍 RSSI 임계값 표시/설정 (persist, SIGHUP 무재시작 반영)"
     echo "       wifi {0|1|mlan0|mlan1} roam diff [dB] : 후보 AP 최소 RSSI 이득 표시/설정 (persist, SIGHUP 무재시작 반영)"
@@ -6172,6 +6172,18 @@ case "$2" in
     fi
     # mlanutl setuserscan based scan. Same arg style as scan (channels / 2G / 5G),
     # converted to setuserscan chan tokens (channel#+band: 2.4G->'g', 5G->'a').
+    # chan= 을 빼면 드라이버가 국가 설정이 허용한 채널을 모두 스캔한다.
+    SCAN_ARGS=()
+    if [ "${1:-}" = "--ssid" ]; then
+        # mlanutl 은 32바이트 뒤를 말없이 잘라 다른 이름을 찾는다. 넘기기 전에 거부한다.
+        wifi_wpa_run_child_call wifi_ssid_to_conf_value "${2:-}" >/dev/null || {
+            echo "Error: --ssid requires an SSID of valid UTF-8, 1-32 bytes, without C0 controls or DEL" >&2
+            exit 1
+        }
+        SCAN_ARGS+=( "ssid=$2" )
+        shift 2
+    fi
+    CHAN_STR=""
     BAND_CHANS="$(band_chans "${1:-}")"
     if [ -n "$BAND_CHANS" ]; then
         if [ $# -ne 1 ]; then
@@ -6194,17 +6206,19 @@ case "$2" in
                 CHANS+=( "${ch}a" )
             fi
         done
-        [ ${#CHANS[@]} -eq 0 ] && { echo "configure channel not exist" >&2; exit 1; }
         CHAN_STR="$(IFS=,; echo "${CHANS[*]}")"
     fi
-    echo "mscan (setuserscan) chan=$CHAN_STR for $IFACE"
+    [ -z "$CHAN_STR" ] || SCAN_ARGS+=( "chan=$CHAN_STR" )
+    SCAN_DESC="${SCAN_ARGS[*]}"
+    [ -n "$CHAN_STR" ] || SCAN_DESC="${SCAN_DESC:+$SCAN_DESC }(all channels)"
+    echo "mscan (setuserscan) $SCAN_DESC for $IFACE"
     if ! wifi_scan_transition_lock_acquire "$IFACE"; then
         echo "Error: scan/association transition busy for $IFACE" >&2; exit 6
     fi
     if ! wifi_wpa_abort_scan_quiesce "$IFACE"; then
         echo "Error: native scan did not quiesce for $IFACE" >&2; exit 6
     fi
-    mlanutl "$IFACE" setuserscan chan="$CHAN_STR"
+    mlanutl "$IFACE" setuserscan "${SCAN_ARGS[@]}"
     echo "(results: wifi $NUM mscan get)"
     ;;
   rate)
