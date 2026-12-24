@@ -10,7 +10,7 @@ flock 9
 DIR="/var/log/cantops/journald"
 CURSOR_FILE="$DIR/.cursor"
 DST="$DIR/$(date +%Y%m%d)"
-MAX_CNT=14
+MAX_CNT=30
 MAX_SIZE=4294967296
 
 mkdir -p "$DST"

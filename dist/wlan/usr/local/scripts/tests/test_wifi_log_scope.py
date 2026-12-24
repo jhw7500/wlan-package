@@ -41,7 +41,7 @@ STAMP = "20261108_093000"
 MAC_A = "02_00_00_00_00_01"
 MAC_B = "02_00_00_00_00_02"
 MAC_ORPHAN = "02_00_00_00_00_99"
-ROTATED_RE = re.compile(r"-\d{8}(\.gz)?$")
+ROTATED_RE = re.compile(r"-\d{8}(-\d{6})?(\.gz)?$")
 SCRIPT_KEYWORDS = ("postrotate", "prerotate", "firstaction", "lastaction", "preremove")
 
 
@@ -195,6 +195,11 @@ def _populate(base, patterns):
     _write(base / f"logger.log-{YESTERDAY_YMD}", _line(YESTERDAY, "23:00:00", "logger yesterday") + _line(TODAY, "10:00:00", "logger after failed HUP"), MIDNIGHT + 10 * 3600)
     _write(base / f"stat/mlan1/{MAC_ORPHAN}.log-{YESTERDAY_YMD}.gz", _line(YESTERDAY, "12:00:00", "orphan ap"), OLD_MTIME)
     _write(base / f"stat/mlan0/{MAC_A}.log-{OLDER_YMD}.gz", _line("2026-11-05", "12:00:00", "mac older"), OLD_MTIME)
+    # 시각이 붙은 이름(#627): 오늘 두 번 회전한 로그, 옛 회전본, HUP 실패로 오늘도 쓰인 옛 이름 회전본
+    _write(base / f"cpu/cpu.log-{TODAY_YMD}-000001.gz", _line(YESTERDAY, "12:00:00", "cpu yesterday") + _line(TODAY, "00:00:00", "cpu first"))
+    _write(base / f"cpu/cpu.log-{TODAY_YMD}-080100", _line(TODAY, "08:00:00", "cpu second"))
+    _write(base / f"wpa/mlan0/wpa.log-{YESTERDAY_YMD}-230100.gz", _line(TODAY, "08:00:00", "misdated but old copy"), OLD_MTIME)
+    _write(base / f"summary/summary.log-{YESTERDAY_YMD}-230100", _line(YESTERDAY, "23:00:00", "summary yesterday") + _line(TODAY, "10:00:00", "summary after failed HUP"), MIDNIGHT + 10 * 3600)
     # journald 스냅샷과 커서
     _write(base / "journald/.cursor", "s=cursor\n")
     _write(base / "journald/.cursor.bak", "s=cursor-bak\n")
@@ -253,7 +258,8 @@ def test_clear_today_empties_exactly_the_logrotate_targets_and_global_ping(shipp
 def test_clear_all_also_removes_rotated_copies_of_targets_only(shipped):
     before = _snapshot(shipped.base)
     rotated = _rotated_targets(before, shipped.patterns + ["ping.log"])
-    assert {f"kern.log-{TODAY_YMD}", f"stat/mlan1/{MAC_ORPHAN}.log-{YESTERDAY_YMD}.gz"} <= rotated
+    assert {f"kern.log-{TODAY_YMD}", f"stat/mlan1/{MAC_ORPHAN}.log-{YESTERDAY_YMD}.gz",
+            f"cpu/cpu.log-{TODAY_YMD}-080100", f"cpu/cpu.log-{TODAY_YMD}-000001.gz"} <= rotated
 
     cp = shipped.run("log", "clear", "all")
 
@@ -570,8 +576,12 @@ def test_dump_today_keeps_only_todays_records_with_their_paths(shipped):
     assert members[f"cantops/journald/{TODAY_YMD}/journal.log"] == (
         f"{TODAY}T09:00:00+0000 host wpa_supplicant[1]: mlan0: SME: Trying to authenticate\n".encode()
     )
+    assert members[f"cantops/cpu/cpu.log-{TODAY_YMD}-000001"] == _line(TODAY, "00:00:00", "cpu first").encode()
+    assert members[f"cantops/cpu/cpu.log-{TODAY_YMD}-080100"] == _line(TODAY, "08:00:00", "cpu second").encode()
     expected_names = (
         {f"cantops/{rel}" for rel in current}
+        | {f"cantops/cpu/cpu.log-{TODAY_YMD}-000001", f"cantops/cpu/cpu.log-{TODAY_YMD}-080100",
+           f"cantops/summary/summary.log-{YESTERDAY_YMD}-230100"}
         | {f"cantops/kern.log-{TODAY_YMD}", f"cantops/radio.log-{TODAY_YMD}",
            f"cantops/logger.log-{YESTERDAY_YMD}", f"cantops/journald/{TODAY_YMD}/journal.log"}
     )
@@ -583,6 +593,25 @@ def test_dump_today_reads_an_old_named_copy_still_written_today(shipped):
 
     assert members[f"cantops/logger.log-{YESTERDAY_YMD}"] == _line(TODAY, "10:00:00", "logger after failed HUP").encode()
     assert f"cantops/sys.log-{YESTERDAY_YMD}" not in members
+    assert members[f"cantops/summary/summary.log-{YESTERDAY_YMD}-230100"] == _line(TODAY, "10:00:00", "summary after failed HUP").encode()
+    assert f"cantops/wpa/mlan0/wpa.log-{YESTERDAY_YMD}-230100" not in members
+
+
+def test_a_wide_glob_does_not_empty_rotated_copies(tmp_path):
+    """현재 파일을 고를 때 두 이름 형식의 회전본을 모두 뺀다."""
+    tree = Tree(tmp_path, conf_text="/var/log/cantops/wide/*\n{\n}\n")
+    rotated = [f"wide/a.log-{YESTERDAY_YMD}", f"wide/a.log-{YESTERDAY_YMD}.gz",
+               f"wide/a.log-{YESTERDAY_YMD}-230100", f"wide/a.log-{YESTERDAY_YMD}-220100.gz"]
+    for rel in ["wide/a.log", *rotated]:
+        _write(tree.base / rel, _line(YESTERDAY, "09:00:00", rel))
+    before = _snapshot(tree.base)
+
+    cp = tree.run("log", "clear", "today")
+
+    assert cp.returncode == 0, cp.stderr
+    after = _snapshot(tree.base)
+    assert {rel for rel in after if after[rel] == b""} == {"wide/a.log"}
+    assert all(after[rel] == before[rel] for rel in rotated)
 
 
 def test_dump_rejects_an_unknown_scope(shipped):
