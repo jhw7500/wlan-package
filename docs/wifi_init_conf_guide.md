@@ -67,7 +67,7 @@ wifi_init_conf.json
 |----|------|--------|------|
 | `BOARD_TYPE` | detected enum (read-only) | N/A (detected) | 실제 SoC에서 `imx93`으로 정규화된다(i.MX93 이 아닌 SoC 는 미지원으로 끝난다). 설치·Factory Reset·정상 부팅이 같은 감지 helper를 사용하며 수동 변경은 다음 부팅에 복구된다. 실제 SoC를 확인할 수 없으면 Wi-Fi는 module load 전에 실패한다. |
 | `BUS_TYPE` | detected enum (read-only) | N/A (detected) | 버스 종류. `sdio`(감지값 기록). 펌웨어 이름과 `mod_para` 블록(`SD9098_N`)·검증 패턴은 i.MX93(SDIO) 값으로 고정돼 있어 이 값으로 고르지 않는다 |
-| `BLUETOOTH.enable` | bool | `false` | BT combo 펌웨어 사용 여부. **fw_name 자동선택에 반영**(`true`면 `*_combo*.bin`). fw_name이 바뀌면 `wifi_config.py`가 `mod_para.conf`에 자동 기입 |
+| `BLUETOOTH.enable` | bool | `false` | BT combo 펌웨어 사용 여부. **fw_name 자동선택에 반영**(`true`면 `*_combo*.bin`). fw_name이 바뀌면 `wifi_config.py`가 `mod_para.conf`에 자동 기입. **재부팅해야 적용된다**(아래 참고) |
 | `MOD_PARA` | string | `"cts/wifi_mod_para.conf"` | 모듈 파라미터 설정 파일 (`/lib/firmware/` 기준). moal insmod 인자 `mod_para=`로 전달. dev_cap_mask/cal_data_cfg/mac_addr/net_rx/fw_name 주입 대상 파일 |
 | `CAL_DATA_CFG` | string | `"cts/WlanCalData_ext_RD.conf"` | 캘리브레이션 데이터 파일 **fallback**. 인터페이스별 `mlanN.CAL_DATA_CFG`가 우선하며, 비어있을 때만 이 값 사용. `wifi_init.sh`가 `wifi_mod_para.conf` 블록의 `cal_data_cfg=`로 주입. 자세한 내용은 [CAL_DATA_CFG 매핑](#cal_data_cfg--txpwrlimit_path--인터페이스별-매핑) 참고 |
 | `TXPWRLIMIT_PATH` | string | `"/lib/firmware/cts/txpwrlimit_cfg_9098.conf"` | TX 파워 리밋 설정 파일 (절대 경로) **fallback**. 인터페이스별 `mlanN.TXPWRLIMIT_PATH`가 우선하며, 비어있을 때만 이 값 사용 |
@@ -78,7 +78,9 @@ wifi_init_conf.json
 
 > **펌웨어 자동 선택 (FW_NAME/MFG_MODE 제거됨)**: 구 가이드의 `FW_NAME`·`MFG_MODE`는 **더 이상 JSON 필드가 아니다**.
 > - **fw**: `wifi_init.sh`가 i.MX93(SDIO) 펌웨어 중에서 `BLUETOOTH.enable`(+ mod_para 파일의 `mfg_mode=` 값)으로 `fw_name`을 자동 산출하고, 현재 `mod_para.conf`의 `fw_name`과 다르면 `wifi_config.py`로 자동 기입한다.
-> - **MFG_MODE**: JSON이 아니라 `mod_para.conf`의 `mfg_mode=` 라인에서 읽는다.
+> - **MFG_MODE**: JSON이 아니라 `mod_para.conf`의 `mfg_mode=` 라인에서 읽는다. `wifi mfg on|off`가 `fw_name`과 함께 쓴다.
+> - **적용 시점**: `BLUETOOTH.enable`이나 제조 모드를 바꿨으면 재부팅한다. 칩은 재부팅하거나 리셋될 때만 펌웨어를 새로 받으므로, `wifi_init`만 재시작하면 칩에 있던 펌웨어를 그대로 쓴다.
+> - **확인**: `wifi info`의 `[MFG]` 절에서 `chip_fw`(칩에 마지막으로 내려받은 펌웨어, `wifi_init`이 돌 때 기록)와 `fw_name`(설정)을 비교한다. 다르면 `profile` 줄에 재부팅이 필요하다고 나오고, `wifi_init`이 `chip still runs …` 오류 로그를 남긴다. `fw_name`은 `wifi_init`이 돌 때 설정에 맞춰지므로, `BLUETOOTH.enable`만 바꾸고 아직 `wifi_init`이 돌지 않았으면 다르다고 나오지 않는다. 부팅할 때 내려받은 기록을 찾지 못하면 `chip_fw`는 `N/A`이고 비교하지 않는다.
 
 > **참고**: `BRIDGE_IFACE`, `MAC_MODE`, `ETH_CLIENT_IP`, `eth_link_wait_sec`는 `wbridge` 섹션으로 이동되었습니다. 하위 호환을 위해 `global`에 있어도 동작하지만(레거시 fallback 키), 새 설정에서는 `wbridge` 섹션을 사용하세요.
 

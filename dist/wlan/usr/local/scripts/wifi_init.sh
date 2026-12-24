@@ -371,10 +371,12 @@ fi
 
 # MFG 프로파일 멱등 가드: mfg 모드로 이미 로드된 드라이버는 건드리지 않고 성공 종료.
 # 재실행마다 아래 rmmod/insmod + wpa kill/fuser kill이 수행되면 mlan을 점유한
-# mfgbridge 제조 테스트가 끊긴다. flag는 mfg 모드 insmod 성공 시에만 생성되므로,
-# mfg_mode=1이어도 flag가 없으면(일반 FW로 로드된 상태) 재로드 경로로 MFG FW 전환된다.
+# mfgbridge 제조 테스트가 끊긴다. flag는 칩에 설정한 펌웨어가 있는 채로 mfg 모드 insmod 가
+# 성공했을 때 생성된다(칩의 펌웨어를 알 수 없으면 맞다고 본다). mfg_mode=1인데 flag가 없으면 드라이버를 다시 올리지만, 칩의 펌웨어는
+# 재부팅해야 바뀐다(#630). 블루투스 설정만 바뀐 경우도 여기서 끝나므로 비교해서 로그를 남긴다.
 if [ "${MFG_MODE:-0}" == "1" ] && [ -f "$MFG_LOADED_FLAG" ] && lsmod | grep "^${MOAL_MOD}\b" >/dev/null 2>&1; then
     logger -p local0.info "[$tag:$LINENO] mfg_mode=1, driver already loaded in mfg mode -> no-op (MFG profile)"
+    wifi_chip_fw_check "/lib/firmware/$MOD_PARA" || true
     exit 0
 fi
 
@@ -388,6 +390,9 @@ if [ "${MFG_MODE:-0}" != "1" ]; then
         exit 78
     fi
 fi
+
+# 여기부터는 드라이버를 내리고 다시 올린다. 중간에 실패해도 "mfg로 로드됨"이 남지 않게 먼저 지운다.
+rm -f "$MFG_LOADED_FLAG" 2>/dev/null || true
 
 # 이미 로드된 모듈이 있으면 사용 프로세스 종료 후 제거
 if lsmod | grep -q "^${MOAL_MOD}\b" || lsmod | grep -q "^${MLAN_MOD}\b"; then
@@ -1039,7 +1044,12 @@ if ! try_insmod "/opt/wlan/driver/$MLAN_KO" ""; then
     exit 1
 fi
 
-if ! try_insmod "/opt/wlan/driver/$MOAL_KO" "$moal_args"; then
+MOAL_LOADED=true
+try_insmod "/opt/wlan/driver/$MOAL_KO" "$moal_args" || MOAL_LOADED=false
+# 칩의 펌웨어가 설정과 다르면 적재가 실패하거나 무선 장치가 생기지 않을 수 있다. 끝내기 전에 원인을 남긴다.
+CHIP_FW_APPLIED=true
+wifi_chip_fw_check "/lib/firmware/$MOD_PARA" || CHIP_FW_APPLIED=false
+if [ "$MOAL_LOADED" != "true" ]; then
     echo "$MOAL_KO module load failed"
     exit 1
 fi
@@ -1053,8 +1063,8 @@ logger -p local0.info "[$tag:$LINENO] hardware identity verified: soc=$ACTUAL_SO
 
 # mfg_mode는 여기서 재판독하지 않는다 — insmod 인자/fw_name을 결정한 판정값(MFG_MODE)과
 # 플래그("현재 드라이버가 mfg로 로드됨")가 항상 일치해야 한다(재판독 시 FW 다운로드 수 초
-# 사이의 토글로 플래그-실제 FW 불일치가 고착되는 TOCTOU). 실행 중 conf 토글은 다음
-# wifi_init 재실행에서 올바른 재로드로 수렴한다.
+# 사이의 토글로 플래그-실제 FW 불일치가 고착되는 TOCTOU). 실행 중 conf 토글은 재부팅해야
+# 적용된다. 칩에 다른 펌웨어가 남아 있으면 플래그를 만들지 않는다(#630).
 if [ "${MFG_MODE:-0}" == "1" ]; then
     # MFG 프로파일: post-insmod 설정을 건너뛰고 성공 종료. exit 1이면 유닛의
     # Restart=on-failure가 10초마다 재실행해 rmmod/insmod 루프가 되고 StartLimit
@@ -1062,12 +1072,13 @@ if [ "${MFG_MODE:-0}" == "1" ]; then
     # ExecStartPost(wifi_services.sh start)가 실행되지만, MFG 프로파일에서는
     # wifi_apply_enabled.sh(ExecStartPre)가 STA 유닛을 disable+stop해 두고
     # wifi_services.sh도 start를 skip하므로 STA 데몬은 기동되지 않는다.
-    mkdir -p /run/wifi
-    : > "$MFG_LOADED_FLAG"
+    if [ "$CHIP_FW_APPLIED" = "true" ]; then
+        mkdir -p /run/wifi
+        : > "$MFG_LOADED_FLAG"
+    fi
     logger -p local0.info "[$tag:$LINENO] mfg_mode=1 detected, skipping post-insmod setup (MFG profile, exit 0)"
     exit 0
 fi
-rm -f "$MFG_LOADED_FLAG" 2>/dev/null || true
 
 # 전용 status 78은 parent를 failed로 남기되 자동 재시작/비상 reboot를 막는다.
 # supplicant의 별도 start도 같은 status를 확인해 잘못된 MAC으로 연결하지 않는다.

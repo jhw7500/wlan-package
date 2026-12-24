@@ -15,6 +15,9 @@
 # 상태로 물을 수 있어야 한다. tmpfs 라 부팅마다 초기화된다.
 : "${WIFI_FW_UNAPPLIED_DIR:=/run/wifi}"
 
+# 칩에 마지막으로 내려받은 펌웨어 이름(#630). 재부팅하면 칩도 이 파일도 비워진다.
+: "${WIFI_CHIP_FW_FILE:=/run/wifi/chip_fw}"
+
 # 미반영 축 상태. 파일 한 줄 = 한 축, "축=사유" 형식.
 # 부팅을 막지 않는 대신 이 파일이 관측 지점이 된다 — `wifi <iface> info` 의
 # [FW Config Unapplied] 섹션이 wifi_fw_unapplied_read() 로 읽는다.
@@ -64,6 +67,39 @@ wifi_fw_log() {
     local priority="$1"
     shift
     "$WIFI_FW_LOGGER" -p "$priority" "[wifi_fw_config:$LINENO] $*" 2>/dev/null || true
+}
+
+# 커널 로그(stdin)에서 마지막으로 내려받은 펌웨어 이름을 찾는다. 없으면 출력 없이 1.
+# 드라이버는 보정값 파일과 VDLL 에도 "Request firmware:" 를 찍으므로 "FW download over" 바로 앞의 것만 본다.
+_wifi_chip_fw_from_log() {
+    awk '/(^|\] )Request firmware: / { sub(/.*Request firmware: /, ""); name = $0; next }
+        /FW download over/ { chip = name }
+        END { if (chip == "") exit 1; print chip }'
+}
+
+# 기록해 둔 칩의 펌웨어 이름. 기록이 없으면 출력 없이 1.
+wifi_chip_fw_read() {
+    [ -s "$WIFI_CHIP_FW_FILE" ] || return 1
+    cat "$WIFI_CHIP_FW_FILE" 2>/dev/null
+}
+
+# 칩에 있는 펌웨어를 기록하고 $1(드라이버 파라미터 파일)의 fw_name 과 비교한다. 다르면 로그를 남기고 1.
+# 칩은 재부팅하거나 리셋될 때만 펌웨어를 새로 받는다. 드라이버만 다시 올리면 있던 것을 그대로 쓴다(#630).
+# 내려받은 줄이 커널 로그에서 밀려났으면 앞서 적은 것을 쓰고, 그것도 없으면 알 수 없으므로 같다고 본다.
+wifi_chip_fw_check() {
+    local chip want
+    if chip=$(dmesg 2>/dev/null | _wifi_chip_fw_from_log); then
+        mkdir -p "${WIFI_CHIP_FW_FILE%/*}" 2>/dev/null || true
+        printf '%s\n' "$chip" 2>/dev/null > "$WIFI_CHIP_FW_FILE" || true
+    else
+        chip=$(wifi_chip_fw_read) || return 0
+    fi
+    want=$(grep -A20 '^SD9098_0 ' "$1" 2>/dev/null | grep -m1 'fw_name=' | sed 's/.*fw_name=//' | tr -d ' ') || want=""
+    if [ -z "$want" ] || [ "$chip" = "$want" ]; then
+        return 0
+    fi
+    wifi_fw_log local0.err "chip still runs $chip, configured fw_name is $want: reboot to apply (reloading the driver does not replace it)"
+    return 1
 }
 
 _wifi_fw_has_section() {
