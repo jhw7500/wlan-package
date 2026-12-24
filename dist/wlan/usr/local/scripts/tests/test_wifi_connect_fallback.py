@@ -13,6 +13,7 @@ import shlex
 import signal
 import stat
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -1363,6 +1364,39 @@ exec /bin/rm "$@"
                 self.assertEqual(result.returncode, 8, result.stdout + result.stderr)
                 self.assertIn('ssid="unreachable"', self.conf.read_text())
                 self.assertNotIn("fallback restored", result.stdout + result.stderr)
+
+    def test_checker_can_refuse_to_wait_for_a_held_lock(self):
+        """wifi_checker 의 송신 멈춤 복구(#631): 로밍·스캔이나 설정 변경이 잠금을 쥐고 있으면 기다리지 않고 6 으로 끝난다."""
+        env = {"WIFI_CONNECT_ORIGIN": "checker", "WIFI_SCAN_TRANSITION_LOCK_TIMEOUT": "0"}
+        self.run_dir.mkdir(exist_ok=True)
+        calls = self.state / "calls.log"
+        for name in ("scan-transition", "wpa-conf"):
+            with self.subTest(lock=name), open(self.run_dir / f"mlan0.{name}.lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                # 기다리는 코드라면 영원히 멈추므로 풀어 준다. 그때는 재연결까지 해서 아래에서 실패한다.
+                release = threading.Timer(5, fcntl.flock, (lock, fcntl.LOCK_UN))
+                release.start()
+                try:
+                    result = self.run_connect(extra_env=env)
+                finally:
+                    release.cancel()
+                self.assertEqual(result.returncode, 6, result.stdout + result.stderr)
+                self.assertNotIn(" reassociate", calls.read_text() if calls.exists() else "")
+        result = self.run_connect(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(" reassociate", calls.read_text())
+
+    def test_other_checker_connects_still_wait_for_the_wpa_conf_lock(self):
+        """기다리지 않는 것은 송신 멈춤 복구뿐이다. checker 의 다른 재연결은 설정 변경이 끝나기를 기다렸다가 한다."""
+        self.run_dir.mkdir(exist_ok=True)
+        with open(self.run_dir / "mlan0.wpa-conf.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            release = threading.Timer(1.5, fcntl.flock, (lock, fcntl.LOCK_UN))
+            release.start()
+            result = self.run_connect(extra_env={"WIFI_CONNECT_ORIGIN": "checker", "WIFI_SCAN_TRANSITION_LOCK_TIMEOUT": "15"})
+            release.join()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(" reassociate", (self.state / "calls.log").read_text())
 
     def test_multi_network_reconnect_remains_supplicant_owned(self):
         self.write_conf(_cli.CONF_MODE_A)

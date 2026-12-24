@@ -526,6 +526,7 @@ lsmod 대기(최대 15초)를 먼저 한다. 따라서 별도의 grace 플래그
 | `FAULT_RESTART_CNT` | int | `4` | fault 누적 시 wpa_supplicant 재시작 횟수 임계값 |
 | `FAULT_REBOOT_CNT` | int | `6` | fault 누적 시 reboot 실행 횟수 임계값 |
 | `RECONFIGURE_GRACE_SEC` | int | `20` | reconfigure 재연결 과도기 동안 불안정 사다리(reassoc/restart/reboot) 억제 시간 (초, flag mtime 기준) |
+| `TX_STALL_RECONNECT` | bool | `false` | 송신 멈춤(`logger.tx_stall_enabled` 가 남기는 `TX_STALL suspect`)이 기록되면 재연결한다. 아래 "송신 멈춤 복구" 참조 |
 
 ### Reboot 정책 동작 흐름
 
@@ -545,6 +546,29 @@ fault 누적 → FAULT_REASSOC_CNT 도달 → reassoc 시도
            → FAULT_RESTART_CNT 도달 → wpa_supplicant 재시작
            → FAULT_REBOOT_CNT 도달 → reboot 실행
 ```
+
+### 송신 멈춤 복구
+
+연결은 유지되는데 보낸 프레임이 나가지 않는 상태는 끊김도 station dump 결함도 아니라서 위 두 흐름에
+걸리지 않는다. `wifi_logger_link.py` 가 이 상태를 판정해 `/run/wifi/<iface>.tx-stall` 에 근거를 쓰고,
+`TX_STALL_RECONNECT` 가 `true` 면 checker 가 그 파일을 보고 재연결한다.
+
+```
+10초에 넘긴 프레임 10개 이상, 보낸 프레임 1/4 미만 → 3번 이어짐 → logger.log "TX_STALL suspect"
+→ (TX_STALL_RECONNECT=true) 재연결 → logger.log "TX_STALL reconnect 1/3 done (rc=0)"
+→ 회복되면 "TX_STALL cleared after ..."
+```
+
+- 한 시간에 최대 3번 재연결한다. 실패한 시도도 센다. 재연결 뒤에도 30초 넘게 멈춰 있어야 다시 시도하고, 상한에 닿으면
+  `limit reached` 를 한 번 남긴다. 재부팅은 하지 않는다.
+- 로밍 조건이 켜져 있거나, reconfigure 직후거나, 다른 연결·스캔·설정 변경이 진행 중이면 재연결하지 않고
+  건너뛴 이유를 한 번 남긴다.
+- 10초에 10개도 보내지 않는 동안에는 판정하지 않는다. A-MSDU 로 묶어 보내도록 설정한 보드에서는 대량
+  전송 중의 멈춤을 판정하지 못할 수 있다.
+- 같은 MAC 을 쓰는 보드가 둘일 때의 수신 불가(`RX_MISMATCH`)는 재연결하면 상대 보드가 대신 끊기므로
+  복구하지 않는다.
+- `logger.enabled` 나 `logger.tx_stall_enabled` 가 꺼져 있으면 판정이 없어 복구도 없다. checker 가 시작할 때
+  경고를 한 번 남긴다.
 
 > **주의**: `REBOOT_COOLDOWN_SEC`는 reboot 사이 강제 대기가 아니라 카운트 리셋 윈도우이다. 윈도우 내 요청이 누적되어 MAX_REBOOT_COUNT에 도달하면 차단된다.
 
@@ -753,6 +777,7 @@ eMMC 수명은 JEDEC 표준 EXT_CSD 레지스터에서 읽으며, hex 값 기반
 | `fwcfg_watch_sec` | float | `60` | mlan0, mlan1 | FW 커스텀 설정(`rate_adapt`/`antcfg`/`mcs_tier`) 변화 감시 주기(초). `0`=끔. 한 주기에 하나씩 라운드로빈하므로 3개 기준 전체 순회는 3배 주기. 관측 전용 — 변화 시 syslog `warn`만 남기고 복구하지 않는다. 소비: `wifi_logger_link.py` |
 | `radio_log_interval_sec` | int | `5` | mlan0, mlan1 | `/var/log/cantops/radio.log`(syslog local4) 한 줄 기록 주기(초). `0`=끔. 줄은 `mlan0 bssid=… ch=36 bw=80 bcn=12345(+50) miss=3(+0) cu=13%` 꼴이다 — bcn·miss는 그 줄 시점의 드라이버 비콘 수신·미스 카운터 값(총개수)과 괄호 안의 직전 줄 이후 증가분, cu는 운용 채널 사용률(Δbusy/Δactive). 재연결·로밍(bssid·채널 변경, connected time·survey 누적값·비콘 수신 카운터 감소)이 감지된 구간은 세 값 모두 증가분 대신 `bcn=37(-)`처럼 총개수만, cu는 `-`로 쓰고, 미스 카운터만 직전 줄보다 줄었으면 miss 만 그렇게 쓴다. 카운터를 읽지 못하면 `bcn=-`다. 드라이버의 비콘 수신 카운터는 재연결·로밍 때 0부터 다시 센다(보드 1 실측: 같은 AP 재연결 7075108 → 2, 다른 AP 로 로밍 7011 → 2). 로밍 구간 줄은 bssid·채널 변경으로 `bcn=15(-) miss=0(-) cu=-` 처럼 세 값 모두 증가분을 내지 않는다. 같은 보드에서는 connected time 이 없어 같은 AP 재연결이 bcn 감소로만 드러나는데, 이 구간도 세 값 모두 증가분 없이 `bcn=8(-) miss=0(-) cu=-` 꼴로 쓴다(#497, 종전에는 줄지 않은 miss 를 `miss=0(+0)` 처럼 증가분으로 썼다). 연결이 끊긴 동안은 쓰지 않는다. 소비: `wifi_logger_link.py` |
 | `rx_mismatch_enabled` | bool | `true` | mlan0, mlan1 | 펌웨어는 받는데 호스트로 유니캐스트가 거의 안 올라오는 상태(같은 MAC 중복·키 불일치 의심)를 logger.log 에 `warn` 1줄(최대 1분 1줄), 회복 시 `info` 1줄로 남긴다. 디버깅 보조 — 복구 동작 없음. `false`면 감지하지 않는다. 소비: `wifi_logger_link.py` |
+| `tx_stall_enabled` | bool | `true` | mlan0, mlan1 | 연결은 유지되는데 보낸 프레임이 나가지 않는 상태(송신 멈춤)를 logger.log 에 `warn` 1줄, 회복 시 `info` 1줄로 남긴다. 10초 창마다 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 비교해, 넘긴 수가 10 이상인데 보낸 수가 1/4 미만인 창이 3번 이어지면 멈춤으로 본다. 복구는 하지 않는다(checker의 `TX_STALL_RECONNECT`). 소비: `wifi_logger_link.py` |
 | `enabled` | bool | mlan0 `true` / mlan1 `false` / eth0 `true` | mlan0, mlan1, eth0 | `wifi_logger@<iface>` 부팅 정책. `mlanN.enabled=false`면 강제 disable |
 
 > `stat_log_interval_sec`과 `stat_check_interval_sec`의 차이: check는 데이터 수집 주기, log는 실제 파일/syslog 기록 주기이다. log >= check 관계를 유지해야 한다.

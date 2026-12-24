@@ -1104,7 +1104,7 @@ def test_owner_units_fail_closed_on_stale_queued_start() -> None:
 def test_wifi_checker_recovery_uses_transition_gateways() -> None:
     body = CHECKER.read_text()
 
-    assert body.count('wifi "$IFACE" connect') == 2
+    assert body.count('wifi "$IFACE" connect') == 3
     assert body.count('wifi "$IFACE" restart') == 1
 
     mutating_wpa_cli = re.compile(

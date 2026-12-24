@@ -5511,7 +5511,9 @@ case "$2" in
         echo "Error: runtime-only connect is blocked by a pending transaction" >&2
         exit 6
     fi
-    if [ "$CONNECT_FALLBACK_ENABLED" = 1 ]; then
+    # wifi_checker 의 송신 멈춤 복구(#631)는 잠금을 기다리지 않는다. 기다렸다가 재연결하면 방금 맺은 연결을 끊는다.
+    if [ "$CONNECT_FALLBACK_ENABLED" = 1 ] \
+       || [ "${WIFI_CONNECT_ORIGIN:-manual}:${WIFI_SCAN_TRANSITION_LOCK_TIMEOUT:-}" = checker:0 ]; then
         wifi_wpa_conf_lock_acquire "$IFACE" try \
             && wifi_scan_transition_lock_acquire "$IFACE" 0 \
             || { echo "Error: configuration/connection change busy for $IFACE" >&2; exit 6; }

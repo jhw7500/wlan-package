@@ -14,6 +14,7 @@ import logging
 import logging.handlers
 from sUTILS import Logger, _EXTRA_
 from roam_policy import RoamPolicyError, decode_wpa_ssid_text
+from roam_state import lease_active, roam_state_paths
 
 VERSION = "0.4"
 IFACE = ""
@@ -837,6 +838,200 @@ def check_rx_mismatch(mwlan_log, now):
             pass
 
 
+# 송신 멈춤 판정(#631) — 연결은 유지되는데 보낸 프레임이 나가지 않는 상태.
+# 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보내는 데 성공한 수를 비교한다. 보드 실측:
+# 정상은 대량 전송 51554/51556·소량 60/60, 2-word 고정 속도로 멈춘 뒤에는 60/2(송신 실패 0),
+# 모두 실패하는 고정 속도에서는 102/1(실패 102). tx_failed 만 보면 앞의 멈춤을 놓친다.
+# - 넘긴 수 = station dump tx packets − TransmitMSDUinAMSDUCount. 펌웨어는 A-MSDU 묶음 하나를 1 로
+#   세므로 묶어 보낸 프레임은 뺀다. 묶음 수는 호스트가 묶을 때 세므로 멈춘 동안에도 늘고, 그래서
+#   보낸 수에 더하면 멈춤을 놓친다.
+# - 보낸 수 = dot11TransmittedFrameCount
+# 판정이 서면 근거를 /run/wifi/<iface>.tx-stall 에 쓴다. wifi_checker.sh 가 읽어 재연결한다
+# (<iface>.checker.TX_STALL_RECONNECT, 기본 꺼짐).
+TX_STALL_ENABLED = True  # 코드 폴백 — 템플릿 <iface>.logger.tx_stall_enabled 와 fail-same
+TX_STALL_WINDOW_SEC = 10.0
+TX_STALL_MIN_HANDED = 10
+TX_STALL_WINDOWS = 3
+TX_STALL_GAP_SEC = 60.0
+WIFI_RUN_DIR = "/run/wifi"
+
+
+class TxStallDetector:
+    """창(window_sec)마다 넘긴 수와 보낸 수의 증가량을 비교한다. 보낸 수가 넘긴 수의 1/4 미만인 창이
+    windows 번 이어지면 (level, text) 로 의심 1줄, 1/2 이상인 창이 나오면 해소 1줄을 돌려준다.
+    두 수가 모두 min_handed 미만인 창은 세지도 끊지도 않지만, 의심 창 사이가 gap_sec 를 넘으면 처음부터
+    센다. 넘긴 수를 먼저 읽으므로 그 사이에 몰아 보낸 프레임은 보낸 수에 먼저 잡힌다 — 넘긴 수가 적어도
+    보낸 수가 min_handed 이상이면 정상 창이다. AP 가 바뀌거나 connected time·비콘·카운터 가운데 하나라도 줄면(재연결) 기준을 다시 잡는다.
+    재연결하면 묶음 수만 0 이 되고 넘긴 수는 이어지므로, 계산한 값이 아니라 원래 값을 각각 본다.
+    stalled 는 판정이 서 있는 동안의 근거(dict)이고, 의심 창이 이어지는 동안 창마다 새 dict 로 바뀐다."""
+
+    def __init__(self, window_sec, min_handed, windows, gap_sec):
+        self.window_sec = window_sec
+        self.min_handed = min_handed
+        self.windows = windows
+        self.gap_sec = gap_sec
+        self._since = None   # 사건의 시작 — 재연결을 넘어 해소될 때까지 유지한다
+        self.reset()
+
+    def reset(self):
+        """연결이 끊기거나 카운터를 읽지 못하면 부른다. 다음 표본이 새 기준이 된다."""
+        self.stalled = None
+        self._prev = None    # 바로 앞 표본 — 재연결은 연속 표본 사이에서 본다
+        self._base = None    # 현재 창의 시작 표본
+        self._start = None   # 이어진 의심 창의 첫 시작 표본
+        self._count = 0
+        self._last = None    # 마지막 의심 창이 끝난 시각
+
+    def update(self, now, bssid, conn, bcn, handed, bundled, sent, failed):
+        if handed is None or bundled is None or sent is None:
+            self.reset()
+            return None
+        cur = (now, bssid, (conn, bcn, handed, bundled, sent, failed))
+        prev = self._prev
+        if prev is None or prev[1] != bssid or any(
+                a is not None and b is not None and b < a for a, b in zip(prev[2], cur[2])):
+            self.reset()
+            self._prev = self._base = cur
+            return None
+        self._prev = cur
+        span = now - self._base[0]
+        if span < self.window_sec:
+            return None
+        base, self._base = self._base, cur
+        if span > 2 * self.window_sec:
+            self._count = 0
+            return None
+        d_handed, d_sent, _ = self._delta(base, cur)
+        if d_handed < self.min_handed and d_sent < self.min_handed:
+            return None
+        if d_sent * 4 >= d_handed:
+            self._count = 0
+            if d_sent * 2 < d_handed:
+                return None
+            self.stalled = None
+            if self._since is None:
+                return None
+            duration, self._since = int(now - self._since), None
+            return ("info", f"TX_STALL cleared after {duration}s: handed=+{d_handed} sent=+{d_sent}")
+        if self._count == 0 or now - self._last > self.gap_sec:
+            self._count, self._start = 0, base
+        self._count += 1
+        self._last = now
+        if self._count < self.windows:
+            return None
+        first = self.stalled is None
+        if self._since is None:
+            self._since = self._start[0]
+        d_handed, d_sent, d_failed = self._delta(self._start, cur)
+        self.stalled = {"handed": d_handed, "sent": d_sent, "failed": d_failed,
+                        "seconds": int(now - self._start[0])}
+        if not first:
+            return None
+        return ("warn", f"TX_STALL suspect: handed=+{d_handed} sent=+{d_sent} "
+                        f"failed=+{d_failed} in {int(now - self._start[0])}s")
+
+    @staticmethod
+    def _delta(base, cur):
+        _, _, handed0, bundled0, sent0, failed0 = base[2]
+        _, _, handed1, bundled1, sent1, failed1 = cur[2]
+        failed = failed1 - failed0 if failed0 is not None and failed1 is not None else 0
+        return max(0, (handed1 - handed0) - (bundled1 - bundled0)), sent1 - sent0, failed
+
+
+_tx_stall = TxStallDetector(TX_STALL_WINDOW_SEC, TX_STALL_MIN_HANDED, TX_STALL_WINDOWS,
+                            TX_STALL_GAP_SEC)
+_tx_stall_written = {}   # 상태 파일에 마지막으로 쓴 근거. None 이면 파일이 없다({} = 시작 때, 모름)
+_tx_stall_disabled = False
+
+
+def tx_stall_enabled_from_conf(conf, iface):
+    """<iface>.logger.tx_stall_enabled → logger.tx_stall_enabled → 코드 기본값.
+    JSON boolean 만 인정한다 — 그 밖의 값이면 None."""
+    value = conf.get(iface, {}).get("logger", {}).get(
+        "tx_stall_enabled",
+        conf.get("logger", {}).get("tx_stall_enabled", TX_STALL_ENABLED))
+    return value if isinstance(value, bool) else None
+
+
+def _uptime():
+    """/proc/uptime 과 같은 시계. 장치 시각이 바뀌어도 상태 파일의 나이가 틀리지 않게 한다."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def _roam_condition():
+    return lease_active(roam_state_paths(IFACE)[0])
+
+
+def _tx_stall_path():
+    return os.path.join(WIFI_RUN_DIR, f"{IFACE}.tx-stall")
+
+
+def _write_tx_stall(stalled, bssid, signal_dbm):
+    os.makedirs(WIFI_RUN_DIR, exist_ok=True)
+    path = _tx_stall_path()
+    fields = {"up": int(_uptime()), "bssid": bssid, **stalled, "signal": signal_dbm}
+    with open(f"{path}.tmp", "w", encoding="ascii") as f:
+        f.writelines(f"{key}={value}\n" for key, value in fields.items())
+    os.replace(f"{path}.tmp", path)
+
+
+def _tx_stall_reset_file():
+    """판정이 없으면 상태 파일도 없다. 앞서 돌던 프로세스가 남긴 파일도 처음에 지운다.
+    지우지 못해도 넘어간다 — 새로 쓰지 않는 파일은 wifi_checker.sh 가 30초 뒤부터 무시한다."""
+    global _tx_stall_written
+    if _tx_stall_written is None:
+        return
+    try:
+        os.unlink(_tx_stall_path())
+    except OSError:
+        pass
+    _tx_stall_written = None
+
+
+def _tx_stall_reset():
+    """연결이 끊기면 판정을 거둔다."""
+    _tx_stall.reset()
+    _tx_stall_reset_file()
+
+
+def check_tx_stall(link_data, mwlan_log, now):
+    """송신 멈춤 판정 → 의심/해소를 logger.log 에 기록하고 상태 파일을 맞춘다. 관측 기능이라 어떤
+    예외도 메인 루프로 내보내지 않는다 — 예외가 나면 1회 기록하고 끈다. 꺼진 뒤에는 상태 파일만 치운다."""
+    global _tx_stall_written, _tx_stall_disabled
+    if _tx_stall_disabled:
+        _tx_stall_reset_file()
+        return
+    try:
+        try:
+            handed = int(link_data["tx_packets"])
+        except (KeyError, ValueError):
+            handed = None
+        event = _tx_stall.update(
+            now, link_data.get("address"), _connected_seconds(link_data),
+            _counter(mwlan_log, "beaconReceivedCount"), handed,
+            _counter(mwlan_log, "TransmitMSDUinAMSDUCount"),
+            _counter(mwlan_log, "dot11TransmittedFrameCount"),
+            _counter(mwlan_log, "dot11FailedCount"))
+        stalled = _tx_stall.stalled
+        signal_dbm = (str(link_data.get("signal", "")).split() or ["-"])[0]
+        if event:
+            level, text = event
+            if level == "warn":
+                text += f" (signal={signal_dbm} roaming={int(_roam_condition())})"
+            logger.message(level, f"[{IFACE}] {text}", _EXTRA_())
+        if stalled is None:
+            _tx_stall_reset_file()
+        elif stalled is not _tx_stall_written:
+            _write_tx_stall(stalled, link_data.get("address"), signal_dbm)
+            _tx_stall_written = stalled
+    except Exception as e:
+        _tx_stall_disabled = True
+        try:
+            logger.message("warn", f"[{IFACE}] TX_STALL check disabled: {e}", _EXTRA_())
+        except Exception:
+            pass
+
+
 _RE_RA_LOW = re.compile(r"Low\s*:\s*(\d+)")
 _RE_RA_HIGH = re.compile(r"High\s*:\s*(\d+)")
 _RE_RA_IV = re.compile(r"Eval Timer interval\s*:\s*(\d+)")
@@ -1006,6 +1201,7 @@ def main():
         cycle_start = time.monotonic()
         if not os.path.exists(f"/sys/class/net/{IFACE}"):
             _radio_reset()
+            _tx_stall_reset()
             logger.message("info", f"[{IFACE}] waiting for interface...", _EXTRA_())
             time.sleep(1)
             continue
@@ -1032,6 +1228,7 @@ def main():
             # wpa 미실행 → supplicant 무효. link.json 은 미연결 형식(link 섹션 없음).
             write_supplicant_json(LOG_DIR, {"wpa_state": "", "temp_disabled": False})
             _radio_reset()
+            _tx_stall_reset()
             _write_disconnected_link()
             time.sleep(1)
             continue
@@ -1052,6 +1249,7 @@ def main():
             link_out = fast_retry_station_dump(LINK_RETRY_COUNT, LINK_RETRY_DELAY)
         if not link_out:
             _radio_reset()
+            _tx_stall_reset()
             _write_disconnected_link()
             time.sleep(1)
             continue
@@ -1077,6 +1275,7 @@ def main():
 
         mwlan_log = parse_mwlan_log()
         check_rx_mismatch(mwlan_log, time.monotonic())
+        check_tx_stall(link_data, mwlan_log, time.monotonic())
 
         data = {
             "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -1131,6 +1330,7 @@ if __name__ == "__main__":
     _retry_delay = args.link_retry_delay
     _ra_watch = args.fwcfg_watch
     _rx_enabled = RX_MISMATCH_ENABLED
+    _tx_stall_on = TX_STALL_ENABLED
     _radio_interval = args.radio_log_interval
     try:
         with open("/usr/local/etc/wifi_init_conf.json") as _f:
@@ -1144,6 +1344,7 @@ if __name__ == "__main__":
         _g_ra = _conf.get("logger", {}).get("fwcfg_watch_sec", _ra_watch)
         _ra_watch = _conf.get(IFACE, {}).get("logger", {}).get("fwcfg_watch_sec", _g_ra)
         _rx_enabled = rx_mismatch_enabled_from_conf(_conf, IFACE)
+        _tx_stall_on = tx_stall_enabled_from_conf(_conf, IFACE)
         _radio_interval = radio_log_interval_from_conf(_conf, IFACE, args.radio_log_interval)
     except (OSError, json.JSONDecodeError) as e:
         print(f"WARN: [{IFACE}] config load failed, using defaults: {e}", file=sys.stderr)
@@ -1170,6 +1371,11 @@ if __name__ == "__main__":
               f"({RX_MISMATCH_ENABLED})", file=sys.stderr)
         _rx_enabled = RX_MISMATCH_ENABLED
     _rx_mismatch_disabled = not _rx_enabled
+    if _tx_stall_on is None:
+        print(f"WARN: [{IFACE}] invalid tx_stall_enabled, using default "
+              f"({TX_STALL_ENABLED})", file=sys.stderr)
+        _tx_stall_on = TX_STALL_ENABLED
+    _tx_stall_disabled = not _tx_stall_on
     if _radio_interval is None or _radio_interval < 0:
         print(f"WARN: [{IFACE}] invalid radio_log_interval_sec, using default "
               f"({RADIO_LOG_INTERVAL_SEC})", file=sys.stderr)
@@ -1183,6 +1389,7 @@ if __name__ == "__main__":
         f"link_retry: {LINK_RETRY_COUNT}x{LINK_RETRY_DELAY}s, "
         f"fwcfg_watch: {FWCFG_WATCH_SEC}s, "
         f"rx_mismatch: {'on' if _rx_enabled else 'off'}, "
+        f"tx_stall: {'on' if _tx_stall_on else 'off'}, "
         f"radio_log: {RADIO_LOG_INTERVAL_SEC}s, "
         f"log: {LOG_DIR}/link.json", _EXTRA_())
 

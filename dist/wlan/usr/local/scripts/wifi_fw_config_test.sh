@@ -1428,10 +1428,10 @@ grep -q 'wifi_fw_verify_mcs_connected' "$WIFI_EVENT" \
     || fail "wifi_event does not verify deferred MCS after connection"
 if grep -Eq 'wpa_cli[^\n]*reassociate' "$WIFI_CHECKER"; then
     fail "wifi_checker bypasses transition lock with direct reassociate"
-elif [ "$(grep -c 'wifi "\$IFACE" connect' "$WIFI_CHECKER" || true)" -eq 2 ]; then
-    pass "wifi_checker routes both lightweight recovery paths through wifi connect"
+elif [ "$(grep -c 'wifi "\$IFACE" connect' "$WIFI_CHECKER" || true)" -eq 3 ]; then
+    pass "wifi_checker routes all three lightweight recovery paths through wifi connect"
 else
-    fail "wifi_checker does not route both lightweight recovery paths through wifi connect"
+    fail "wifi_checker does not route all three lightweight recovery paths through wifi connect"
 fi
 expect_eq "wifi_checker reserves serialized wifi restart for station dump faults" 1 \
     "$(grep -Ec 'wifi "?\$IFACE"? restart' "$WIFI_CHECKER" || true)"

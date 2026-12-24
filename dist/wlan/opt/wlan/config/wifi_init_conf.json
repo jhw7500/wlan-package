@@ -411,6 +411,7 @@
                 "fwcfg_watch_sec: (number) FW 커스텀 설정(rate_adapt/antcfg/mcs_tier) 변화 감시 주기 (초). 0=끔. 한 주기에 하나씩 라운드로빈, 관측 전용",
                 "radio_log_interval_sec: (int) radio.log(syslog local4) 기록 주기 (초). 0=끔. 한 줄에 bssid·채널·대역폭과 비콘 수신·미스 총개수(+직전 줄 이후 증가분), 운용 채널 사용률(%)을 쓴다. 증가분을 낼 수 없으면 총개수(-), 계산할 수 없는 값은 '-', 연결이 끊긴 동안은 쓰지 않는다",
                 "rx_mismatch_enabled: (bool) 펌웨어는 받는데 호스트로 유니캐스트가 거의 안 올라오는 상태(같은 MAC 중복·키 불일치 의심)를 logger.log 에 기록(최대 1분 1줄). 디버깅 보조, 복구 동작 없음",
+                "tx_stall_enabled: (bool) 연결은 유지되는데 보낸 프레임이 나가지 않는 상태(송신 멈춤)를 logger.log 에 기록. 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 10초마다 비교해 30초 이어지면 남긴다. 복구는 checker.TX_STALL_RECONNECT",
                 "enabled: (bool) wifi_logger@<iface> 서비스 ON/OFF"
             ],
             "link_interval_sec": 0.9,
@@ -421,6 +422,7 @@
             "fwcfg_watch_sec": 60,
             "radio_log_interval_sec": 5,
             "rx_mismatch_enabled": true,
+            "tx_stall_enabled": true,
             "enabled": true
         },
         "periodic_roam": {
@@ -562,6 +564,7 @@
                 "FAULT_RESTART_CNT: (int) 서비스 재시작 수행 오류 횟수",
                 "FAULT_REBOOT_CNT: (int) 시스템 재부팅 수행 오류 횟수",
                 "RECONFIGURE_GRACE_SEC: (int) reconfigure 재연결 과도기 동안 장애 단계를 억제할 시간 (초)",
+                "TX_STALL_RECONNECT: (bool) 송신 멈춤(logger.tx_stall_enabled)이 기록되면 재연결한다. 한 시간에 최대 3번, 재부팅은 하지 않음",
                 "enabled: (bool) checker 서비스 ON/OFF"
             ],
             "LIMIT_CNT": 5,
@@ -573,6 +576,7 @@
             "FAULT_RESTART_CNT": 4,
             "FAULT_REBOOT_CNT": 6,
             "RECONFIGURE_GRACE_SEC": 20,
+            "TX_STALL_RECONNECT": false,
             "enabled": true
         },
         "arping": {
@@ -649,6 +653,7 @@
             "fwcfg_watch_sec": 60,
             "radio_log_interval_sec": 5,
             "rx_mismatch_enabled": true,
+            "tx_stall_enabled": true,
             "enabled": false
         },
         "periodic_roam": {
@@ -733,6 +738,7 @@
             "FAULT_RESTART_CNT": 4,
             "FAULT_REBOOT_CNT": 6,
             "RECONFIGURE_GRACE_SEC": 20,
+            "TX_STALL_RECONNECT": false,
             "enabled": false
         },
         "arping": {

@@ -97,7 +97,7 @@ postinst의 `json_merge`는 **기존 값 보존** 방식이다. 따라서 이 �
 - **`mlanN.roaming`**: `generate_network_blocks`(false), `ROAM_CROSS_FAIL_RETRY_COUNT`(2), `extra_ssids`([]), `extra_ssids_in_roam_scan`(true), `enabled`.
 - **`mlanN.bgscan`**: `ssid_filter`(true), `freq_filter`(true), `enabled`.
 - **`mlanN.periodic_roam`**: `scan_before_roam`(true).
-- **`mlanN.checker`**: `RECONFIGURE_GRACE_SEC`(20), `enabled`; **`mlanN.arping`**: `enabled`.
+- **`mlanN.checker`**: `RECONFIGURE_GRACE_SEC`(20), `TX_STALL_RECONNECT`(false), `enabled`; **`mlanN.arping`**: `enabled`.
 
 ### 2.2a 로밍 owner/topology 계약
 
@@ -482,6 +482,7 @@ wireless profile/radio helper write 포함)은 busy(코드 6)로 거부하고 �
 | `fwcfg_watch_sec` | FW 설정 변화 감시 주기 | float | `60` | 초(>=0, 0=끔) | yes | daemon-restart | `rate_adapt`/`antcfg`/`mcs_tier` 를 라운드로빈 관측해 변화 시 syslog `warn`. 소비 `wifi_logger_link.py`. 복구는 하지 않는다 |
 | `radio_log_interval_sec` | radio.log 기록 주기 | int | `5` | 초(>=0, 0=끔) | yes | daemon-restart | syslog local4 → `/var/log/cantops/radio.log` 한 줄: bssid·채널·대역폭, 비콘 수신·미스 총개수(드라이버 카운터)와 직전 줄 이후 증가분(`bcn=12345(+50)`), 운용 채널 사용률(Δbusy/Δactive). 증가분을 낼 수 없으면 `bcn=37(-)`처럼 총개수만, 계산할 수 없는 값은 `-`, 연결이 끊긴 동안은 쓰지 않는다. 소비 `wifi_logger_link.py` (#459) |
 | `rx_mismatch_enabled` | RX 불일치(MAC 중복 의심) 감지 로그 | bool | `true` | true\|false | yes | daemon-restart | 10초 창마다 펌웨어 유니캐스트 대비 호스트 수신이 1/4 미만이면 logger.log `warn` 1줄(최대 1분 1줄), 회복 시 `info`. 소비 `wifi_logger_link.py`. 복구는 하지 않는다 (#375) |
+| `tx_stall_enabled` | 송신 멈춤 감지 로그 | bool | `true` | true\|false | yes | daemon-restart | 10초 창마다 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 비교해, 넘긴 수가 10 이상인데 보낸 수가 1/4 미만인 창이 3번 이어지면 logger.log `warn` 1줄, 회복 시 `info`. 소비 `wifi_logger_link.py`. 복구는 `checker.TX_STALL_RECONNECT` (#631) |
 | `logger.enabled` | 로거 데몬 활성화 | bool | `mlan0=true / mlan1=false` | true\|false | yes | daemon-restart | `wifi_logger@mlanN` enable/disable. `mlanN.enabled=false`면 강제 disable |
 
 #### 3.10.3 mlanN.periodic_roam / bgscan
@@ -624,6 +625,7 @@ association proof를 사용한다. 다음 CONNECTED 검증 성공 시 pending/1�
 | `FAULT_RESTART_CNT` | 결함 재시작 임계 | int | `4` | 양의 정수(<REBOOT) | yes | daemon-restart | 사다리 2단계(wpa 재시작) |
 | `FAULT_REBOOT_CNT` | 결함 재부팅 임계 | int | `6` | 양의 정수 | caution | daemon-restart | 사다리 최종 단계(재부팅) |
 | `RECONFIGURE_GRACE_SEC` | reconfigure 유예(초) | int | `20` | 양의 정수 | yes | daemon-restart | conf 재로드 직후 불안정 사다리 억제 |
+| `TX_STALL_RECONNECT` | 송신 멈춤 시 재연결 | bool | `false` | true\|false | yes | daemon-restart | `logger.tx_stall_enabled` 가 감지한 송신 멈춤을 재연결로 푼다. 한 시간에 최대 3번, 재부팅 없음 (#631) |
 | `enabled` | checker 데몬 활성화 | bool | `mlan0=true / mlan1=false` | true\|false | yes | boot | `wifi_checker@mlanN` enable/disable |
 
 **비고 (checker)** — 소비: `wifi_checker.sh`, `MAX_REBOOT_COUNT`/`REBOOT_COOLDOWN_SEC`/`MIN_UPTIME_SEC`는 `wlan_reboot_policy.sh`(env로 전달), `enabled`는 `wifi_apply_enabled.sh`. 재부팅 정책에 직접 영향하는 항목은 caution.
