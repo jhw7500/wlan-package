@@ -930,7 +930,7 @@ fallback이 활성화된 경우 새 연결 예산은 기본 15초(1~15), 복원 
 
 **TXPWRLIMIT_PATH — 런타임 `mlanutl hostcmd`**
 
-`wifi_mod_para.conf`와 무관하다. `wifi_init.sh`의 `apply_iface_txpwrlimit`가 인터페이스별로 `mlanutl <iface> hostcmd <경로> txpwrlimit_*_cfg_set`을 실행한다.
+`wifi_mod_para.conf`와 무관하다. 부팅 때 `wifi_init.sh`가 부르는 `apply_iface_txpwrlimit`(`wifi_radio_setup_lib.sh`)가 인터페이스별로 `mlanutl <iface> hostcmd <경로> txpwrlimit_*_cfg_set`을 실행한다.
 
 - **우선순위**: `mlanN.TXPWRLIMIT_PATH` → (빈값) `global.TXPWRLIMIT_PATH` → (빈값/`none`) 적용 skip
 - `"none"`은 해당 인터페이스만 명시적 미적용(전역으로 fallback하지 않음).
@@ -1651,7 +1651,7 @@ AC 전용 mlan1은 이 deferred HE 경로와 `11axcfg` 검증 대상이 아니�
 
 ### 11.8 thermal_mgmt - FW Thermal 관리
 
-**사용 스크립트**: `wifi_init.sh`
+**사용 스크립트**: `wifi_init.sh`, `wifi_radio_setup_lib.sh`
 
 | 키 | 타입 | 기본값 | 설명 |
 |----|------|--------|------|
@@ -1659,6 +1659,7 @@ AC 전용 mlan1은 이 deferred HE 경로와 `11axcfg` 검증 대상이 아니�
 
 **적용 방식**:
 - 부팅 시 `wifi_init.sh` → `apply_iface_thermal_mgmt()`가 insmod 직후(인터페이스 생성 후) per-interface 1회 적용
+- 펌웨어 복구로 장치가 다시 생기면 한 번 더 적용한다([펌웨어 복구 뒤 되돌리기](#펌웨어-복구-뒤-되돌리기-622))
 - `mlanutl <iface> hostcmd /lib/firmware/cts/config/debug.conf {enable|disable}_thermal_mgmt` 호출
 - hostcmd 정의(`debug.conf`): `CmdCode 0x008b`, `SUBID 0x113`(THERMAL_MANAGEMENT), `Value 1=enable / 0=disable`
 - 키 누락/invalid → factory default(`enable`). 명시적 `false`일 때만 `disable`
@@ -1765,6 +1766,37 @@ wifi-stack.target  ────→ WiFi 스택 기동
     ├─ wifi_apply_enabled.service  (JSON ↔ systemd enable 동기화)
     └─ 자식 unit들 (wifi_checker@, wifi_logger@, wifi_bridge@ 등)
 ```
+
+### 펌웨어 복구 뒤 되돌리기 (#622)
+
+드라이버가 펌웨어를 복구하는 데 성공하면 `mlan*` 장치가 지워졌다가 다시 생긴다. 장치에 묶인
+(`BindsTo`) 로거·브리지 유닛은 멈추고, 부팅 때 넣은 무선 설정은 펌웨어 기본값으로 돌아간다.
+패키지는 재부팅하지 않고 아래 순서로 되돌린다.
+
+```
+장치가 사라짐 (udev remove)
+    └─ wlan_netdev_restore.sh record    그때 돌던 장치 유닛을 /run/wifi/netdev_units_<iface> 에 적는다
+장치가 다시 생김 (udev add)
+    └─ wlan_wpa_reattach.sh             wpa_supplicant@ 재시작, 적어 둔 유닛이 있으면 wlan_netdev_restore@ 시작
+         ├─ wpa_supplicant@ ExecStartPre  wlan_netdev_restore.sh settings — 연결 전에 부팅 때의 설정을 다시 넣는다
+         └─ wlan_netdev_restore@          wlan_netdev_restore.sh units — 적어 둔 유닛만 시작한다
+```
+
+- **다시 넣는 설정**: 송신 출력 한도, `thermal_mgmt`, 라디오 기본값(`macctrl`·`httxcfg`·`htcapinfo`),
+  `radio.mode`·`radio.bw`, `antcfg`, `antcfgnss`, `rate_adapt`, `mcs_tier`. 부팅과 같은 함수
+  (`wifi_radio_setup_lib.sh`)가 지금의 JSON 값을 넣는다. `mlanutl` 로 직접 바꾼 값은 재부팅 때처럼 사라진다.
+  `peer_route`·`eth_fallback` 이 장치에 걸어 둔 `ignore_routes_with_linkdown` 도 되돌린다.
+- **켜지 않는 유닛**: 장치가 사라지기 전에 꺼져 있던 유닛. 끈 유닛과 운영자가 멈춘 유닛은 그대로 둔다.
+  장치가 돌아오기를 기다리는 몇 초 사이에 유닛 하나만 멈추면 다시 켜지므로, 돌아온 뒤에 멈춘다.
+  그사이 `wifi_init` 을 멈추거나 과열 차단이 걸리면 아무 유닛도 켜지 않는다.
+- **움직이는 조건**: `wifi_init.sh` 가 설정을 다 넣고 남긴 표식(`/run/wifi/netdev_ready_<iface>`)이 있을 때만
+  움직인다. 첫 부팅, `wifi_init` 재시작, 제조 모드의 동작은 바뀌지 않는다. 복구에 실패한 경우는
+  [fw_watch](#13-globalfw_watch---드라이버-wedge-감시자)가 `wifi_init` 을 다시 시작하는 경로 그대로다.
+- **시간 제한**: 설정은 20초까지만 기다리고, 넘으면 오류를 남긴 뒤 그대로 연결한다. 이때는 supplicant 를
+  다음에 다시 시작할 때 설정을 한 번 더 넣는다.
+- **되돌리지 않는 것**: supplicant 가 꺼져 있던 인터페이스의 설정은 supplicant 를 다시 시작할 때 들어간다.
+  브리지가 꺼져 있던 장치의 송신 큐 길이와 `rps_cpus` 는 브리지가 시작할 때 들어간다.
+- **로그**: 태그 `wlan_netdev_restore`. 다시 넣지 못한 설정과 시작하지 못한 유닛은 `err` 로 남는다.
 
 ### 설계 원칙
 

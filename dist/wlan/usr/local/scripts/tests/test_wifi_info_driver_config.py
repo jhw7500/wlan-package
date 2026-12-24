@@ -13,6 +13,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1]
 WIFI_SH = SCRIPTS / "wifi.sh"
 WIFI_INIT = SCRIPTS / "wifi_init.sh"
+RADIO_LIB = SCRIPTS / "wifi_radio_setup_lib.sh"
 TEMPLATE = SCRIPTS.parents[2] / "opt/wlan/config/wifi_init_conf.json"
 KEYS = {"CAL_DATA_CFG": "CAL_DATA_CFG", "TXPWRLIMIT": "TXPWRLIMIT_PATH"}
 
@@ -87,8 +88,8 @@ def test_info_for_all_interfaces_lists_each_override(board, label, key):
         value, "mlan0=cts/zero.conf (overrides global)", "mlan1=cts/one.conf (overrides global)"]
 
 
-def boot_function(name, indent):
-    source = WIFI_INIT.read_text()
+def boot_function(name, indent, path=WIFI_INIT):
+    source = path.read_text()
     start = source.index(f"{indent}{name}() {{\n")
     end = f"\n{indent}}}\n"
     return source[start:source.index(end, start) + len(end)]
@@ -107,7 +108,7 @@ def boot_choice(key, iface, tmp_path):
                 + boot_function("_apply_cal_data_cfg", "    ") + f"_apply_cal_data_cfg {iface} SD9098\n")
     else:
         body = (boot_line("TXPWRLIMIT_PATH=$(jq") + "logger() { :; }\n"
-                + f'mlanutl() {{ echo "$3" >> "{tmp_path}/sent"; }}\n' + boot_function("apply_iface_txpwrlimit", "")
+                + f'mlanutl() {{ echo "$3" >> "{tmp_path}/sent"; }}\n' + boot_function("apply_iface_txpwrlimit", "", RADIO_LIB)
                 + f'apply_iface_txpwrlimit {iface} true\n[ ! -e "{tmp_path}/sent" ] || sort -u "{tmp_path}/sent"\n')
     script = tmp_path / "boot.sh"
     script.write_text("tag=t\n" + body)

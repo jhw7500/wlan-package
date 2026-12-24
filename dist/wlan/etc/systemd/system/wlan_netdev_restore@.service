@@ -1,0 +1,13 @@
+[Unit]
+Description=Restart units that were running before %i was recreated
+# 펌웨어 복구로 장치가 다시 생기면 wlan_wpa_reattach.sh(udev add)가 건다(#622). 적어 둔 유닛이 있을 때만
+# 걸리므로 enable 하지 않는다. supplicant 가 설정을 넣고 뜬 뒤에 시작한다.
+BindsTo=sys-subsystem-net-devices-%i.device
+After=sys-subsystem-net-devices-%i.device wifi_init.service wpa_supplicant@%i.service
+PartOf=wifi_init.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+TimeoutStartSec=60
+ExecStart=/usr/local/scripts/wlan_netdev_restore.sh units %i

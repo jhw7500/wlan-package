@@ -24,6 +24,9 @@ TimeoutStopSec=10
 # After=의 순서만으로 parent 성공은 보장되지 않는다. udev reattach/별도 start도
 # MAC 초기화 실패(status 78)에서는 차단하고, 설정 수정 뒤 parent restart로 복구한다.
 ExecCondition=/usr/local/scripts/wlan_mac_ready.sh %i
+# 펌웨어 복구로 장치가 다시 생겼으면 연결 전에 부팅 때의 무선 설정을 다시 넣는다(#622). 장치가 그대로면
+# 바로 끝난다. 실패하거나 시간이 넘어도 연결은 진행한다('-').
+ExecStartPre=-/usr/local/scripts/wlan_netdev_restore.sh settings %i
 ExecStartPre=/bin/mkdir -p /var/log/cantops/wpa/%I
 ExecStartPre=/bin/sh -c 'echo "$(date "+%%Y-%%m-%%d %%H:%%M:%%S.%%3N") wpa_supplicant[info] %I: START" >> /var/log/cantops/wpa/%I/wpa.log'
 ExecStart=/usr/sbin/wpa_supplicant -c/etc/wpa_supplicant/wpa_supplicant-%I.conf -i%I -d

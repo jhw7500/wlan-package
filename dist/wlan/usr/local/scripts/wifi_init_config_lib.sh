@@ -760,7 +760,7 @@ wifi_init_bw_to_he_b2() {
 # 전송률 적응으로 20/40 MHz 중 골라 송신하고, 꺼져 있으면 20 MHz 로만 송신한다. 위 능력 값(htcapinfo bit17·
 # HE B2)만 내리면 HE 연결의 보드 송신은 40 MHz 로 남았다(2026-12-02 보드 1, 80 MHz HE AP: bw 40 바로 뒤
 # bw 20 에서 AP 수신 폭 40 MHz, 같은 상태에서 0x61 → 바로 20, 0x63 → 다시 40). 0x63 은 부팅 기본값
-# (wifi_init.sh apply_iface_radio_defaults)과 같다.
+# (wifi_radio_setup_lib.sh apply_iface_radio_defaults)과 같다.
 wifi_init_bw_to_httx() {
     case "$1" in
         20)         echo 0x00000061 ;;  # Bit 1 clear → 20 MHz 송신만

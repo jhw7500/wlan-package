@@ -51,11 +51,11 @@ def _logical_line(text, idx):
 
 
 def _rule_line():
-    """주석을 제외한 실제 rule 행(단일)."""
+    """재부착 rule 행(단일). 같은 파일의 remove 규칙은 test_netdev_restore.py 가 고정한다."""
     lines = [
         ln.strip()
         for ln in UDEV_RULE.read_text(encoding="utf-8").splitlines()
-        if ln.strip() and not ln.lstrip().startswith("#")
+        if ln.strip() and not ln.lstrip().startswith("#") and 'ACTION=="remove"' not in ln
     ]
     assert len(lines) == 1, f"rule 행이 1개가 아니다: {lines}"
     return lines[0]

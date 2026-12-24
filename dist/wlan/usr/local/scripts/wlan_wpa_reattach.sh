@@ -89,4 +89,10 @@ case "$state" in
         ;;
 esac
 
+# 장치가 사라질 때 돌던 유닛이 적혀 있으면 supplicant 다음에 시작한다(#622). 순서는 유닛의 After= 가 정한다.
+if [ -s "/run/wifi/netdev_units_${iface}" ]; then
+    "$SYSTEMCTL" --no-block restart "wlan_netdev_restore@${iface}.service" \
+        || _err "[$iface] restart wlan_netdev_restore@${iface}.service failed"
+fi
+
 exit 0

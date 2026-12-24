@@ -4,6 +4,7 @@ set -uo pipefail
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 LIB="$SCRIPT_DIR/wifi_fw_config_lib.sh"
 WIFI_INIT="$SCRIPT_DIR/wifi_init.sh"
+RADIO_SETUP="$SCRIPT_DIR/wifi_radio_setup_lib.sh"
 WIFI_CLI="$SCRIPT_DIR/wifi.sh"
 WIFI_EVENT="$SCRIPT_DIR/wifi_event.sh"
 WIFI_CHECKER="$SCRIPT_DIR/wifi_checker.sh"
@@ -966,7 +967,7 @@ for _board in imx93; do
             | jq -c --slurpfile t "$TEMPLATE" '($t[0] | [path(..)]) - [path(..)]')"
 done
 awk '/wifi_fw_apply_antcfg /{a=NR} /wifi_fw_apply_antcfgnss /{b=NR} END{exit !(a && b && b>a)}' \
-    "$WIFI_INIT" \
+    "$RADIO_SETUP" \
     && pass "wifi_init applies antcfgnss after antcfg (ordering constraint)" \
     || fail "wifi_init applies antcfgnss after antcfg (ordering constraint)"
 grep -q 'wifi_fw_validate_product_scan_profile "$WIFI_INIT_CONF_JSON" "$BOARD_TYPE"' "$WIFI_INIT" \
@@ -1214,10 +1215,10 @@ expect_eq "template no longer ships fallback_antcfg" 'null' \
     "$(jq -r '.mlan0.antcfgnss.fallback_antcfg | tostring' "$TEMPLATE")"
 expect_eq "template ships mlan1 antcfg disabled" 'false' "$(jq -r '.mlan1.antcfg.enabled' "$TEMPLATE")"
 expect_eq "template ships mlan1 antcfgnss disabled" 'false' "$(jq -r '.mlan1.antcfgnss.enabled' "$TEMPLATE")"
-grep -q 'wifi_fw_apply_antcfg "$WIFI_INIT_CONF_JSON" "$iface"' "$WIFI_INIT" \
+grep -q 'wifi_fw_apply_antcfg "$WIFI_INIT_CONF_JSON" "$iface"' "$RADIO_SETUP" \
     && pass "wifi_init delegates antcfg apply" \
     || fail "wifi_init does not delegate antcfg apply"
-grep -Eq 'wifi_fw_apply_antcfg "\$WIFI_INIT_CONF_JSON" "\$iface"[[:space:]]*\|\|[[:space:]]*return 1' "$WIFI_INIT" \
+grep -Eq 'wifi_fw_apply_antcfg "\$WIFI_INIT_CONF_JSON" "\$iface"[[:space:]]*\|\|[[:space:]]*return 1' "$RADIO_SETUP" \
     && pass "wifi_init stops before association when verified antcfg fails" \
     || fail "wifi_init ignores verified antcfg failure"
 
@@ -1417,8 +1418,8 @@ wifi_fw_mcs_cold_success "$COLD_FLAG" 2>/dev/null || true
 expect_eq "successful MCS verification clears cold marker" no "$([ -e "$COLD_FLAG" ] && echo yes || echo no)"
 
 grep -q 'wifi_fw_config_lib.sh' "$WIFI_INIT" && pass "wifi_init sources FW config library" || fail "wifi_init does not source FW config library"
-grep -q 'wifi_fw_apply_rate' "$WIFI_INIT" && pass "wifi_init delegates rate apply" || fail "wifi_init does not delegate rate apply"
-grep -q 'wifi_fw_apply_mcs_verified' "$WIFI_INIT" && pass "wifi_init verifies MCS" || fail "wifi_init does not verify MCS"
+grep -q 'wifi_fw_apply_rate' "$RADIO_SETUP" && pass "wifi_init delegates rate apply" || fail "wifi_init does not delegate rate apply"
+grep -q 'wifi_fw_apply_mcs_verified' "$RADIO_SETUP" && pass "wifi_init verifies MCS" || fail "wifi_init does not verify MCS"
 grep -q 'wifi_fw_config_lib.sh' "$WIFI_EVENT" \
     && pass "wifi_event sources FW config library" \
     || fail "wifi_event does not source FW config library"
@@ -1434,7 +1435,7 @@ else
 fi
 expect_eq "wifi_checker reserves serialized wifi restart for station dump faults" 1 \
     "$(grep -Ec 'wifi "?\$IFACE"? restart' "$WIFI_CHECKER" || true)"
-if grep -q '^apply_mcs_tier()' "$WIFI_INIT"; then fail "legacy unverified MCS apply remains"; else pass "legacy unverified MCS apply removed"; fi
+if grep -q '^apply_mcs_tier()' "$WIFI_INIT" "$RADIO_SETUP"; then fail "legacy unverified MCS apply remains"; else pass "legacy unverified MCS apply removed"; fi
 expect_eq "mlan1 HE template is empty" '' "$(jq -r '.mlan1.mcs_tier.he' "$TEMPLATE")"
 if grep -q 'Applied live.*reconnect to take effect' "$WIFI_CLI"; then
     fail "CLI still claims connected live MCS changes association capability"
