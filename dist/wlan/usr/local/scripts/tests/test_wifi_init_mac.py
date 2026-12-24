@@ -124,6 +124,10 @@ exec {shlex.quote(sys.executable)} "$@"
     library.write_text((SCRIPTS / library.name).read_text().replace("/sys/class/net", str(sysfs)))
     harness = f"""set -euo pipefail
 . {shlex.quote(str(library))}
+. {shlex.quote(str(SCRIPTS / 'wifi_fw_config_lib.sh'))}
+WIFI_CHIP_FW_FILE={shlex.quote(str(tmp_path / 'chip_fw'))}
+MOD_PARA=cts/wifi_mod_para.conf
+dmesg() {{ :; }}
 tag=wifi_init-test
 BRIDGE_IFACE=mlan0
 BRIDGE_NONE=false

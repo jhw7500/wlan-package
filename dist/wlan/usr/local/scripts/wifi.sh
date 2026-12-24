@@ -2759,7 +2759,7 @@ usage() {
     echo "       wifi {0|1|mlan0|mlan1} radio-discard : staged mode/bw 변경 취소"
     echo "       wifi txpwr {0|1|2|3|no|default|low|test|*.conf} : persist"
     echo "       wifi cal {0|1|2|None|WlanCalData_ext.conf|WlanCalData_ext_RD.conf|*} : persist"
-    echo "       wifi mfg {0|1|off|on} : persist"
+    echo "       wifi mfg {0|1|off|on} : persist (재부팅해야 적용)"
     echo "       wifi ant {0|1|internal|external} : runtime"
     echo "       wifi set {fem|azure} : apply preset configuration profile"
     echo "       wifi stand {n|ac|ax|4|5|6} : persist"
@@ -3003,6 +3003,11 @@ wifi_mfg_write() {
         && python3 /usr/local/logger/wifi_config.py "$1" fw_name "$3" && return 0
     echo "Error: mfg settings not fully written (mfg_mode=$2, fw_name=$3); some of them may have changed" >&2
     return 1
+}
+
+# 드라이버만 다시 올리면 칩에 있던 펌웨어가 그대로 남는다(#630).
+wifi_mfg_reboot_note() {
+    echo "Reboot to apply: restarting wifi_init keeps the firmware already on the chip."
 }
 
 # iface에 해당하는 .network 파일 경로. 같은 iface에 여러 개면 가장 최근(mtime) 것 —
@@ -3310,9 +3315,10 @@ show_info() {
 
         # MFG 상태 — SoT는 mod_para.conf의 mfg_mode= (wifi_init.sh 등 정책 스크립트와 동일
         # 라인앵커 grep). fw_name은 활성 버스 블록(_0)에서, mfg_loaded flag는 "현재 드라이버가
-        # mfg 모드로 로드됨"(wifi_init.sh 멱등 가드 기준)을 뜻한다.
+        # mfg 모드로 로드됨"(wifi_init.sh 멱등 가드 기준)을 뜻한다. chip_fw는 칩에 마지막으로
+        # 내려받은 펌웨어이고, fw_name과 다르면 재부팅해야 설정이 적용된다(#630).
         echo "[MFG]"
-        local _mfg_mp _mfg_mode _mfg_blk _mfg_fw _mfg_loaded
+        local _mfg_mp _mfg_mode _mfg_blk _mfg_fw _mfg_loaded _chip_fw _fw_note=""
         _mfg_mp="cts/wifi_mod_para.conf"
         if [ -f "$WIFI_INIT_CONF_JSON" ] && command -v jq >/dev/null 2>&1; then
             _mfg_mp=$(jq -r '.global.MOD_PARA // "cts/wifi_mod_para.conf"' "$WIFI_INIT_CONF_JSON" 2>/dev/null) || _mfg_mp="cts/wifi_mod_para.conf"
@@ -3324,13 +3330,18 @@ show_info() {
         _mfg_fw=$(grep -A20 "^${_mfg_blk}_0 " "/lib/firmware/$_mfg_mp" 2>/dev/null | grep -m1 'fw_name=' | sed 's/.*fw_name=//' | tr -d ' ')
         _mfg_loaded="no"
         [ -f /run/wifi/mfg_loaded ] && _mfg_loaded="yes"
+        _chip_fw=$(wifi_chip_fw_read) || _chip_fw=""
+        if [ -n "$_chip_fw" ] && [ -n "$_mfg_fw" ] && [ "$_chip_fw" != "$_mfg_fw" ]; then
+            _fw_note=" — 재부팅 필요(칩에 다른 펌웨어가 있음)"
+        fi
         echo "  mfg_mode      : $_mfg_mode (SoT: /lib/firmware/$_mfg_mp)"
         echo "  fw_name       : ${_mfg_fw:-N/A} (${_mfg_blk}_0)"
+        echo "  chip_fw       : ${_chip_fw:-N/A} (마지막으로 내려받은 펌웨어)"
         echo "  mfg_loaded    : $_mfg_loaded (/run/wifi/mfg_loaded)"
         if [ "$_mfg_mode" == "1" ]; then
-            echo "  profile       : MFG — STA/FW 유닛 disable+stop, checker idle, 재부팅 정책 거부(비상/과열 제외)"
+            echo "  profile       : MFG — STA/FW 유닛 disable+stop, checker idle, 재부팅 정책 거부(비상/과열 제외)$_fw_note"
         else
-            echo "  profile       : normal"
+            echo "  profile       : normal$_fw_note"
         fi
         echo ""
     fi
@@ -4146,6 +4157,7 @@ case "$1" in
     echo "Updated (BUS_TYPE=$BUS_TYPE, BLUETOOTH=$BT):"
     echo "  fw_name=${FW_NAME}"
     echo "  mfg_mode=$2"
+    wifi_mfg_reboot_note
     exit 0
     ;;
   cal)
@@ -5112,11 +5124,13 @@ case "$2" in
         else FW_NAME="cts/sd9098_wlan_v1.bin"; fi
         wifi_mfg_write "$1" 0 "$FW_NAME" || exit 1
         echo "mfg_mode set to off for $IFACE (BUS_TYPE=$BUS_TYPE, BLUETOOTH=$BT)"
+        wifi_mfg_reboot_note
     elif [ "$3" == "on" ] || [ "$3" == "1" ]; then
         if [ "$BT" == "true" ]; then FW_NAME="cts/sduart9098_combo.bin"
         else FW_NAME="cts/sd9098_wlan.bin"; fi
         wifi_mfg_write "$1" 1 "$FW_NAME" || exit 1
         echo "mfg_mode set to on for $IFACE (BUS_TYPE=$BUS_TYPE, BLUETOOTH=$BT)"
+        wifi_mfg_reboot_note
     else
         usage
     fi
