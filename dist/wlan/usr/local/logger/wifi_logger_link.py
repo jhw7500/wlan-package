@@ -857,13 +857,15 @@ WIFI_RUN_DIR = "/run/wifi"
 
 
 class TxStallDetector:
-    """창(window_sec)마다 넘긴 수와 보낸 수의 증가량을 비교한다. 보낸 수가 넘긴 수의 1/4 미만인 창이
-    windows 번 이어지면 (level, text) 로 의심 1줄, 1/2 이상인 창이 나오면 해소 1줄을 돌려준다.
-    두 수가 모두 min_handed 미만인 창은 세지도 끊지도 않지만, 의심 창 사이가 gap_sec 를 넘으면 처음부터
+    """창(window_sec)마다 넘긴 수와 보낸 수의 증가량을 비교한다. 보낸 수가 넘긴 수의 1/2 미만인 창이
+    windows 번 이어지고 그 창들을 합쳐 1/4 미만이면 (level, text) 로 의심 1줄, 1/2 이상인 창이 나오면
+    해소 1줄을 돌려준다. 창마다 1/4 을 넘는지 보지 않는 것은 멈춘 동안에도 스캔 전후에는 일부가 나가기
+    때문이다(보드 실측: 이어진 창에서 50 중 6, 58 중 21).
+    두 수가 모두 min_handed 미만인 창은 세지도 끊지도 않지만, 세는 창 사이가 gap_sec 를 넘으면 처음부터
     센다. 넘긴 수를 먼저 읽으므로 그 사이에 몰아 보낸 프레임은 보낸 수에 먼저 잡힌다 — 넘긴 수가 적어도
     보낸 수가 min_handed 이상이면 정상 창이다. AP 가 바뀌거나 connected time·비콘·카운터 가운데 하나라도 줄면(재연결) 기준을 다시 잡는다.
     재연결하면 묶음 수만 0 이 되고 넘긴 수는 이어지므로, 계산한 값이 아니라 원래 값을 각각 본다.
-    stalled 는 판정이 서 있는 동안의 근거(dict)이고, 의심 창이 이어지는 동안 창마다 새 dict 로 바뀐다."""
+    stalled 는 판정이 서 있는 동안의 근거(dict)이고, 의심이 이어지는 동안 창마다 새 dict 로 바뀐다."""
 
     def __init__(self, window_sec, min_handed, windows, gap_sec):
         self.window_sec = window_sec
@@ -878,9 +880,9 @@ class TxStallDetector:
         self.stalled = None
         self._prev = None    # 바로 앞 표본 — 재연결은 연속 표본 사이에서 본다
         self._base = None    # 현재 창의 시작 표본
-        self._start = None   # 이어진 의심 창의 첫 시작 표본
-        self._count = 0
-        self._last = None    # 마지막 의심 창이 끝난 시각
+        self._recent = []    # 이어진 1/2 미만 창 가운데 마지막 windows 개: (시작 표본, 넘긴 수, 보낸 수)
+        self._last = None    # 그 마지막 창이 끝난 시각
+        self._start = None   # 합이 1/4 미만이 된 첫 창의 시작 표본
 
     def update(self, now, bssid, conn, bcn, handed, bundled, sent, failed):
         if handed is None or bundled is None or sent is None:
@@ -899,26 +901,28 @@ class TxStallDetector:
             return None
         base, self._base = self._base, cur
         if span > 2 * self.window_sec:
-            self._count = 0
+            self._recent = []
             return None
         d_handed, d_sent, _ = self._delta(base, cur)
         if d_handed < self.min_handed and d_sent < self.min_handed:
             return None
-        if d_sent * 4 >= d_handed:
-            self._count = 0
-            if d_sent * 2 < d_handed:
-                return None
+        if d_sent * 2 >= d_handed:
+            self._recent = []
             self.stalled = None
             if self._since is None:
                 return None
             duration, self._since = int(now - self._since), None
             return ("info", f"TX_STALL cleared after {duration}s: handed=+{d_handed} sent=+{d_sent}")
-        if self._count == 0 or now - self._last > self.gap_sec:
-            self._count, self._start = 0, base
-        self._count += 1
+        if self._recent and now - self._last > self.gap_sec:
+            self._recent = []
+        self._recent = [*self._recent, (base, d_handed, d_sent)][-self.windows:]
         self._last = now
-        if self._count < self.windows:
+        if (len(self._recent) < self.windows
+                or sum(w[2] for w in self._recent) * 4 >= sum(w[1] for w in self._recent)):
+            self._start = None
             return None
+        if self._start is None:
+            self._start = self._recent[0][0]
         first = self.stalled is None
         if self._since is None:
             self._since = self._start[0]

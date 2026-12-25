@@ -1616,7 +1616,7 @@
             "tx_stall_enabled": {
               "type": "boolean",
               "default": true,
-              "description": "송신 멈춤 감지 로그. 10초 창마다 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 비교해, 넘긴 수가 10 이상인데 보낸 수가 1/4 미만인 창이 3번 이어지면 logger.log 에 warn 1줄, 1/2 이상으로 회복되면 info 1줄 남긴다. 복구는 checker.TX_STALL_RECONNECT 가 맡는다",
+              "description": "송신 멈춤 감지 로그. 10초 창마다 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 비교해, 넘긴 수가 10 이상인데 보낸 수가 1/2 미만인 창이 3번 이어지고 셋을 합쳐 1/4 미만이면 logger.log 에 warn 1줄, 1/2 이상으로 회복되면 info 1줄 남긴다. 복구는 checker.TX_STALL_RECONNECT 가 맡는다",
               "x-ui-editable": "yes",
               "x-apply-timing": "daemon-restart",
               "x-consumer": "wifi_logger_link.py"
@@ -2687,7 +2687,7 @@
             "tx_stall_enabled": {
               "type": "boolean",
               "default": true,
-              "description": "송신 멈춤 감지 로그. 10초 창마다 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 비교해, 넘긴 수가 10 이상인데 보낸 수가 1/4 미만인 창이 3번 이어지면 logger.log 에 warn 1줄, 1/2 이상으로 회복되면 info 1줄 남긴다. 복구는 checker.TX_STALL_RECONNECT 가 맡는다",
+              "description": "송신 멈춤 감지 로그. 10초 창마다 드라이버가 펌웨어에 넘긴 프레임 수와 펌웨어가 보낸 수를 비교해, 넘긴 수가 10 이상인데 보낸 수가 1/2 미만인 창이 3번 이어지고 셋을 합쳐 1/4 미만이면 logger.log 에 warn 1줄, 1/2 이상으로 회복되면 info 1줄 남긴다. 복구는 checker.TX_STALL_RECONNECT 가 맡는다",
               "x-ui-editable": "yes",
               "x-apply-timing": "daemon-restart",
               "x-consumer": "wifi_logger_link.py"
