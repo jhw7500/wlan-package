@@ -26,6 +26,9 @@ IDLE = (4, 0, 0, 0)
 # 묶어 보내면 펌웨어는 묶음 하나를 1 로 센다(실측: 180개를 보내 118 로 셈, 그중 묶음 62개).
 BUNDLED = (180, 124, 118, 0)
 SMALL_BUNDLED = (3000, 2980, 120, 0)
+# 멈춘 동안에도 스캔 전후에는 일부가 나간다(보드 실측, 이어진 네 창).
+LEAKING = [(50, 0, 15, 36), (50, 0, 12, 45), (58, 0, 21, 37), (50, 0, 6, 44)]
+PARTLY = (60, 0, 20, 0)
 
 
 class Feed:
@@ -91,9 +94,37 @@ def test_normal_traffic_is_never_reported(fine):
     assert f.det.stalled is None
 
 
-def test_a_healthy_window_restarts_the_count():
+def test_a_stall_that_lets_a_part_through_is_reported():
     f = Feed()
-    events = [f.step(w) for w in (STOPPED, STOPPED, LIGHT, STOPPED, STOPPED)]
+    events = [f.step(w) for w in LEAKING]
+    assert events == [None] * 3 + [
+        ("warn", "TX_STALL suspect: handed=+158 sent=+39 failed=+126 in 30s")]
+
+
+@pytest.mark.parametrize("sent, reported", [
+    ((10, 10, 10), False),   # 합이 꼭 1/4
+    ((10, 10, 9), True),
+    ((0, 0, 19), True),      # 마지막 창이 1/2 바로 아래
+    ((0, 0, 20), False),     # 마지막 창이 1/2 — 정상 창
+    ((19, 0, 0), True),
+    ((19, 19, 0), False),
+])
+def test_three_windows_are_judged_by_their_sum(sent, reported):
+    f = Feed()
+    events = [f.step((40, 0, n, 0)) for n in sent]
+    assert [bool(e) for e in events] == [False, False, reported]
+
+
+def test_only_the_last_three_windows_are_summed():
+    f = Feed()
+    assert [f.step(PARTLY) for _ in range(10)] == [None] * 10
+    assert f.step(STOPPED) == ("warn", "TX_STALL suspect: handed=+180 sent=+42 failed=+0 in 30s")
+
+
+@pytest.mark.parametrize("fine", [LIGHT, (10, 0, 10, 0)])
+def test_a_healthy_window_restarts_the_count(fine):
+    f = Feed()
+    events = [f.step(w) for w in (STOPPED, STOPPED, fine, STOPPED, STOPPED)]
     assert events == [None] * 5
     assert f.step(STOPPED) is not None
 
@@ -105,11 +136,20 @@ def test_a_quiet_window_neither_counts_nor_restarts():
     assert f.step(STOPPED) is not None
 
 
+def test_dead_windows_a_minute_apart_add_up():
+    f = Feed()
+    f.step(STOPPED)
+    f.step(STOPPED)
+    for _ in range(5):
+        f.step(IDLE)
+    assert f.step(STOPPED) is not None
+
+
 def test_dead_windows_far_apart_do_not_add_up():
     f = Feed()
     f.step(STOPPED)
     f.step(STOPPED)
-    for _ in range(7):
+    for _ in range(6):
         f.step(IDLE)
     assert f.step(STOPPED) is None
     assert f.step(STOPPED) is None
@@ -247,13 +287,17 @@ def test_still_dead_after_reconnect_is_reported_again():
 
 
 def test_partly_working_link_neither_clears_nor_renews():
-    """1/4 이상 1/2 미만은 고장도 회복도 아니다. 근거를 새로 쓰지 않아 복구 요청이 낡게 둔다."""
+    """세 창의 합이 1/4 이상이고 1/2 이상인 창이 없으면 고장도 회복도 아니다. 근거를 새로 쓰지 않아
+    복구 요청이 낡게 둔다."""
     f = Feed()
-    for _ in range(3):
-        f.step(STOPPED)
+    f.dead()
+    assert [f.step(PARTLY) for _ in range(2)] == [None] * 2
     before = f.det.stalled
-    assert f.step((60, 0, 20, 0)) is None
+    assert before == {"handed": 300, "sent": 46, "failed": 0, "seconds": 50}
+    assert [f.step(PARTLY) for _ in range(5)] == [None] * 5
     assert f.det.stalled is before
+    assert f.step(STOPPED) is None
+    assert f.det.stalled == {"handed": 180, "sent": 42, "failed": 0, "seconds": 30}
 
 
 # ---- 루프 연결부: 상태 파일 --------------------------------------------------
