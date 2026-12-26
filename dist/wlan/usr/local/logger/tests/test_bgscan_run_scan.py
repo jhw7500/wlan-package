@@ -400,7 +400,7 @@ def test_periodic_scan_lock_contention_defers_full_interval_without_subprocess(
             pass
         return last_now
 
-    monkeypatch.setattr(wifi_bgscan.time, "time", fake_time)
+    monkeypatch.setattr(wifi_bgscan.time, "monotonic", fake_time)
     sleep_calls = 0
 
     def fake_sleep(_seconds):
@@ -503,7 +503,7 @@ def test_periodic_scan_passes_the_connected_freq_to_the_request(tmp_path, monkey
             pass
         return last_now
 
-    monkeypatch.setattr(wifi_bgscan.time, "time", fake_time)
+    monkeypatch.setattr(wifi_bgscan.time, "monotonic", fake_time)
     sleep_calls = 0
 
     def fake_sleep(_seconds):
@@ -842,7 +842,7 @@ def test_periodic_scan_passes_the_running_link_to_the_request(tmp_path, monkeypa
             pass
         return last_now
 
-    monkeypatch.setattr(wifi_bgscan.time, "time", fake_time)
+    monkeypatch.setattr(wifi_bgscan.time, "monotonic", fake_time)
     sleep_calls = 0
 
     def fake_sleep(_seconds):
