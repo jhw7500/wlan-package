@@ -1,5 +1,5 @@
 Package: wlan-proc
-Version: 0.8.19
+Version: 0.8.20
 Section: net
 Priority: optional
 Architecture: arm64
@@ -93,3 +93,4 @@ Description: WLAN Application
  0.8.17 : 수정(#611) — wifi 2 mac find 로 eth0 에 직결된 유선 장치 MAC 을 듣기·IP(ARP)·링크 재연결 세 방식으로 찾고, link 방식은 그사이 다른 경로가 쓴 eth0 경로·고정 neigh 를 덮지 않으며, wifi {0|1} br peer 를 없앤다
  0.8.18 : 수정 묶음(#614·#616·#618·#619) — imx93 드라이버를 wlan-driver-v2 0786970 으로 바꿔 스캔이 운용 채널을 건너뛰어도 survey [in use] 행이 남게 하고, SDIO·Wi-Fi 브링업 상태를 읽기 전용으로 판정하는 diag-9098-sdio.sh 를 넣으며, wifi mon 이 띄어 쓴 옵션 값을 받고, wifi net apply·status 의 인터페이스를 wifi 바로 다음에 쓰며, mlan0 로거를 멈출 때 남던 틀린 캡처 정지 기록을 없앤다
  0.8.19 : 수정 묶음(#621·#624·#625) — 펌웨어 복구가 성공하면 재부팅하지 않아도 로거·브리지 유닛과 무선 설정이 돌아오고, 부팅 중 복구한 wifi_mod_para.conf 로 제조 모드와 펌웨어 이름을 정하며, wifi log dump 가 설정 백업을 빼고 깨진 묶음을 실패로 알리고, wifi config·mfg 가 쓰지 못하면 실패로 끝나며, iw event 가 죽으면 wifi_event 가 다시 시작되고, wifi info 가 인터페이스별 CAL·송신 출력 파일을 보이며, imx93 드라이버를 wlan-driver-v2 305ade55 로 바꿔 짧은 수신 프레임에서 프레임 뒤의 메모리를 읽지 않게 한다
+ 0.8.20 : 수정 묶음(#627·#630·#631·#633·#634·#638·#640) — 50 MB 를 넘은 로그가 그날 안에 회전하고 회전본을 30개까지 남기며, 제조 모드나 블루투스 설정을 바꾸고 재부팅하지 않으면 알려 주고, 연결은 유지되는데 송신만 멈춘 상태를 기록하며 (재연결은 설정으로 켬), 데몬이 메모리를 약 89 MiB 덜 쓰고, wifi mscan 이 SSID 를 지정해 찾으며, imx93 드라이버를 wlan-driver-v2 a72371e 로 바꿔 펌웨어 복구 실패와 로밍 실패 뒤 원래 AP 로 돌아가지 못하던 문제를 고친다
