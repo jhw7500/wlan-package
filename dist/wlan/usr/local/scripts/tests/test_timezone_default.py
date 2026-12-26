@@ -28,7 +28,7 @@ def postinst_lines():
 
 
 def test_postinst_sets_the_zone_only_in_the_default_block_before_the_safe_time():
-    # set-time reads its argument in the zone in force, so the default zone comes first.
+    # json_merge creates the settings JSON that marks a later install, so the block comes before it.
     lines = postinst_lines()
     begin = index_of(lines, lambda line: line == BEGIN, "block start")
     end = index_of(lines, lambda line: line == END, "block end")

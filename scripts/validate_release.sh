@@ -267,6 +267,14 @@ validate_control_archive() {
             echo "release gate: package control member is not regular: $rel" >&2
             return 1
         }
+        # build.sh adds this one line to the packaged control only (#643); every other line must match the source.
+        if [ "$rel" = control ]; then
+            [[ "$(dpkg-deb -f "$deb" Build-Epoch)" =~ ^[1-9][0-9]{9}$ ]] || {
+                echo "release gate: package control must have one 'Build-Epoch: <10-digit seconds>' line" >&2
+                return 1
+            }
+            sed -i '/^Build-Epoch:/d' "$expected_dir/control" "$actual_dir/control"
+        fi
         cmp -s "$expected_dir/$rel" "$actual_dir/$rel" || {
             echo "release gate: package control member differs from source: $rel" >&2
             return 1
