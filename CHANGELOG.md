@@ -16,6 +16,12 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 정확한 시각은 전처럼 시각 동기나 `wtime sync` 가 맞춘다. 빌드 PC 의 시계가 미래면 보드도 그 시각으로 간다.
   - 릴리스 게이트는 `control` 에서 이 한 줄만 저장소와 다른 것을 허용한다. 줄이 없거나 형식이 틀리면 거부한다. 같은 커밋을 다시 빌드해도 이 줄은 달라진다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_build_epoch.py`, `scripts/validate_release_test.sh`.
+- **시계가 뒤로 가도 로밍·bgscan·통계 로그·브리지 시작이 멈추지 않는다**(#645, SemVer patch)
+  - 전에는 지난 시간을 벽시계로 쟀다. 시각 동기나 `wtime sync` 가 시계를 뒤로 옮기면 그만큼 더 기다렸다. 예를 들어 10분 뒤로 가면 다음 bgscan 이 11분 뒤에 돌고, 직전 AP 로 돌아가는 로밍이 10분 동안 막혔다.
+  - 시계 설정의 영향을 받지 않는 단조 시계로 잰다. 대상은 로밍의 왕복·횟수 억제와 신호 추세, 다른 SSID 전환 실패 뒤의 대기, bgscan 주기, 통계 로그 주기, 브리지의 유선 링크 대기와 끊김 판정이다. 설정 키와 기본값은 그대로다.
+  - `/run/wifi/last_roam_scan_<iface>` 의 값이 epoch 초에서 부팅 뒤 지난 초로 바뀐다. 읽는 곳은 bgscan 뿐이다. 업데이트하고 재부팅하기 전에 옛 값이 섞이면 무시한다.
+  - 끊긴 뒤의 재연결 요청(`wifi_checker.sh`)과 재부팅을 넘어 남는 대기 시간(`wlan_reboot_policy.sh`, `wlan_fw_watch.sh`)은 그대로 벽시계를 쓴다.
+  - 고정하는 테스트: `dist/wlan/usr/local/logger/tests/test_clock_step.py`, `dist/wlan/usr/local/scripts/tests/test_bridge_clock_step.py`.
 
 ## 0.8.20 (2026-12-26)
 

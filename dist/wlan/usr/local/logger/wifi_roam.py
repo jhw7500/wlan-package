@@ -262,7 +262,7 @@ def track_association(station, gs, now=None):
     if not cur or cur == gs["bssid"]:
         return False
     gs["bssid"] = cur
-    gs["assoc_ts"] = time.time() if now is None else now
+    gs["assoc_ts"] = time.monotonic() if now is None else now
     gs["reset_rssi"] = None
     gs["suppressed"] = 0
     return True
@@ -306,7 +306,7 @@ def good_signal_reset_allowed(cur_rssi, last_reset_rssi, last_assoc_ts, now=None
     if last_reset_rssi is None:
         return True, "no-baseline"
     if last_assoc_ts is not None:
-        now = time.time() if now is None else now
+        now = time.monotonic() if now is None else now
         if now - last_assoc_ts < GOOD_SIGNAL_GATE_GRACE_SEC:
             return True, "post-assoc-grace"
     delta = abs(cur_rssi - last_reset_rssi)
@@ -763,7 +763,7 @@ class RSSITrendTracker:
 
     def add_sample(self, rssi):
         """RSSI 샘플 추가"""
-        now = time.time()
+        now = time.monotonic()
         self.rssi_history.append((now, rssi))
 
         # 오래된 샘플 제거
@@ -849,7 +849,7 @@ class PingPongPreventer:
 
     def add_roam(self, from_bssid, to_bssid):
         """로밍 기록 추가"""
-        now = time.time()
+        now = time.monotonic()
         self.roam_history.append((now, from_bssid, to_bssid))
 
         # 오래된 기록 제거
@@ -867,7 +867,7 @@ class PingPongPreventer:
         is_ping_pong 과 동일 규칙이되 경고를 남기지 않는다. 후보마다 매 tick
         호출되는 자리라 로그를 남기면 억제 구간 내내 warn 이 반복된다.
         반환: None(허용) / "too-many-roams" / "round-trip"."""
-        now = time.time()
+        now = time.monotonic()
 
         # 최근 로밍 횟수 확인
         recent = [t for t, _f, _tb in self.roam_history
@@ -904,7 +904,7 @@ class PingPongPreventer:
 
     def get_roam_count(self):
         """최근 로밍 횟수 반환"""
-        now = time.time()
+        now = time.monotonic()
         recent = [t for t, _, _ in self.roam_history if now - t < self.window_seconds]
         return len(recent)
 
@@ -932,17 +932,17 @@ class CrossSsidCooldown:
         e = self.entries.setdefault(ssid, {"fails": 0, "until": 0.0})
         e["fails"] += 1
         if e["fails"] <= self.retry_count:
-            e["until"] = time.time()  # cooldown 없음 → 다음 평가 tick에 재시도 허용
+            e["until"] = time.monotonic()  # cooldown 없음 → 다음 평가 tick에 재시도 허용
         else:
             over = e["fails"] - self.retry_count
-            e["until"] = time.time() + post_sleep + compute_no_result_backoff(over)
+            e["until"] = time.monotonic() + post_sleep + compute_no_result_backoff(over)
 
     def is_cooling(self, ssid):
         """ssid가 cooldown 중이면 True. fails는 유지(성공 clear 전까지)."""
         e = self.entries.get(ssid)
         if not e:
             return False
-        return time.time() < e["until"]
+        return time.monotonic() < e["until"]
 
     def clear(self, ssid):
         """cross-SSID 전환 성공 → 해당 ssid의 실패 카운트/ cooldown 해제."""
@@ -3121,7 +3121,8 @@ def _record_roam_scan_time():
         os.makedirs(os.path.dirname(LAST_SCAN_TIME_FILE) or ".", exist_ok=True)
         tmp_path = f"{LAST_SCAN_TIME_FILE}.tmp"
         with open(tmp_path, "w") as f:
-            f.write(str(time.time()))
+            # 두 데몬이 같은 부팅의 단조 시계로 비교한다. 벽시계는 시각 동기가 뒤로 옮길 수 있다.
+            f.write(str(time.monotonic()))
         os.replace(tmp_path, LAST_SCAN_TIME_FILE)
     except Exception as e:
         if not _SCAN_TIME_WRITE_WARNED:

@@ -127,7 +127,7 @@ def run_logger(monkeypatch, tmp_path, seq, iface="mlan0", before=lambda i, flags
     monkeypatch.setattr(stat, "get_link_info", link)
     monkeypatch.setattr(stat, "os", _os_proxy(iface, flags))
     monkeypatch.setattr(stat, "time", SimpleNamespace(
-        time=lambda: clock[0],
+        monotonic=lambda: clock[0],
         sleep=lambda s: clock.__setitem__(0, clock[0] + s),
         strftime=real_time.strftime,
     ))
@@ -387,3 +387,16 @@ def test_fail_restarts_from_zero_after_a_stat_reset(monkeypatch, tmp_path, trigg
     assert len([line for line in run.lines if "stat init!!" in line]) == 1
     assert [m["fail"] for m in _stat_lines(run.lines, A)] == ["0", "2", "3", "5", "1"]
     assert run.totals[A]["tx_fail"] == 1
+
+
+def test_log_period_holds_when_the_retry_counters_start_or_go_back(monkeypatch, tmp_path):
+    """재시도 카운터의 첫 표본과 감소는 따로 빠져나가는 길이다. 여기서도 다음 줄까지 한 주기를 둔다(#645)."""
+    counters = iter([(10, 100), (20, 200), (5, 50), (6, 60)])
+    monkeypatch.setattr(stat, "parse_log", lambda _log: next(counters))
+    run = run_logger(monkeypatch, tmp_path, [A] * 6)
+    assert len([line for line in run.lines if "RETRY:" in line]) == 4
+
+
+def test_log_timer_starts_on_the_clock_it_is_compared_with():
+    """벽시계 값으로 시작하면 단조 시계가 따라잡지 못해 통계 줄이 나오지 않는다(#645)."""
+    assert stat.last_log_time <= real_time.monotonic()

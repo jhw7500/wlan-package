@@ -241,6 +241,7 @@ dist/wlan/usr/local/logger/tests/test_bgscan_construct_cmd.py
 dist/wlan/usr/local/logger/tests/test_bgscan_load_json.py
 dist/wlan/usr/local/logger/tests/test_bgscan_parse_conf.py
 dist/wlan/usr/local/logger/tests/test_bgscan_run_scan.py
+dist/wlan/usr/local/logger/tests/test_clock_step.py
 dist/wlan/usr/local/logger/tests/test_config_default_sync.py
 dist/wlan/usr/local/logger/tests/test_cross_ssid_cooldown.py
 dist/wlan/usr/local/logger/tests/test_defaults_template_consistency.py
@@ -345,6 +346,7 @@ dist/wlan/usr/local/scripts/tests/test_apply_enabled_no_reload.py
 dist/wlan/usr/local/scripts/tests/test_apply_enabled_ntp.py
 dist/wlan/usr/local/scripts/tests/test_apply_enabled_partof_stop.py
 dist/wlan/usr/local/scripts/tests/test_arping_eth0_unmanaged.py
+dist/wlan/usr/local/scripts/tests/test_bridge_clock_step.py
 dist/wlan/usr/local/scripts/tests/test_build_epoch.py
 dist/wlan/usr/local/scripts/tests/test_chip_firmware.py
 dist/wlan/usr/local/scripts/tests/test_devinfo_record.py

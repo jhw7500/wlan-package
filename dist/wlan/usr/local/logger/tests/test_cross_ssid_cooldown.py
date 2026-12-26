@@ -17,9 +17,9 @@ wifi_roam.logger = MagicMock()
 
 @pytest.fixture
 def fake_clock(monkeypatch):
-    """wifi_roam.time.time()을 제어 가능한 가짜 시계로 교체."""
+    """wifi_roam.time.monotonic()을 제어 가능한 가짜 시계로 교체."""
     state = {"now": 1000.0}
-    monkeypatch.setattr(wifi_roam.time, "time", lambda: state["now"])
+    monkeypatch.setattr(wifi_roam.time, "monotonic", lambda: state["now"])
     return state
 
 

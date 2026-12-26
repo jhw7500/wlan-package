@@ -667,7 +667,8 @@ def periodic_scan(conf_path, backend, boot_policy):
     except Exception as e:
         logger.message("err", f"[{IFACE}] initial bgscan config load failed: {e}", _EXTRA_())
 
-    last_time = time.time()
+    # 벽시계로 재면 시각 동기가 시계를 뒤로 옮긴 만큼 스캔이 멈춘다.
+    last_time = time.monotonic()
 
     while True:
         if not os.path.exists(f"/sys/class/net/{IFACE}"):
@@ -688,13 +689,14 @@ def periodic_scan(conf_path, backend, boot_policy):
         try:
             with open(LAST_SCAN_TIME_FILE, "r") as f:
                 roam_scan_time = float(f.read().strip())
-            if roam_scan_time > last_time:
+            # 지금보다 뒤인 값은 같은 시계로 적은 것이 아니다(업데이트 뒤 재부팅 전의 옛 wifi_roam).
+            if last_time < roam_scan_time <= time.monotonic():
                 last_time = roam_scan_time
                 logger.message("info", f"[{IFACE}] bgscan timer reset by roam scan", _EXTRA_())
         except (FileNotFoundError, ValueError):
             pass
 
-        if time.time() - last_time >= interval:
+        if time.monotonic() - last_time >= interval:
             # 연결 상태 확인은 스캔 주기 도래 시에만 수행한다(매 tick wpa_cli 서브프로세스 호출 회피).
             # 미연결(스캔/인증/assoc 중)이면 wpa_supplicant의 재연결 스캔/association과 라디오 경합
             # (-EBUSY)·off-channel 교란을 피하려 skip하고 다음 주기로 back off한다.
@@ -734,7 +736,7 @@ def periodic_scan(conf_path, backend, boot_policy):
                     else:
                         logger.message("info", f"[{IFACE}] scan-transition busy; defer bgscan", _EXTRA_())
             # 성공/실패 무관하게 다음 주기까지 back off (실패 시 1s 폭주 재시도 방지)
-            last_time = time.time()
+            last_time = time.monotonic()
 
         time.sleep(1)
 

@@ -197,6 +197,13 @@ both_up() {
     wireless_up || return 1
 }
 
+# 경과 시간을 잴 때 쓴다. 벽시계는 시각 동기가 뒤로 옮길 수 있고, 그러면 그만큼 더 기다린다.
+uptime_sec() {
+    local up
+    read -r up _ < /proc/uptime
+    echo "${up%%.*}"
+}
+
 wait_for_link_ready() {
     local down_since=0
     local up_since=0
@@ -204,7 +211,7 @@ wait_for_link_ready() {
     local now down_elapsed up_elapsed
 
     while true; do
-        now=$(date +%s)
+        now=$(uptime_sec)
 
         if wired_up; then
             down_since=0
@@ -441,7 +448,7 @@ monitor_bridge_process() {
             return "$rc"
         fi
 
-        now=$(date +%s)
+        now=$(uptime_sec)
 
         if wired_up; then
             wired_down_since=0

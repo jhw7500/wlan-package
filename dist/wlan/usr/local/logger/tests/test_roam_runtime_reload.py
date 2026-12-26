@@ -240,7 +240,7 @@ def test_invalid_roam_scan_option_rejects_entire_reload(env):
 
 def test_pingpong_history_preserved_on_param_change(env):
     prev = wifi_roam.PingPongPreventer(30, 3)
-    prev.roam_history.append((time.time(), "aa", "bb"))
+    prev.roam_history.append((time.monotonic(), "aa", "bb"))
     wifi_roam.ping_pong_preventer = prev
     _write(env, _conf(pp_window=60))
     assert reload_roaming_config(IFACE) is True
@@ -251,7 +251,7 @@ def test_pingpong_history_preserved_on_param_change(env):
 
 def test_symmetric_instances_param_update_preserves_state(env):
     tt = wifi_roam.RSSITrendTracker(5, 30)
-    tt.rssi_history.append((time.time(), -50))
+    tt.rssi_history.append((time.monotonic(), -50))
     cd = wifi_roam.CrossSsidCooldown(2)
     cd.entries["Net"] = {"fails": 1, "until": 0.0}
     wifi_roam.ENABLE_PREDICTIVE_ROAM = True

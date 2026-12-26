@@ -52,8 +52,8 @@ def _globals(tmp_path, monkeypatch):
     yield scan_time_file
 
 
-def test_record_helper_writes_parseable_epoch(_globals):
-    """[헬퍼 계약] 기록 값은 bgscan 이 float() 로 파싱하는 epoch — 공유 헬퍼 회귀망
+def test_record_helper_writes_parseable_monotonic_time(_globals):
+    """[헬퍼 계약] 기록 값은 bgscan 이 float() 로 파싱하는 단조 시계 초 — 공유 헬퍼 회귀망
     (staged/legacy 양 경로가 이 헬퍼를 쓴다; legacy 호출부는 메인루프라 유닛 관례상
     헬퍼 계약으로 커버)."""
     wifi_roam._record_roam_scan_time()

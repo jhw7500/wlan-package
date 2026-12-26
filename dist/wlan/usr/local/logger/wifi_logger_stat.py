@@ -29,7 +29,7 @@ current_ap = ""  # 현재 연결된 AP
 log_interval = 1  # 로그 주기 (초)
 check_interval = 1  # 체크 주기 (초)
 STAT_RESET_INTERVAL = 604800  # 통계 리셋 주기 (7일)
-last_log_time = time.time()  # 마지막 로깅 시간
+last_log_time = time.monotonic()  # 마지막 로깅 시각(벽시계가 뒤로 가도 멈추지 않게 단조 시계)
 tx_retrys = {}
 prev_retry_count = None
 prev_tx_frame_count = None
@@ -472,7 +472,7 @@ def log_stats():
         last_stat[ap_mac]['rx_avg_bps'] = update_avg(last_stat[ap_mac]["time"], last_stat[ap_mac]['rx_avg_bps'], wifi_info['rx_bitrate'])
 	    
         # Log every N seconds
-        if time.time() - last_log_time >= log_interval:
+        if time.monotonic() - last_log_time >= log_interval:
             # Retry rate from mlanutl getlog (cumulative delta)
             global prev_retry_count, prev_tx_frame_count
             log = get_mlanutl_log(IFACE)
@@ -485,7 +485,7 @@ def log_stats():
                     last_stat[ap_mac]["retry_delta"] = 0
                     last_stat[ap_mac]["retry_pct"] = 0.0
                     log_stats_write(last_stat[ap_mac], wifi_info)
-                    last_log_time = time.time()
+                    last_log_time = time.monotonic()
                     continue
                 delta_retry = retry_count - prev_retry_count
                 delta_tx = tx_frame_count - prev_tx_frame_count
@@ -496,7 +496,7 @@ def log_stats():
                     last_stat[ap_mac]["retry_delta"] = 0
                     last_stat[ap_mac]["retry_pct"] = 0.0
                     log_stats_write(last_stat[ap_mac], wifi_info)
-                    last_log_time = time.time()
+                    last_log_time = time.monotonic()
                     continue
                 retry_pct = round((delta_retry / delta_tx) * 100, 1) if delta_tx > 0 else 0.0
                 last_stat[ap_mac]["retry_delta"] = delta_retry
@@ -508,7 +508,7 @@ def log_stats():
                 last_stat[ap_mac]["retry_pct"] = 0.0
 
             log_stats_write(last_stat[ap_mac], wifi_info)
-            last_log_time = time.time()
+            last_log_time = time.monotonic()
 
         time.sleep(check_interval)  # Check every second
         last_stat[ap_mac]["time"] += check_interval
