@@ -345,6 +345,7 @@ dist/wlan/usr/local/scripts/tests/test_apply_enabled_no_reload.py
 dist/wlan/usr/local/scripts/tests/test_apply_enabled_ntp.py
 dist/wlan/usr/local/scripts/tests/test_apply_enabled_partof_stop.py
 dist/wlan/usr/local/scripts/tests/test_arping_eth0_unmanaged.py
+dist/wlan/usr/local/scripts/tests/test_build_epoch.py
 dist/wlan/usr/local/scripts/tests/test_chip_firmware.py
 dist/wlan/usr/local/scripts/tests/test_devinfo_record.py
 dist/wlan/usr/local/scripts/tests/test_fake_hwclock.sh

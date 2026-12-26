@@ -304,6 +304,16 @@ cleanup_package_stage() {
 trap cleanup_package_stage EXIT
 cp -a "${BASEDIR}/dist/wlan" "${PKG_STAGE}/wlan"
 
+# >>> build-epoch
+# postinst 가 보드 시계의 하한으로 읽는 빌드 시각이다(#643). 임시 stage 의 control 에만 넣는다.
+BUILD_EPOCH="${SOURCE_DATE_EPOCH:-$(date +%s)}"
+if ! [[ "$BUILD_EPOCH" =~ ^[1-9][0-9]{9}$ ]]; then
+    echo "Error: SOURCE_DATE_EPOCH must be a 10-digit number of seconds: ${BUILD_EPOCH}" >&2
+    exit 1
+fi
+sed -i "s/^Version:.*/&\\nBuild-Epoch: ${BUILD_EPOCH}/" "${PKG_STAGE}/wlan/DEBIAN/control" || exit 1
+# <<< build-epoch
+
 if [ "${WLAN_PACKAGE_NO_BRIDGE:-0}" = 1 ]; then
     python3 - "${PKG_STAGE}/wlan" <<'PY'
 import json

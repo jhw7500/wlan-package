@@ -167,6 +167,8 @@ make_tree() {
     # Package identity is part of the release contract.  Keep the positive
     # fixture version-agnostic by deriving it from the source control file.
     cp "$SOURCE_TREE/DEBIAN/control" "$PKG/DEBIAN/control"
+    # build.sh adds the build time to the staged control.
+    sed -i 's/^Version:.*/&\nBuild-Epoch: 1790000000/' "$PKG/DEBIAN/control"
     for rel in config templates preinst postinst prerm postrm; do
         cp -p "$SOURCE_TREE/DEBIAN/$rel" "$PKG/DEBIAN/$rel"
     done
@@ -379,6 +381,39 @@ make_tree
 sed -i 's/^Architecture: .*/Architecture: all/' "$PKG/DEBIAN/control"
 build "$WORK/wrong-architecture.deb"
 expect_metadata_rejected Architecture "$WORK/wrong-architecture.deb"
+
+expect_control_rejected() {
+    local message="$1" deb="$2" err="$WORK/control-rejected.err"
+    if validate_pkg "$deb" >/dev/null 2>"$err"; then
+        echo "FAIL: package control accepted: $deb" >&2
+        exit 1
+    fi
+    if ! grep -Fq "$message" "$err"; then
+        echo "FAIL: control rejection did not say: $message" >&2
+        cat "$err" >&2
+        exit 1
+    fi
+}
+
+make_tree
+sed -i '/^Build-Epoch:/d' "$PKG/DEBIAN/control"
+build "$WORK/no-build-epoch.deb"
+expect_control_rejected "package control must have one 'Build-Epoch:" "$WORK/no-build-epoch.deb"
+
+make_tree
+sed -i 's/^Build-Epoch: .*/Build-Epoch: 2026-12-26/' "$PKG/DEBIAN/control"
+build "$WORK/bad-build-epoch.deb"
+expect_control_rejected "package control must have one 'Build-Epoch:" "$WORK/bad-build-epoch.deb"
+
+make_tree
+sed -i '/^Build-Epoch:/d; s/^Description: .*/&\nBuild-Epoch: 1790000000/' "$PKG/DEBIAN/control"
+build "$WORK/build-epoch-in-description.deb"
+expect_control_rejected "package control must have one 'Build-Epoch:" "$WORK/build-epoch-in-description.deb"
+
+make_tree
+sed -i 's/^Section: .*/Section: misc/' "$PKG/DEBIAN/control"
+build "$WORK/control-field-drift.deb"
+expect_control_rejected "package control member differs from source: control" "$WORK/control-field-drift.deb"
 
 # 직전 케이스가 control 의 Architecture 를 오염시킨 채로 남기므로 트리를 되돌린 뒤
 # 검사한다. 되돌리지 않으면 config.json 이 아니라 Architecture 게이트가 거부해
