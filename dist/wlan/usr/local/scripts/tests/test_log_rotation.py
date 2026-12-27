@@ -38,7 +38,7 @@ def _exe(path, text):
 
 def _hourly_script():
     """postinst 가 /etc/cron.hourly 에 두는 실행 파일의 원문."""
-    script = re.search(r"cat > /etc/cron\.hourly/([\w-]+) << 'EOF'\n(.*?\n)EOF\n\s*chmod 755 /etc/cron\.hourly/\1\n",
+    script = re.search(r"install_file - /etc/cron\.hourly/([\w-]+) 755 << 'EOF'\n(.*?\n)EOF\n",
                        POSTINST.read_text(encoding="utf-8"), re.S)
     assert script, "postinst 가 cron.hourly 에 실행 파일을 두지 않는다"
     return script.group(2)
