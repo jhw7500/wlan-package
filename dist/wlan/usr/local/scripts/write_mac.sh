@@ -49,7 +49,7 @@ trap 'rm -f -- ${tmp:+"$tmp"} ${tmp_bak:+"$tmp_bak"} ${tmp_json:+"$tmp_json"}' E
 
 # MAC 유효성 검사
 if ! mac_is_assignable "$NEW_MAC"; then
-  logger -p local0.err "[$tag:$LINENO] [$IFACE] invalid MAC: '$NEW_MAC'"
+  logger -p local0.err "[$tag:$LINENO] [$IFACE] invalid MAC (value not logged)"
   exit 1
 fi
 NEW_MAC=$(mac_normalize "$NEW_MAC")

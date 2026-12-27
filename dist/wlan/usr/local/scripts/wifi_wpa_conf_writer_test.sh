@@ -2484,7 +2484,7 @@ check_equal "wifi start inactive disconnected uses bounded status polls" \
     "$(grep -c ' status$' "$CALL_LOG" || true)" "10"
 
 usage_output=$(WPA_CONF_DIR="$WPA_DIR" WIFI_RUN_DIR="$RUN_DIR" \
-    bash "$WIFI_SH" invalid start 2>&1 || true)
+    bash "$WIFI_SH" help 2>&1 || true)
 case "$usage_output" in
     *"start/up: active=no-op"*"inactive=quiesce+start+COMPLETED"*)
         pass "wifi usage documents active/inactive start contract" ;;

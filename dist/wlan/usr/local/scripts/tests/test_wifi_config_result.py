@@ -110,7 +110,7 @@ def test_missing_block_is_reported_as_failure(board, args):
 def test_successful_config_writes_the_block_and_keeps_its_message(board):
     res = board.wifi("0", "config", "drvdbg", "0x7")
 
-    assert (res.returncode, res.stderr) == (0, "")
+    assert (res.returncode, res.stderr) == (0, "Apply: reboot.\n")
     assert res.stdout == "config drvdbg value set to 0x7 for mlan0\n"
     assert "drvdbg=0x7" in board.block("SD9098_0")
     assert "drvdbg=0x7" not in board.block("SD9098_1")

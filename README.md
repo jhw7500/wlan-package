@@ -312,7 +312,9 @@ WLAN recovery and OPC Reset keep their own logging and reset policies.
 
 ### Bridge Configuration
 
-Edit `/usr/local/mfg/bridge_init.conf` to configure bridge parameters.
+The bridge reads the `wbridge` section of `/usr/local/etc/wifi_init_conf.json`.
+Section 3 of [`docs/wifi_init_conf_guide.md`](docs/wifi_init_conf_guide.md)
+describes the keys. Reboot the target after a change.
 
 ### Network Interfaces
 
@@ -353,22 +355,14 @@ journalctl -u wifi_init
 journalctl -u wifi_bridge@mlan0
 ```
 
-Enable debug logging:
+Show the bridge state and settings that do not match:
 ```bash
-wifi-dumb -i mlan0 -o eth0 -v
+wifi 0 br status
 ```
 
 ## Version History
 
-- **0.4.0** - wifi mode/bw/connect/radio-apply 명령 재설계, extra_ssids 다중 SSID 로밍, wpa 런타임 적용(reconfigure), OPC 프로토콜 사양 정합·입력검증(비호환), nl80211 indication·device-info publish·FaultDetect, EAPOL/802.1D 차단. 상세: [`CHANGELOG.md`](CHANGELOG.md)
-- **0.3.1** - opcd nxp 백엔드 패키징, 공통 header 64B/Length, dpkg purge 정리
-- **0.3.0** - wbridge 설정 구조화(optimize/link_guard/thermal), engine=moal 드라이버 bridge, 드라이버/conf 통일, imx93 SDIO IRQ 대응
-- **0.2.0** - 서비스 wifi_ prefix 통일, cron→timer 이관, 주기 로밍/ping 모니터, 스캔 필터링
-- **0.1.3** - Integrated wlan-bridge as submodule
-- **0.1.2** - dumb bridge improvements
-- **0.1.1** - Added SNMP, capture, roam features
-- **0.1.0** - Initial release with dumb bridge
-- See `dist/wlan/DEBIAN/control` for full version history
+See [`CHANGELOG.md`](CHANGELOG.md). The current version is `Version` in `dist/wlan/DEBIAN/control`.
 
 ## License
 
