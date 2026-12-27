@@ -134,6 +134,43 @@ install_opcd_unit() {
     fi
 }
 
+# 패키지의 설정 파일 하나를 제자리에 둔다. $1=원본(-이면 표준 입력) $2=대상 파일 $3=새 권한(생략 가능).
+# 대상에 바로 cp 하면 공간이 모자랄 때 옛 파일이 잘린 채 남는다(#653). 옆에 다 쓴 뒤 바꿔 넣고, 실패하면
+# 옛 파일을 그대로 두고 이름을 모아 설치 끝에 알린다. 권한은 cp 와 같다(있던 파일은 그 권한, 새 파일은 원본 권한).
+# 임시 이름은 logrotate·systemd·udev 가 읽지 않는 dpkg 의 .dpkg-new 를 쓴다.
+INSTALL_FILE_FAILED=()
+install_file() {
+    local src="$1" dest="$2" mode="${3:-}" target tmp
+    target=$dest
+    [ ! -L "$dest" ] || target=$(readlink -f -- "$dest")
+    # 운영자가 /dev/null 링크로 막아 둔 설정은 그대로 둔다. mv 로 바꾸면 장치 노드가 일반 파일이 된다.
+    [ "$target" != /dev/null ] || return 0
+    tmp="$target.dpkg-new"
+    if [ -n "$target" ] && { [ ! -e "$target" ] || [ -f "$target" ]; } && mkdir -p -- "${target%/*}" && rm -f -- "$tmp" \
+       && if [ "$src" = - ]; then cat > "$tmp"; else cp -- "$src" "$tmp"; fi \
+       && { [ ! -e "$target" ] || { chmod "$(stat -c '%a' -- "$target")" "$tmp" && chown "$(stat -c '%u:%g' -- "$target")" "$tmp"; }; } \
+       && { [ -z "$mode" ] || chmod "$mode" "$tmp"; } \
+       && { sync "$tmp" 2>/dev/null || sync; } && mv -f -- "$tmp" "$target"; then
+        return 0
+    fi
+    [ -z "$target" ] || rm -f -- "$tmp"
+    INSTALL_FILE_FAILED+=("$dest")
+    logger -p local0.err "[$tag:$LINENO] [$KEY] could not install $dest; the old file is unchanged" || true
+    return 1
+}
+
+# configure 의 EXIT trap. 어느 단계에서 끝나도 빠진 파일을 마지막 줄에 알린다. 실패로 끝내야 dpkg 가 알리고,
+# 원인을 없앤 뒤 다시 설치하면 정상으로 돌아온다(#653).
+report_copy_failures() {
+    local rc=$? failed
+    [ "${#INSTALL_FILE_FAILED[@]}" -gt 0 ] || exit "$rc"
+    failed=$(printf '%s, ' "${INSTALL_FILE_FAILED[@]}")
+    failed="${#INSTALL_FILE_FAILED[@]} file(s) not installed, the old ones are unchanged: ${failed%, }. Check the free space (df -h) and install the package again."
+    logger -p local0.crit "[$tag:$LINENO] [$KEY] $failed" || true
+    printf 'ERROR: %s\n' "$failed" >&2
+    exit 1
+}
+
 # Helper-only sourcing skips package actions. Explicit noop retains the existing
 # maintenance contract that also loads installer progress functions.
 if [[ "${BASH_SOURCE[0]}" != "$0" && "${1:-}" != "noop" ]]; then
@@ -231,6 +268,7 @@ configure)
     OPCD_WAS_ACTIVE=1
   fi
   # <<< opcd-upgrade-state-capture
+  trap report_copy_failures EXIT
   installer_progress_start
 
   # CRITICAL: Verify binaries and config exist BEFORE making any system changes.
@@ -271,14 +309,13 @@ configure)
     /usr/local/scripts/tests \
     /usr/local/scripts/__pycache__
 
-  cp /opt/wlan/config/logrotate.d/logrotate.rsyslog /etc/logrotate.d/
+  install_file /opt/wlan/config/logrotate.d/logrotate.rsyslog /etc/logrotate.d/logrotate.rsyslog
 
   # wlan 전용 logrotate hourly 실행 스크립트 설치
   # 시스템 전체 logrotate(/etc/cron.daily/logrotate)는 건드리지 않고
   # cantops 로그만, 크기 조건으로만 hourly 실행하여 maxsize가 실질적으로 동작하도록 함
   # (아래에서 설치하는 /etc/crontab 의 run-parts /etc/cron.hourly 줄이 실행한다)
-  mkdir -p /etc/cron.hourly
-  cat > /etc/cron.hourly/logrotate-wlan << 'EOF'
+  install_file - /etc/cron.hourly/logrotate-wlan 755 << 'EOF'
 #!/bin/sh
 # wlan 전용 hourly logrotate (시스템 전체 logrotate와 독립)
 # maxsize 를 넘은 cantops 로그만 회전한다. 하루 한 번 회전은 시스템 logrotate 가 한다.
@@ -290,12 +327,11 @@ sed -n '\#^/var/log/cantops/#,/^}/p' /etc/logrotate.d/logrotate.rsyslog |
   sed -E -e '/^[[:space:]]*(hourly|daily|weekly|monthly|yearly)$/d' -e 's/^([[:space:]]*)maxsize /\1size /' > "$conf"
 /usr/sbin/logrotate "$conf"
 EOF
-  chmod 755 /etc/cron.hourly/logrotate-wlan
-  cp /opt/wlan/config/rsyslog.conf /etc/
-  cp /opt/wlan/config/smb.conf /etc/samba/
-  cp /opt/wlan/config/wifi_mod_para__.conf /lib/firmware/nxp/
-  cp /opt/wlan/config/crontab /etc/
-  cp /opt/wlan/config/wpa_supplicant/wpa_supplicant@.service /lib/systemd/system/
+  install_file /opt/wlan/config/rsyslog.conf /etc/rsyslog.conf
+  install_file /opt/wlan/config/smb.conf /etc/samba/smb.conf
+  install_file /opt/wlan/config/wifi_mod_para__.conf /lib/firmware/nxp/wifi_mod_para__.conf
+  install_file /opt/wlan/config/crontab /etc/crontab
+  install_file /opt/wlan/config/wpa_supplicant/wpa_supplicant@.service /lib/systemd/system/wpa_supplicant@.service
   # payload 로 실린 udev rule(99-wlan-*.rules)을 udev 가 즉시 인지하도록 재로드한다.
   # 없으면 신규/변경 rule 이 다음 재부팅까지 적용되지 않는다.
   # 주의: trigger 는 하지 않는다 — add 이벤트를 재생하면 99-wlan-wpa-reattach.rules 가
@@ -316,9 +352,9 @@ EOF
     logger -p local0.warn "[$tag:$LINENO] [$KEY] udevadm not found; udev rules apply after reboot" || true
     printf '[%s:%s] WARN: udevadm not found - udev rules apply after reboot\n' "$tag" "$LINENO" >&2
   fi
-  cp /opt/wlan/config/systemd/journald.conf /etc/systemd/
+  install_file /opt/wlan/config/systemd/journald.conf /etc/systemd/journald.conf
   mkdir -p /etc/snmp
-  cp /opt/wlan/config/snmp/snmpd.conf /etc/snmp/snmpd.conf
+  install_file /opt/wlan/config/snmp/snmpd.conf /etc/snmp/snmpd.conf
   # >>> snmpd-local
   # SNMP 적용값 정본 /etc/snmp/snmpd.local.conf(#464 quote wconfig SNMP_COMMUNITY·SNMP_SYS*).
   # snmpd 는 snmpd.conf 뒤에 이 파일을 읽어 그 값을 쓴다. snmpd.conf 는 위에서 설치마다 템플릿으로
@@ -328,7 +364,7 @@ EOF
   # 권했다)에는 snmpd.conf 에서 옮겨 간 템플릿 줄을 덧붙여 조회를 유지한다.
   if [ ! -s /etc/snmp/snmpd.local.conf ]; then
     logger -s -p local0.info "[$tag:$LINENO] [$KEY] cp /opt/wlan/config/snmp/snmpd.local.conf /etc/snmp/snmpd.local.conf (target empty or missing)"
-    cp /opt/wlan/config/snmp/snmpd.local.conf /etc/snmp/snmpd.local.conf
+    install_file /opt/wlan/config/snmp/snmpd.local.conf /etc/snmp/snmpd.local.conf
     sync /etc/snmp/snmpd.local.conf 2>/dev/null || sync
   elif ! grep -qiE '^[[:space:]]*rocommunity[[:space:]]' /etc/snmp/snmpd.local.conf; then
     logger -s -p local0.warn "[$tag:$LINENO] [$KEY] /etc/snmp/snmpd.local.conf has no rocommunity; appending the template line"
@@ -689,8 +725,7 @@ cpchk() {
   # 모든 cp 직후 per-file sync로 ext4 메타/데이터 동기화 갭을 차단한다.
   if [ ! -s "$2" ]; then
     logger -s -p local0.info "[$tag:$LINENO] [$KEY] cp $1 $2 (target empty or missing)"
-    cp "$1" "$2"
-    sync "$2" 2>/dev/null || sync
+    install_file "$1" "$2"
   fi
 }
 
@@ -1042,8 +1077,9 @@ secure_wpa_conf() {
   cpchk /opt/wlan/config/wpa_supplicant/wpa_supplicant-mlan0.conf /etc/wpa_supplicant/wpa_supplicant-mlan0.conf
   cpchk /opt/wlan/config/wpa_supplicant/wpa_supplicant-mlan1.conf /etc/wpa_supplicant/wpa_supplicant-mlan1.conf
   cleanup_mlan1_supplicant_bgscan /etc/wpa_supplicant/wpa_supplicant-mlan1.conf
-  secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan0.conf || exit 1
-  secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan1.conf || exit 1
+  # 일반 파일이 아니면 위의 복사가 실패했거나(이미 모아 두었다) 운영자가 막아 둔 것이다. 나머지 단계는 마친다.
+  [ ! -f /etc/wpa_supplicant/wpa_supplicant-mlan0.conf ] || secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan0.conf || exit 1
+  [ ! -f /etc/wpa_supplicant/wpa_supplicant-mlan1.conf ] || secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan1.conf || exit 1
   cpchk /opt/wlan/config/systemd/network/20-mlan0.network /etc/systemd/network/20-mlan0.network
   cpchk /opt/wlan/config/systemd/network/21-mlan1.network /etc/systemd/network/21-mlan1.network
   cpchk /opt/wlan/config/systemd/network/22-eth0.network /etc/systemd/network/22-eth0.network
@@ -1152,8 +1188,8 @@ secure_wpa_conf() {
   fi
 
   if [ -f /opt/wlan/config/sysctl.d/99-wifi-thermal.conf ]; then
-    cp /opt/wlan/config/sysctl.d/99-wifi-thermal.conf /usr/lib/sysctl.d/99-wifi-thermal.conf
-    logger -p local0.info "[$tag:$LINENO] [$KEY] Installed /usr/lib/sysctl.d/99-wifi-thermal.conf"
+    install_file /opt/wlan/config/sysctl.d/99-wifi-thermal.conf /usr/lib/sysctl.d/99-wifi-thermal.conf &&
+      logger -p local0.info "[$tag:$LINENO] [$KEY] Installed /usr/lib/sysctl.d/99-wifi-thermal.conf"
   else
     logger -p local0.warn "[$tag:$LINENO] [$KEY] Missing /opt/wlan/config/sysctl.d/99-wifi-thermal.conf"
   fi
@@ -1347,7 +1383,7 @@ secure_wpa_conf() {
 
   # VHL daemon
   if [ -f /usr/local/vhl_daemon/vhld.service ]; then
-    cp /usr/local/vhl_daemon/vhld.service /etc/systemd/system/
+    install_file /usr/local/vhl_daemon/vhld.service /etc/systemd/system/vhld.service
     #systemctl daemon-reload
     #systemctl enable vhld.service
     #systemctl start vhld.service || true

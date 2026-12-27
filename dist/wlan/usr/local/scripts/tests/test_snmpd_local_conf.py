@@ -53,7 +53,7 @@ def test_postinst_writes_the_local_file_before_it_restarts_snmpd():
     # The new snmpd.conf has no community, so an snmpd restarted before the local file
     # exists answers no query (no access control information) until it restarts again.
     lines = postinst_lines()
-    main_copy = index_of(lines, lambda line: line.strip() == "cp /opt/wlan/config/snmp/snmpd.conf /etc/snmp/snmpd.conf",
+    main_copy = index_of(lines, lambda line: line.strip() == "install_file /opt/wlan/config/snmp/snmpd.conf /etc/snmp/snmpd.conf",
                          "snmpd.conf copy")
     begin = index_of(lines, lambda line: line == BEGIN, "block start")
     end = index_of(lines, lambda line: line == END, "block end")
@@ -78,7 +78,7 @@ def run_block(tmp_path, before):
     if before is not None:
         target.write_bytes(before)
     script = block.replace(LOCAL, str(target)).replace(LOCAL_SOURCE, str(LOCAL_TEMPLATE))
-    result = subprocess.run(["bash", "-c", "logger() { :; }\ntag=postinst\nKEY=PKG\n" + script],
+    result = subprocess.run(["bash", "-c", f'. "{POSTINST}"\nlogger() {{ :; }}\ntag=postinst\nKEY=PKG\n' + script],
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
     return target.read_bytes() if target.exists() else None
