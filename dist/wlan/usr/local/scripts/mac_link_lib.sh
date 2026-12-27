@@ -24,6 +24,7 @@ mac_is_assignable() {
 
 # udev 초기화 완료와 실제 주소 일치를 모두 확인한다. 선택된 .link 파일명만으로는
 # 적용 성공을 알 수 없으며, netdev 재생성 뒤 supplicant start에도 같은 검증을 쓴다.
+# 반환: 0 같다, 1 다르거나 비교할 값이 잘못됐다, 2 장치가 없거나 주소를 읽지 못해 확인하지 못했다.
 mac_verify_live_address() {
     local iface="$1" expected="$2" actual tag="${tag:-mac_link}"
     if ! mac_is_assignable "$expected"; then
@@ -32,11 +33,11 @@ mac_verify_live_address() {
     fi
     if ! udevadm wait --timeout=5 "/sys/class/net/$iface"; then
         logger -p local0.err "[$tag:$LINENO] [$iface] MAC verification failed: udev initialization unavailable/timed out (expected=$expected)" || true
-        return 1
+        return 2
     fi
     if ! actual=$(cat "/sys/class/net/$iface/address"); then
         logger -p local0.err "[$tag:$LINENO] [$iface] MAC verification failed: cannot read actual address (expected=$expected)" || true
-        return 1
+        return 2
     fi
     if [ "$(mac_normalize "$actual")" != "$(mac_normalize "$expected")" ]; then
         logger -p local0.err "[$tag:$LINENO] [$iface] MAC verification failed: expected=$expected actual=$actual" || true

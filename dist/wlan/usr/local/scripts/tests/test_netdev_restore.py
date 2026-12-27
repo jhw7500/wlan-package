@@ -527,6 +527,23 @@ def test_boot_marks_the_device_that_received_the_settings(board):
     assert board.lines("calls"), "바뀐 장치에 설정을 넣지 않았다"
 
 
+def test_a_device_that_appears_after_the_boot_settings_receives_them(board):
+    """부팅이 설정을 넣을 때 장치가 없었으면 그 설정은 모두 실패했다. 늦게 나타난 장치가 연결하기 전에 넣어야 한다(#661)."""
+    (board.t / "net/mlan0/ifindex").unlink()
+    _boot(board, "")
+    assert board.run("settings", "mlan0").returncode == 0
+    assert board.lines("calls") == [], "장치가 없는데 설정을 넣었다"
+    board.ifindex("mlan0", 3)
+    assert board.run("settings", "mlan0").returncode == 0
+    sent = "\n".join(board.lines("calls"))
+    assert "txpwrlimit_2g_cfg_set" in sent and "mlanutl mlan0 antcfgnss 0x1111" in sent, sent
+    log = "\n".join(board.lines("log"))
+    assert "appeared after boot setup" in log and "recreated" not in log, "펌웨어 복구로 읽힌다"
+    (board.t / "calls").unlink()
+    assert board.run("settings", "mlan0").returncode == 0
+    assert board.lines("calls") == [], "같은 장치에 다시 넣었다"
+
+
 @pytest.mark.parametrize("peer_route,fallback,address,want", [
     (True, False, "192.0.2.10/24", ("1", "1")),
     (False, True, "192.0.2.10/24", ("1", "0")),

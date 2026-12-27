@@ -7,6 +7,7 @@
 #   settings  wpa_supplicant@ 의 ExecStartPre: 장치가 바뀌었으면 연결 전에 부팅 때의 설정을 다시 넣는다.
 #   units     wlan_netdev_restore@.service: 적어 둔 유닛만 시작한다. 끈 유닛과 멈춘 유닛은 켜지 않는다.
 #
+# 부팅 때 늦게 나타나 설정을 받지 못한 장치에도 settings 가 넣는다(#661).
 # wifi_init 이 설정을 다 넣은 표식이 있을 때만 움직이고, 표식을 만들거나 고치지 않는다. 첫 부팅, wifi_init
 # 재시작, 제조 모드에서는 표식이 없거나 ifindex 가 같아 아무 일도 하지 않는다. 복구에 실패하면
 # wlan_fw_watch.sh 가 wifi_init 을 다시 시작하고, 그때 기록을 버린다. 브리지가 꺼져 있던 장치의 송신 큐
@@ -79,7 +80,7 @@ settings_needed() {
 }
 
 apply_settings() {
-    local index linkdown status n lock_fd
+    local index before linkdown status n lock_fd
     # shellcheck source=./wifi_init_config_lib.sh
     . "$SCRIPT_DIR/wifi_init_config_lib.sh" || return 1
     # shellcheck source=./wifi_fw_config_lib.sh
@@ -92,6 +93,7 @@ apply_settings() {
     flock "$lock_fd" || return 1
     settings_needed || return 0
     index=$(wlan_netdev_ifindex "$iface")
+    before=$(cut -d' ' -f1 "$ready")
     linkdown=$(cut -d' ' -f2 "$ready")
 
     # 드라이버는 장치를 먼저 만들고 복구를 마친다(0=정상). 3초까지 기다린다.
@@ -102,7 +104,11 @@ apply_settings() {
     done
     [ "${status:-0}" = 0 ] || _log warn "driver still busy (wifi_status=$status); applying settings anyway"
 
-    _log info "device recreated (ifindex $(cut -d' ' -f1 "$ready") -> $index); applying boot settings before connecting"
+    if [ "$before" = 0 ]; then
+        _log info "device appeared after boot setup (ifindex $index); applying boot settings before connecting"
+    else
+        _log info "device recreated (ifindex $before -> $index); applying boot settings before connecting"
+    fi
     TXPWRLIMIT_PATH=$(jq -r '.global.TXPWRLIMIT_PATH // "/lib/firmware/cts/txpwrlimit_cfg_9098.conf"' \
         "$WIFI_INIT_CONF_JSON" 2>/dev/null)
     apply_iface_txpwrlimit "$iface" true

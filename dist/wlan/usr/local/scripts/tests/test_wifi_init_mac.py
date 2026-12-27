@@ -25,7 +25,7 @@ PEER = "00:e0:4c:68:2b:1f"
 
 def run_mac_phase(tmp_path, *, mode="static", override=None, reload_rc=0,
                   wait_rc=0, secondary_enabled=False, secondary_mac="",
-                  mfg=False, blocked_write=False, help_rc=0, ip_discovery=None):
+                  mfg=False, blocked_write=False, help_rc=0, ip_discovery=None, absent="", on_wait=""):
     network = tmp_path / "network"
     sysfs = tmp_path / "net"
     bin_dir = tmp_path / "bin"
@@ -58,7 +58,8 @@ case "$1" in
         touch "$SYSFS/reloaded" ;;
     wait)
         [ "$2" = '--timeout=5' ] || exit 91
-        [ -d "$3" ] || exit 92
+        [ -d "$3" ] || exit 1
+        eval "$ON_WAIT"
         exit "$WAIT_RC" ;;
     *) exit 93 ;;
 esac
@@ -69,6 +70,7 @@ printf 'insmod %s\\n' "$*" >> "$CALLS"
 case "$1" in
     *moal*)
         for iface in mlan0 mlan1; do
+            case " $ABSENT " in *" $iface "*) continue ;; esac
             mkdir "$SYSFS/$iface"
             value=00:50:43:02:fe:01
             [ "$iface" != mlan1 ] || value=00:50:43:02:fe:02
@@ -154,6 +156,7 @@ printf 'association-ready\\n' >> "$CALLS"
            "WIFI_INIT_CONF_JSON": str(config), "SYSTEMD_NETWORK_DIR": str(network),
            "SYSFS": str(sysfs), "CALLS": str(calls), "OVERRIDE": override or "",
            "PEER_DIR": str(peer_dir),
+           "ABSENT": absent, "ON_WAIT": on_wait,
            "RELOAD_RC": str(reload_rc), "WAIT_RC": str(wait_rc), "HELP_RC": str(help_rc)}
     result = subprocess.run(["bash", "-c", harness], env=env, text=True,
                             capture_output=True, timeout=10)
@@ -169,9 +172,9 @@ def test_static_mac_is_live_before_association_without_operator_reload(tmp_path)
     assert not (tmp_path / "wifi/mac-contract-blocked").exists()
 
 
-@pytest.mark.parametrize("fault", ["reload", "wait", "mismatch", "write", "duplicate"])
+@pytest.mark.parametrize("fault", ["reload", "mismatch", "write", "duplicate"])
 def test_mac_failure_blocks_association_with_non_reboot_status(tmp_path, fault):
-    kwargs = {"reload": {"reload_rc": 1}, "wait": {"wait_rc": 1},
+    kwargs = {"reload": {"reload_rc": 1},
               "mismatch": {"override": "00:50:43:02:fe:01"},
               "write": {"blocked_write": True},
               "duplicate": {"secondary_mac": PEER, "secondary_enabled": True}}[fault]
@@ -181,6 +184,32 @@ def test_mac_failure_blocks_association_with_non_reboot_status(tmp_path, fault):
     assert (tmp_path / "wifi/mac-contract-blocked").exists()
     if fault in {"reload", "write", "duplicate"}:
         assert "insmod" not in calls
+    else:
+        assert "ip link set mlan0 down" in calls
+
+
+@pytest.mark.parametrize("fault", [
+    {"absent": "mlan0 mlan1"},                         # the driver is still bringing the card up, or it never came
+    {"wait_rc": 1},                                    # it appeared as the wait ended, udev is not done with it
+    {"on_wait": 'rm "$3/address"; rmdir "$3"'},        # it vanished between the wait and the read
+])
+def test_a_device_that_cannot_be_checked_does_not_stop_every_recovery(tmp_path, fault):
+    """78 stops systemd's retry, the emergency reboot, wifi_checker and wlan_fw_watch. It means a wrong MAC (#661).
+    The start condition of the supplicant checks the device again, so an unchecked one never connects."""
+    result, calls, _ = run_mac_phase(tmp_path, **fault)
+    assert result.returncode == 0, (result.stderr, calls)
+    assert "association-ready" in calls
+    assert not (tmp_path / "wifi/mac-contract-blocked").exists(), "wifi_checker keeps idle while this is there"
+    assert any("local0.warn" in line and "[mlan0]" in line and PEER in line for line in calls.splitlines()), calls
+    assert "ip link set mlan0 down" not in calls
+
+
+def test_a_missing_second_device_does_not_stop_the_first(tmp_path):
+    result, calls, sysfs = run_mac_phase(tmp_path, absent="mlan1", secondary_enabled=True,
+                                         secondary_mac="02:aa:bb:cc:dd:02")
+    assert result.returncode == 0, (result.stderr, calls)
+    assert (sysfs / "mlan0/address").read_text().strip() == PEER
+    assert not (tmp_path / "wifi/mac-contract-blocked").exists()
 
 
 def test_disabled_secondary_mac_is_not_required_on_live_device(tmp_path):
