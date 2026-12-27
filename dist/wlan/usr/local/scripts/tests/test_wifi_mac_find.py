@@ -265,6 +265,6 @@ def test_br_peer_is_removed(env):
 
 
 def test_usage_lists_mac_find_instead_of_br_peer(env):
-    proc = run(env, "0", "br", "no-such-subcommand")
+    proc = run(env, "help")
     assert "br peer" not in proc.stdout
     assert "mac find" in proc.stdout

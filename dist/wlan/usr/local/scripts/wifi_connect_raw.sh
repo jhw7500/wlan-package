@@ -92,7 +92,7 @@ while [ "$#" -gt 0 ]; do
             break
             ;;
         --*)
-            raw_log_failure 2 "unknown option $1"
+            raw_log_failure 2 "unknown option (value not logged)"
             exit 2
             ;;
         *)

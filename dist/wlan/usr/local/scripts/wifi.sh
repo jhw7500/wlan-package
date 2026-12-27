@@ -84,18 +84,76 @@ elif [ "${1:-}" == "2" ] || [ "${1:-}" == "eth0" ]; then
     NUM=2
 fi
 
-case "${2:-}" in
-    psk|stage-psk)
-        # The third argument is a credential. Never copy it into syslog.
-        logger -p local0.info "[$tag:$LINENO] [$IFACE] cmd : wifi $1 ${2:-psk} [redacted]"
-        ;;
-    freq)
-        logger -p local0.info "[$tag:$LINENO] [$IFACE] cmd : wifi $*"
-        ;;
-    *)
-        logger -p local0.info "[$tag:$LINENO] [$IFACE] cmd : wifi $1 $2 $3 $4"
-        ;;
-esac
+# 비밀번호가 뒤따르는 이름(소문자로 비교한다).
+is_secret_name() {
+    case "${1,,}" in
+        psk|stage-psk|key|pw|pass|passwd|password|passphrase|wpa_passphrase|sae_password) return 0 ;;
+    esac
+    return 1
+}
+
+# 시스템 로그에 남길 명령(#651). 비밀번호를 엉뚱한 자리에 쳐도 로그에 남지 않게 한다.
+# - 모르는 명령은 단어를 하나도 남기지 않는다.
+# - 비밀번호 이름 뒤는 모두 가린다. key 의 값은 인증 방식이지만 이름 때문에 비밀번호를 넣기 쉽다.
+# - WPA 비밀번호는 8바이트 이상이므로 그보다 긴 단어는 주소·16진수·파일 이름과 아래 선택어만 남긴다. 주파수 목록은
+#   주파수를 받는 명령에서만, 시각과 경로는 log 에서만, 긴 키 이름은 config 에서만 남긴다.
+# - SSID 자리의 단어는 남긴다. 그 자리에 비밀번호를 치면 SSID 와 구별할 수 없다.
+# 명령이나 8바이트 이상인 선택어를 새로 만들면 여기에도 넣는다(tests/test_wifi_command_log.py).
+cmd_log_text() {
+    local LC_ALL=C text=wifi cmd="${1:-}" word name=0 numbers=0 count=4
+    local plain='^(([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?|([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}'
+    plain+='|0x[0-9A-Fa-f]{1,8}|[A-Za-z0-9._/-]+\.(conf|bin|bin\.se)'
+    plain+='|internal|external|interval|compress|mlan0-ip|peer-route|factory-profile'
+    plain+='|--no-save|--current|--summary-lines|--roam-display'
+    [ $# -gt 0 ] || { echo wifi; return; }
+    case "$cmd" in
+        0|1|2|mlan0|mlan1|eth0)
+            text="wifi $cmd"
+            shift
+            [ $# -gt 0 ] || { echo "$text"; return; }
+            cmd="$1" count=3
+            case "$cmd" in
+                info|restart|start|up|stop|down|status|br|roam|stat|mon|txpwr|txpwrlimit|config|mac|cal|mfg|spoof|scan \
+                |mscan|rate|mcs|nss|antcfg|standard|mode|bw|radio-discard|radio_discard|radio-apply|radio_apply|log|ip|gt \
+                |net|ssid|connect|freq|psk|stage-psk|key) ;;
+                *) echo "$text [unknown command]"; return ;;
+            esac
+            ;;
+        info|help|-h|--help|set|mfg|cal|txpwr|txpwrlimit|ant|stand|net|ip|log|backup) ;;
+        *) echo "wifi [unknown command]"; return ;;
+    esac
+    case "$cmd" in
+        ssid|connect|config) name=1 ;;&
+        freq) count=$# ;;&
+        ssid|connect|freq|scan|mscan) plain+='|([0-9]{1,3}|[2567][0-9]{3})([ ,]+([0-9]{1,3}|[2567][0-9]{3}))+' ;;
+        log) plain+='|([0-9]{4}-[0-9]{2}-[0-9]{2}[ T]?)?([0-9]{2}:[0-9]{2}(:[0-9]{2})?)?|\.{0,2}(/[A-Za-z0-9._-]+)+/?' ;;
+    esac
+    plain+=')$'
+    text="$text $cmd"
+    is_secret_name "$cmd" && { echo "$text [redacted]"; return; }
+    for word in "${@:2:count-1}"; do
+        if is_secret_name "$word"; then
+            text="$text $word [redacted]"
+            break
+        elif [ "$name" = 1 ]; then
+            case "$cmd:$word" in
+                connect:--|connect:--save|connect:--no-save|ssid:--) ;;
+                ssid:*|connect:*) name=0 numbers=1 ;;
+                config:*) name=0; [ "${#word}" -lt 8 ] || [[ "$word" =~ ^[a-z][a-z0-9]*(_[a-z0-9]+)+$ ]] || word="[redacted]" ;;
+                *) name=0 ;;  # scan·mscan 의 --ssid 다음 단어
+            esac
+        elif [ "$numbers" = 1 ] && [[ "$word" == *[!0-9\ ,]* ]]; then
+            word="[redacted]"
+        elif [[ "$cmd:$word" == @(scan|mscan):--ssid ]]; then
+            name=1
+        elif [ "${#word}" -ge 8 ] && ! [[ "$word" =~ $plain ]]; then
+            word="[redacted]"
+        fi
+        text="$text $word"
+    done
+    echo "$text"
+}
+logger -p local0.info "[$tag:$LINENO] [$IFACE] cmd : $(cmd_log_text "$@")"
 trap 'wifi_wpa_run_child sync 2>/dev/null || true' EXIT
 
 # `wconnect` exports one monotonic start and trace id.  Keep ordinary local
@@ -606,20 +664,24 @@ wifi_mac_bridge_active() {
     wifi_init_iface_is_enabled "$iface" "$default"
 }
 
-# 저장한 MAC 설정이 부팅 때 쓰이지 않으면 알린다(#597). 저장 동작과 종료 코드는 바꾸지 않는다.
+# 저장한 MAC 설정이 부팅 때 쓰이지 않으면 알리고(#597), 쓰이면 적용 시점을 알린다(#650).
+# 저장 동작과 종료 코드는 바꾸지 않는다.
 # $1=iface $2=브리지 iface(wifi_mac_bridge_iface) $3=mac_mode(wifi_mac_mode, 비우면 보지 않는다)
 wifi_mac_target_notice() {
-    local iface="$1" bridge="$2" mode="$3"
+    local iface="$1" bridge="$2" mode="$3" unused=0
     if [ "$bridge" != "$iface" ]; then
         echo "Note: $iface 는 브리지 인터페이스가 아니어서(wbridge.bridge_iface=$bridge) mac.$iface.target 은 부팅 때 쓰이지 않는다" >&2
         return 0
     fi
     if [ -n "$mode" ] && [ "$mode" != "static" ]; then
         echo "Note: wbridge.mac_mode=$mode 라서 target 은 부팅 때 쓰이지 않는다. target 은 mac_mode=static 일 때만 쓰인다(Web UI 또는 설정 파일에서 바꾼다)" >&2
+        unused=1
     fi
     if ! wifi_mac_bridge_active "$iface"; then
         echo "Note: 브리지가 꺼져 있어(wbridge.enabled 또는 $iface.enabled 가 true 가 아님) 부팅 때 $iface MAC 을 바꾸지 않고 base 를 쓴다. 설정은 저장했고 브리지를 켜면 적용된다" >&2
+        unused=1
     fi
+    [ "$unused" = 1 ] || note_apply "reboot."
 }
 
 # spoof 기록(#597): mac.<iface>.target 과, iface 가 브리지 iface 면 wbridge.mac_mode 까지 jq 한 번으로
@@ -2704,7 +2766,7 @@ txpwr_runtime() {
     wifi_wpa_run_child "$helper" -i "$IFACE" "$@"
 }
 
-usage() {
+usage_text() {
     echo "Usage: wifi {0|1|2|mlan0|mlan1|eth0} {start|up|stop|down|restart|status} : runtime"
     echo "         start/up: active=no-op (scan/association unchanged, exit 0); inactive=quiesce+start+COMPLETED (6=busy 7=start 8=assoc-timeout)"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} info : show current configuration and status"
@@ -2771,7 +2833,118 @@ usage() {
     echo "       wifi log system {start|stop|restart|status|enable|disable} : 시스템 로거 그룹 제어"
     echo "       wifi {0|1|2|mlan0|mlan1|eth0} log {start|stop|restart|status|enable|disable} : iface 로거 그룹 제어"
     echo "       wifi backup : 로그·설정 백업(/var/log/cantops/backup)"
+    echo "       wifi help : 이 도움말"
+}
+
+usage() {
+    usage_text
     exit 1
+}
+
+# 도움말에서 그 명령의 줄과 이어지는 설명 줄만 찍는다. 인터페이스가 앞에 오는 형식과 전역 형식을 모두 찾는다.
+usage_lines() {
+    case "$1" in ''|*[!a-z-]*) return 0 ;; esac
+    usage_text | awk -v cmd="$1" '
+        { line = $0; sub(/^Usage:/, "", line); sub(/^ +/, "", line) }
+        line ~ /^wifi / {
+            split(line, w, " ")
+            word = (w[2] ~ /^([[{]|[0-2]$)/) ? w[3] : w[2]
+            gsub(/[][{}]/, "", word)
+            show = index("|" word "|", "|" cmd "|") > 0
+        }
+        show { print }
+    '
+}
+
+# 틀린 말과 그 명령의 도움말만 표준 오류로 알리고 1 로 끝난다(#650). 전체 도움말은 `wifi help` 가 낸다.
+# $1=틀린 점 $2=명령
+usage_error() {
+    echo "Error: $1" >&2
+    usage_lines "${2:-}" >&2
+    echo "Run 'wifi help' to see every command." >&2
+    exit 1
+}
+
+# $1=명령 $2=받은 값(없으면 빈 문자열)
+usage_bad_value() {
+    if [ -n "${2:-}" ]; then usage_error "invalid value '$2' for '$1'" "$1"; fi
+    usage_error "missing value for '$1'" "$1"
+}
+
+# 저장만 한 설정이 언제 적용되는지 알린다(#650). 표준 출력은 Web UI 와 스크립트가 읽을 수 있어 쓰지 않는다.
+note_apply() {
+    echo "Apply: $1" >&2
+}
+
+# 부팅이 인터페이스를 켜는지. 판정 함수와 기본값은 fwcfg_note_disabled_iface 와 같다. $1=iface
+note_iface_enabled() {
+    local default=false
+    wifi_init_conf_status "$WIFI_INIT_CONF_JSON" || default=true
+    [ "$(wifi_init_get_iface_enabled "$1" "$default")" = true ]
+}
+
+# wpa_supplicant 설정. 부팅은 두 키가 모두 켜져 있을 때만 supplicant 를 시작한다(wifi_init.sh, wifi_apply_enabled.sh).
+# $1=로밍 데몬이 새 값을 먼저 쓰는 경우의 설명(wifi_roam.py reload_supplicant_conf_if_changed). 없으면 빈 문자열
+note_wpa_apply() {
+    local key=".$IFACE.wpa_supplicant.enabled" value="" off=""
+    note_iface_enabled "$IFACE" || off=".$IFACE.enabled"
+    if wifi_init_json_key_exists "$WIFI_INIT_CONF_JSON" "$key"; then
+        value=$(wifi_init_json_read_raw "$WIFI_INIT_CONF_JSON" "$key") || value=""
+    fi
+    [ "$(wifi_init_normalize_bool "$value" true)" = true ] || off="${off:+$off and }$key"
+    if [ -z "$off" ]; then
+        note_apply "'wifi $NUM restart' or reboot.${1:+ $1}"
+    else
+        note_apply "'wifi $NUM restart', or reboot after setting $off to true.${1:+ $1}"
+    fi
+}
+
+# 인터페이스 CAL·STANDARD. 부팅은 mlan0·mlan1 의 값만 읽는다(wifi_init.sh apply_mod_para_from_json).
+note_iface_radio_apply() {
+    case "$IFACE" in
+        mlan0|mlan1) note_apply "reboot." ;;
+        *) echo "Note: $IFACE is not a wireless interface, so this value is not used." >&2 ;;
+    esac
+}
+
+# 전역 값은 인터페이스에 자기 값이 없을 때만 부팅에 쓰인다(wifi_init.sh, wifi_radio_setup_lib.sh).
+# 송신 출력은 꺼진 인터페이스에 넣지 않는다(apply_iface_txpwrlimit).
+# 인자는 (설정 키, 인터페이스 값을 바꾸는 명령)의 반복. 쓰는 인터페이스가 하나라도 있으면 적용 시점도 알린다.
+note_global_apply() {
+    local num own used=0 kept=""
+    while [ $# -ge 2 ]; do
+        for num in 0 1; do
+            if [ "$1" = TXPWRLIMIT_PATH ] && ! note_iface_enabled "mlan$num"; then continue; fi
+            own=$(jq -r --arg i "mlan$num" --arg k "$1" '.[$i][$k] // ""' "$WIFI_INIT_CONF_JSON" 2>/dev/null) || own=""
+            if [ -z "$own" ]; then
+                used=1
+            else
+                kept="${kept}Note: mlan$num keeps its own $1=$own. To change it: wifi $num $2 <value>"$'\n'
+            fi
+        done
+        shift 2
+    done
+    if [ "$used" = 1 ]; then
+        note_apply "reboot."
+    elif [ -z "$kept" ]; then
+        note_apply "reboot after mlan0 or mlan1 is enabled."
+    fi
+    printf '%s' "$kept" >&2
+}
+
+# base MAC 은 브리지 인터페이스에서 dynamic(유선 장치 MAC)이나 static(target)이 정해지지 않을 때만 쓰인다
+# (wifi_init.sh resolve_mac). $1=iface
+note_base_mac_apply() {
+    local mode=""
+    if [ "$(wifi_mac_bridge_iface)" = "$1" ] && wifi_mac_bridge_active "$1"; then mode=$(wifi_mac_mode) || mode=""; fi
+    if [ "$mode" = static ] && [ -z "$(jq -r --arg i "$1" '.mac[$i].target // ""' "$WIFI_INIT_CONF_JSON" 2>/dev/null)" ]; then
+        mode=""
+    fi
+    case "$mode" in
+        dynamic) note_apply "reboot. mac_mode=dynamic uses the wired device MAC; base is only the fallback." ;;
+        static) note_apply "reboot. mac_mode=static uses target; base is only the fallback." ;;
+        *) note_apply "reboot." ;;
+    esac
 }
 
 # === wifi log 대상 로그(#462) ===
@@ -4121,6 +4294,10 @@ case "$1" in
     show_info all
     exit 0
     ;;
+  help | -h | --help)
+    usage_text
+    exit 0
+    ;;
   set)
     case "$2" in
       fem)
@@ -4132,7 +4309,7 @@ case "$1" in
         PWR_VAL="/lib/firmware/cts/azure/txpwrlimit_cfg_9098.conf"
         ;;
       *)
-        usage
+        usage_bad_value set "$2"
         ;;
     esac
     echo "Updating configuration to $2 profile..."
@@ -4140,6 +4317,7 @@ case "$1" in
     echo "Updated in $WIFI_INIT_CONF_JSON:"
     echo "  CAL_DATA_CFG    = $CAL_VAL"
     echo "  TXPWRLIMIT_PATH = $PWR_VAL"
+    note_global_apply CAL_DATA_CFG cal TXPWRLIMIT_PATH txpwr
     exit 0
     ;;
   mfg)
@@ -4154,7 +4332,7 @@ case "$1" in
         else FW_NAME="cts/sd9098_wlan.bin"; fi
         wifi_mfg_write 2 1 "$FW_NAME" || exit 1
     else
-        usage
+        usage_bad_value mfg "$2"
     fi
     echo "Updated (BUS_TYPE=$BUS_TYPE, BLUETOOTH=$BT):"
     echo "  fw_name=${FW_NAME}"
@@ -4175,13 +4353,14 @@ case "$1" in
     elif [[ "$CAL_DATA_CFG" == "0" ]]; then
         CAL_DATA_CFG=""
     else
-        usage
+        usage_bad_value cal "$2"
     fi
     echo "Updated:"
     echo "  CAL_DATA_CFG=$CAL_DATA_CFG"
     # 종전엔 성공/실패 무관하게 exit 1이라 종료코드가 아무것도 구분하지 못했다 →
     # update_json_global의 실제 결과를 전파한다.
     update_json_global "CAL_DATA_CFG" "$CAL_DATA_CFG" || exit 1
+    note_global_apply CAL_DATA_CFG cal
     exit 0
     ;;
   txpwr | txpwrlimit)
@@ -4210,12 +4389,13 @@ case "$1" in
         fi
         TXPWRLIMIT_PATH="/lib/firmware/cts/$_txpwr_basename"
     else
-        usage
+        usage_bad_value txpwr "$2"
     fi
     echo "Updated:"
     echo "  TXPWRLIMIT_PATH=$TXPWRLIMIT_PATH"
     # 종전엔 성공/실패 무관하게 exit 1 → 실제 결과를 전파한다.
     update_json_global "TXPWRLIMIT_PATH" "$TXPWRLIMIT_PATH" || exit 1
+    note_global_apply TXPWRLIMIT_PATH txpwr
     # 새 정책의 .bak을 즉시 동기화하여 다음 부팅의 self-healing 사각지대 제거
     if [ -n "$TXPWRLIMIT_PATH" ] && [ -s "$TXPWRLIMIT_PATH" ]; then
         cp "$TXPWRLIMIT_PATH" "${TXPWRLIMIT_PATH}.bak" 2>/dev/null \
@@ -4239,7 +4419,7 @@ case "$1" in
         echo 1 > /sys/class/leds/SW_SEL1/brightness
         echo 0 > /sys/class/leds/SW_SEL2/brightness
     else
-        usage
+        usage_bad_value ant "$2"
     fi
     exit 0
     ;;
@@ -4251,12 +4431,13 @@ case "$1" in
     elif [[ "$2" == "6" ]] || [[ "$2" == "ax" ]] || [[ "$2" == "AX" ]] || [[ "$2" == "he" ]] || [[ "$2" == "HE" ]]; then
         VAL="ax"
     else
-        usage
+        usage_bad_value stand "$2"
     fi
 
     # 종전엔 성공/실패 무관하게 exit 1 → 실제 결과를 전파한다.
     update_json_global "STANDARD" "$VAL" || exit 1
     echo "STANDARD updated to $VAL in $WIFI_INIT_CONF_JSON"
+    note_global_apply STANDARD standard
     exit 0
     ;;
   net)
@@ -4376,8 +4557,8 @@ case "$1" in
             exit 1
         fi
     else
-        # usage()는 자체 exit 1 하지만, 명시적 exit로 의도를 못박는다
-        usage
+        # 자체 exit 1 하지만, 명시적 exit로 의도를 못박는다
+        usage_bad_value ip "$2"
         exit 2
     fi
     ;;
@@ -4437,7 +4618,7 @@ case "$1" in
         wifi_log_clear reset
         exit $?
     else
-        usage
+        usage_bad_value log "$2"
     fi
     ;;
   backup)
@@ -4446,8 +4627,11 @@ case "$1" in
     /usr/local/scripts/backup.sh "$BACKUP_DIR"
     exit $?
     ;;
-  *)
+  "")
     usage
+    ;;
+  *)
+    usage_error "unknown command or interface '$1'" "$1"
     ;;
 esac
 
@@ -4701,7 +4885,7 @@ case "$2" in
             exit 1
         fi
     else
-        usage
+        usage_bad_value br "$3"
     fi
     ;;
   roam)
@@ -5002,7 +5186,7 @@ case "$2" in
         fi
         CONF="/lib/firmware/cts/$_txpwr_basename"; TXPWR_PERSIST="$CONF"
     else
-        usage
+        usage_bad_value txpwr "$3"
     fi
     if [ -n "$CONF" ]; then
         echo "txpwrlimit set to $CONF for $IFACE"
@@ -5040,6 +5224,10 @@ case "$2" in
     # mfg_mode는 fw_name과 반드시 짝을 맞춰야 한다. 단독으로 켜면 MFG 프로파일
     # 가드(wifi_checker/services/apply_enabled/reboot_policy)가 정상 펌웨어 상태에서
     # 발동해 STA가 조용히 죽는다 — 짝을 맞춰주는 전용 커맨드로 유도.
+    if is_secret_name "$_CFG_KEY"; then
+        echo "Error: '$_CFG_KEY' is not a driver parameter; use 'wifi $1 psk <password>' to set the Wi-Fi password" >&2
+        exit 1
+    fi
     if [ "$_CFG_KEY" == "mfg_mode" ]; then
         echo "Error: use 'wifi $1 mfg {on|off}' instead — setting mfg_mode alone desyncs fw_name" >&2
         exit 1
@@ -5049,6 +5237,13 @@ case "$2" in
         exit 1
     fi
     echo "config $_CFG_KEY value set to $_CFG_VAL for $IFACE"
+    # wifi_init.sh apply_mod_para_from_json 이 드라이버를 올리기 전에 다시 쓰는 키. fw_name 은 SD9098_0 이 다를 때만 고친다.
+    case "$_CFG_KEY:$NUM" in
+        net_rx:*|mgmt_hex_dump:*|bridge_mode:*|dev_cap_mask:*|cal_data_cfg:*|fw_name:[02])
+            echo "Note: wifi_init rewrites $_CFG_KEY from wifi_init_conf.json at every start, so this value is not used." >&2
+            ;;
+        *) note_apply "reboot." ;;
+    esac
     ;;
   mac)
     if [ "$3" == "base" ] || [ "$3" == "0" ]; then
@@ -5065,6 +5260,7 @@ case "$2" in
             exit 1
         fi
         echo "base mac set to $4 for $IFACE"
+        note_base_mac_apply "$IFACE"
     elif [ "$3" == "target" ] || [ "$3" == "1" ]; then
         if [ "$IFACE" == "eth0" ]; then
             echo "Error: eth0 does not support target mac"
@@ -5097,7 +5293,7 @@ case "$2" in
         _mac_find "${@:4}"
         exit $?
     else
-        usage
+        usage_bad_value mac "$3"
     fi
     ;;
   cal)
@@ -5113,10 +5309,11 @@ case "$2" in
     elif [[ "$CAL_VAL" == "0" ]] || [[ "$CAL_VAL" == "none" ]] || [[ "$CAL_VAL" == "None" ]]; then
         CAL_VAL="none"
     else
-        usage
+        usage_bad_value cal "$3"
     fi
     update_json_iface "$IFACE" "CAL_DATA_CFG" "$CAL_VAL" || exit 1
     echo "CAL_DATA_CFG updated to '$CAL_VAL' for $IFACE in $WIFI_INIT_CONF_JSON"
+    note_iface_radio_apply
     ;;
   mfg)
     BUS_TYPE=sdio  # i.MX93(SDIO) 전용(#551): 펌웨어는 SD9098 계열만 있다
@@ -5134,7 +5331,7 @@ case "$2" in
         echo "mfg_mode set to on for $IFACE (BUS_TYPE=$BUS_TYPE, BLUETOOTH=$BT)"
         wifi_mfg_reboot_note
     else
-        usage
+        usage_bad_value mfg "$3"
     fi
     ;;
   spoof)
@@ -5155,7 +5352,7 @@ case "$2" in
         update_json_spoof "$IFACE" "$SPOOF_MAC" "static" || exit 1
         echo "spoofing mode set to static for $IFACE (mac=$SPOOF_MAC)"
     else
-        usage
+        usage_bad_value spoof "$3"
     fi
     wifi_mac_target_notice "$IFACE" "$SPOOF_BRIDGE_IFACE" ""
     ;;
@@ -5185,6 +5382,7 @@ case "$2" in
     fi
     wifi_wpa_run_child_call safe_install_sync "$TMP_FILE" "$CONF"
     echo "global/block freq_list configured $FREQ_STR in $CONF"
+    note_wpa_apply "Until then roaming already scans the new list."
     ;;
   ssid)
     set -euo pipefail
@@ -5241,6 +5439,7 @@ case "$2" in
             wifi_wpa_run_child rm -f "$OPC_ESSID_MARKER"
         fi
         echo "ssid changed to \"$NEW_SSID\" in $CONF"
+        note_wpa_apply "Until then roaming also searches for the new SSID."
     else echo "no network={ block found, nothing changed in $CONF" >&2; wifi_wpa_run_child rm -f "$TMP_FILE"; exit 1; fi
     ;;
   stage-psk)
@@ -5369,6 +5568,7 @@ case "$2" in
         wifi_wpa_run_child_call safe_install_sync "$TMP_FILE" "$CONF"
         wifi_wpa_run_child rm -f "$TMP_FILE"
         echo "psk changed in $CONF"
+        note_wpa_apply ""
     else echo "no network={ block found, nothing changed in $CONF" >&2; wifi_wpa_run_child rm -f "$TMP_FILE"; exit 1; fi
     ;;
   key)
@@ -5431,6 +5631,7 @@ case "$2" in
         wifi_wpa_run_child_call safe_install_sync "$TMP_FILE" "$CONF"
         wifi_wpa_run_child rm -f "$TMP_FILE"
         echo "key_mgmt changed to $NEW_KEY in $CONF"
+        note_wpa_apply ""
     else echo "no network={ block found, nothing changed in $CONF" >&2; wifi_wpa_run_child rm -f "$TMP_FILE"; exit 1; fi
     ;;
   connect)
@@ -6399,7 +6600,7 @@ case "$2" in
                         *) echo "Error: he must be 7, 9, or 11"; exit 1 ;;
                     esac
                     shift 2 ;;
-                *) echo "Error: unknown option '$1'"; usage ;;
+                *) usage_error "unknown option '$1' for 'mcs'" mcs ;;
             esac
         done
         if [ -z "$MCS_ARGS" ]; then
@@ -6431,14 +6632,14 @@ case "$2" in
     ;;
   nss)
     # #504: 광고 NSS intent(antcfgnss) 조회·설정. SET 은 JSON 만 바꾼다(fwcfg_update 참고).
-    case "$IFACE" in mlan0|mlan1) ;; *) usage ;; esac
+    case "$IFACE" in mlan0|mlan1) ;; *) usage_error "$IFACE does not support 'nss'" nss ;; esac
     shift 2
     fwcfg_take_args antcfgnss "$@" || exit 1
     set -- ${FWCFG_ARGS[@]+"${FWCFG_ARGS[@]}"}
-    [ "$#" -le 1 ] || usage
+    [ "$#" -le 1 ] || usage_error "unexpected arguments for 'nss'" nss
     case "${1:-}" in
         ''|get)
-            [ "$FWCFG_FORCE" = 0 ] || usage
+            [ "$FWCFG_FORCE" = 0 ] || usage_error "unexpected arguments for 'nss'" nss
             fwcfg_show_nss
             ;;
         off)
@@ -6467,28 +6668,28 @@ case "$2" in
     ;;
   antcfg)
     # #504: FW Tx/Rx 안테나 경로(antcfg) 조회·설정. SET 은 JSON 만 바꾼다(fwcfg_update 참고).
-    case "$IFACE" in mlan0|mlan1) ;; *) usage ;; esac
+    case "$IFACE" in mlan0|mlan1) ;; *) usage_error "$IFACE does not support 'antcfg'" antcfg ;; esac
     shift 2
     fwcfg_take_args antcfg "$@" || exit 1
     set -- ${FWCFG_ARGS[@]+"${FWCFG_ARGS[@]}"}
     case "${1:-}" in
         ''|get)
-            { [ "$#" -le 1 ] && [ "$FWCFG_FORCE" = 0 ]; } || usage
+            { [ "$#" -le 1 ] && [ "$FWCFG_FORCE" = 0 ]; } || usage_error "unexpected arguments for 'antcfg'" antcfg
             fwcfg_show_antcfg
             ;;
         off)
-            [ "$#" -eq 1 ] || usage
+            [ "$#" -eq 1 ] || usage_error "unexpected arguments for 'antcfg'" antcfg
             fwcfg_update antcfg off '.[$i].antcfg.enabled = false' || exit 1
             echo "antcfg disabled for $IFACE in $WIFI_INIT_CONF_JSON"
             echo "Apply: next wifi_init start (including reboot) issues no antcfg SET (FW default antenna path)"
             ;;
         on)
-            [ "$#" -eq 1 ] || usage
+            [ "$#" -eq 1 ] || usage_error "unexpected arguments for 'antcfg'" antcfg
             fwcfg_update antcfg enable '.[$i].antcfg.enabled = true' || exit 1
             fwcfg_report_antcfg
             ;;
         *)
-            [ "$#" -le 2 ] || usage
+            [ "$#" -le 2 ] || usage_error "unexpected arguments for 'antcfg'" antcfg
             # 바뀐 tx/rx 에 이전 verify 를 남기면 다음 부팅 GET 비교가 옛 기대값으로 실패한다 — 지우고
             # log-only 로 둔다(값이 같으면 verify 유지).
             fwcfg_update antcfg enable '
@@ -6510,7 +6711,7 @@ case "$2" in
     elif [[ "$3" == "6" ]] || [[ "$3" == "ax" ]] || [[ "$3" == "AX" ]]; then
         VAL="ax"
     else
-        usage
+        usage_bad_value standard "$3"
     fi
 
     if [ "$IFACE" = "mlan1" ] && [ "$VAL" = "ax" ]; then
@@ -6529,6 +6730,7 @@ case "$2" in
 
     update_json_iface "$IFACE" "STANDARD" "$VAL" || exit 1
     echo "STANDARD updated to $VAL for $IFACE in $WIFI_INIT_CONF_JSON"
+    note_iface_radio_apply
     ;;
   mode)
     # 무선 모드(b/g/a/n/ac/ax) persist. 런타임 적용은 radio-apply.
@@ -7060,7 +7262,7 @@ case "$2" in
         [ "$_rfail" -eq 0 ] || exit 1
         ;;
       *)
-        usage
+        usage_bad_value log "${3:-}"
         ;;
     esac
     ;;
@@ -7084,6 +7286,7 @@ case "$2" in
         ' "$CONF" > "$TMP_FILE"; then
             safe_install_sync "$TMP_FILE" "$CONF"
             echo "Address removed from $CONF"
+            note_apply "'wifi $NUM net apply' or reboot."
         else echo "no Address= line found in $CONF" >&2; exit 1; fi
     else
         # 오타/범위 검사 — 여기가 없으면 'apply' 같은 서브커맨드 워드가 그대로
@@ -7127,6 +7330,7 @@ case "$2" in
         ' "$CONF" > "$TMP_FILE"
         safe_install_sync "$TMP_FILE" "$CONF"
         echo "Address set to \"$NEW_IP\" in $CONF"
+        note_apply "'wifi $NUM net apply' or reboot."
     fi
     ;;
   gt)
@@ -7149,6 +7353,7 @@ case "$2" in
         ' "$CONF" > "$TMP_FILE"; then
             safe_install_sync "$TMP_FILE" "$CONF"
             echo "Gateway removed from $CONF"
+            note_apply "'wifi $NUM net apply' or reboot."
             exit 0
         else echo "no Gateway= line found in $CONF" >&2; exit 1; fi
     fi
@@ -7185,8 +7390,9 @@ case "$2" in
     safe_install_sync "$TMP_FILE" "$CONF"
     rm -f "$TMP_FILE"
     echo "Gateway set to \"$NEW_GT\" in $CONF"
+    note_apply "'wifi $NUM net apply' or reboot."
     ;;
   *)
-    usage
+    usage_error "unknown command '$2' for $IFACE" "$2"
     ;;
 esac

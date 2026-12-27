@@ -206,7 +206,7 @@ def test_spoof_static_fixes_the_boot_mac_to_the_wired_peer(tmp_path, arg):
 
     assert cp.returncode == 0, cp.stdout + cp.stderr
     assert cp.stdout == f"spoofing mode set to static for mlan0 (mac={PEER})\n"
-    assert cp.stderr == ""
+    assert cp.stderr == "Apply: reboot.\n"
     expected = copy.deepcopy(BASE)
     expected["mac"]["mlan0"]["target"] = PEER
     expected["wbridge"]["mac_mode"] = "static"
@@ -229,7 +229,7 @@ def test_spoof_dynamic_returns_the_boot_mac_to_the_wired_peer(tmp_path, arg):
 
     assert cp.returncode == 0, cp.stdout + cp.stderr
     assert cp.stdout == "spoofing mode set to dynamic for mlan0\n"
-    assert cp.stderr == ""
+    assert cp.stderr == "Apply: reboot.\n"
     expected = copy.deepcopy(doc)
     expected["mac"]["mlan0"]["target"] = ""
     expected["wbridge"]["mac_mode"] = "dynamic"
@@ -280,7 +280,7 @@ def test_spoof_finds_the_bridge_iface_the_way_wifi_init_does(
     cp = wifi.run(bridge, "spoof", "static")
 
     assert cp.returncode == 0, cp.stdout + cp.stderr
-    assert cp.stderr == ""
+    assert cp.stderr == "Apply: reboot.\n"
     written = wifi.read()
     assert written["mac"][bridge]["target"] == PEER
     assert written["wbridge"]["mac_mode"] == "static"
@@ -301,7 +301,7 @@ def test_spoof_static_does_not_need_a_usable_boot_file(tmp_path, content):
     assert cp.returncode == 0, cp.stdout + cp.stderr
     assert cp.stdout == f"spoofing mode set to static for mlan0 (mac={PEER})\n"
     # 쓸 수 없는 부팅 값은 비교·안내에 쓰지 않는다.
-    assert cp.stderr == ""
+    assert cp.stderr == "Apply: reboot.\n"
     expected = copy.deepcopy(BASE)
     expected["mac"]["mlan0"]["target"] = PEER
     expected["wbridge"]["mac_mode"] = "static"
@@ -503,7 +503,7 @@ def test_mac_target_says_target_is_unused_unless_mac_mode_is_static(tmp_path, mo
 
 
 @pytest.mark.parametrize("where", ["wbridge", "global"])
-def test_mac_target_is_quiet_when_the_target_is_used_at_boot(tmp_path, where):
+def test_mac_target_only_tells_the_apply_time_when_the_target_is_used_at_boot(tmp_path, where):
     doc = copy.deepcopy(BASE)
     if where == "wbridge":
         doc["wbridge"]["mac_mode"] = "static"
@@ -516,7 +516,7 @@ def test_mac_target_is_quiet_when_the_target_is_used_at_boot(tmp_path, where):
 
     assert cp.returncode == 0, cp.stdout + cp.stderr
     assert cp.stdout == f"target mac set to {TARGET} for mlan0\n"
-    assert cp.stderr == ""
+    assert cp.stderr == "Apply: reboot.\n"
     assert boot_mac(tmp_path, wifi.conf, OTHER_PEER) == f"mlan0 {TARGET} target"
 
 

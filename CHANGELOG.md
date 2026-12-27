@@ -11,6 +11,22 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 운영자가 `/dev/null` 링크로 막아 둔 설정 파일은 건드리지 않는다.
   - 모두 성공하면 설치된 파일의 내용·권한과 종료 코드는 전과 같다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_postinst_copy_failure.py`.
+- **`wifi` 가 틀린 명령을 짚어 주고, 저장한 설정이 언제 적용되는지 알린다**(#650, SemVer patch)
+  - 전에는 명령을 잘못 치면 도움말 71줄 전체가 나왔고, 어느 단어가 틀렸는지는 나오지 않았다. 이제 틀린 단어와 그 명령의 도움말만 표준 오류로 나온다. 종료 코드는 그대로 1 이다.
+  - `wifi help`, `wifi -h`, `wifi --help` 는 전체 도움말을 내고 0 으로 끝난다. 인자 없는 `wifi` 는 전처럼 전체 도움말을 내고 1 로 끝난다.
+  - 저장만 하는 명령 16개가 적용 시점을 표준 오류로 한 줄 알린다. 예를 들어 `wifi 0 psk <값>` 은 `Apply: 'wifi 0 restart' or reboot.` 을 낸다. 저장하지 못했으면 내지 않는다. 표준 출력과 종료 코드는 그대로다.
+  - 저장해도 쓰이지 않는 값이면 그 사실을 알린다. 출하 설정에서는 인터페이스마다 `STANDARD` 가 있어 `wifi stand` 로 바꾼 전역 값이 쓰이지 않는다. `wifi 0 config` 로 바꾼 `net_rx` 같은 값은 부팅 때 `wifi_init_conf.json` 의 값으로 다시 쓰인다.
+  - 꺼진 인터페이스는 켜야 적용된다고 알리고, 유선(eth0)에 준 CAL·STANDARD 는 쓰이지 않는다고 알린다. 제조 모드에서 무시되는 값은 따로 알리지 않는다.
+  - README 가 아무도 읽지 않는 `bridge_init.conf` 대신 `wifi_init_conf.json` 의 `wbridge` 절을 가리킨다. 패키지에 없는 `wifi-dumb` 안내와 0.4.0 에서 멈춘 버전 이력을 뺀다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_cli_guidance.py`.
+- **`wifi` 명령을 잘못 쳐도 비밀번호가 시스템 로그에 남지 않는다**(#651, SemVer patch)
+  - 전에는 `wifi psk <비밀번호>` 처럼 인터페이스를 빠뜨리거나 `wifi 0 pks <비밀번호>` 처럼 잘못 치면 비밀번호가 `/var/log/cantops/logger.log` 에 남았다. `wifi 0 key <비밀번호>`, `wifi 0 connect <SSID> <비밀번호>` 도 같았다.
+  - 모르는 명령은 받은 단어를 남기지 않는다. `psk`·`key`·`password` 같은 이름 뒤는 모두 가린다. 그 밖의 단어는 8바이트보다 짧거나 주소·파일 이름처럼 뜻을 아는 모양일 때만 남긴다(WPA 비밀번호는 8바이트 이상이다). 도움말에 있는 바른 명령의 로그는 전과 같다.
+  - `wifi 0 config psk <값>` 은 드라이버 설정이 아니므로 저장하지 않고 `wifi 0 psk` 를 안내하며 1 로 끝난다. 전에는 드라이버 설정 파일과 로그에 값이 남았다.
+  - `config` 의 값과, `mac base`·`br route`·`connectraw` 에 준 잘못된 값은 하위 스크립트도 로그에 남기지 않는다. 화면에는 전처럼 나온다.
+  - 이미 남은 비밀번호는 지우지 않는다. 의심되면 `wifi log clear all` 로 로그를 지우거나 비밀번호를 바꾼다.
+  - 남는 한계: SSID 자리에 비밀번호를 치면 SSID 와 구별할 수 없어 로그에 남는다. `connectraw` 는 띄어 쓴 단어를 모두 SSID 로 받는다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_command_log.py`.
 
 ## 0.8.21 (2026-12-27)
 

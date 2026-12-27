@@ -47,7 +47,7 @@ is_plausible_host_ip() {
 [ -n "$IP" ] || { usage; exit 2; }
 if ! is_valid_ipv4 "$IP" || ! is_plausible_host_ip "$IP"; then
     echo "$tag: invalid/implausible IPv4: '$IP'" >&2
-    logger -p local0.err "[$tag:$LINENO] invalid IP '$IP'"
+    logger -p local0.err "[$tag:$LINENO] invalid IP (value not logged)"
     exit 2
 fi
 

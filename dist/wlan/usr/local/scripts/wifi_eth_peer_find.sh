@@ -27,7 +27,8 @@ SUBNET="${1:-}"
 IFACE="${2:-mlan0}"
 
 # 함수 내부의 $LINENO는 함수 정의줄로 고정되므로, 호출자 라인은 ${BASH_LINENO[0]}로 남긴다.
-_err() { echo "$tag: $1" >&2; logger -p local0.err "[$tag:${BASH_LINENO[0]}] $1" 2>/dev/null || true; }
+# $2 = 화면에만 보일 값. 사용자가 친 단어라 비밀번호일 수 있어 로그에는 남기지 않는다(#651).
+_err() { echo "$tag: $1${2:+: $2}" >&2; logger -p local0.err "[$tag:${BASH_LINENO[0]}] $1" 2>/dev/null || true; }
 
 # ── config 조회 (null/"" → 미설정) ──
 _cfg() { # $1=jq path
@@ -110,10 +111,10 @@ fi
 [ -n "$SUBNET" ] || { _err "no sweep target (none of subnet argument, eth_client_ip, eth_sweep_subnet, or mlanN CIDR is set)"; exit 2; }
 
 # ── 4) sweep: CIDR → host range 병렬 arping ──
-case "$SUBNET" in */*) : ;; *) _err "invalid subnet (CIDR required): '$SUBNET'"; exit 2 ;; esac
+case "$SUBNET" in */*) : ;; *) _err "invalid subnet (CIDR required)" "'$SUBNET'"; exit 2 ;; esac
 _net=${SUBNET%/*}; _pfx=${SUBNET#*/}
-is_valid_ipv4 "$_net" || { _err "invalid subnet addr: '$SUBNET'"; exit 2; }
-{ [ "$_pfx" -ge 1 ] && [ "$_pfx" -le 32 ]; } 2>/dev/null || { _err "invalid prefix: '/$_pfx'"; exit 2; }
+is_valid_ipv4 "$_net" || { _err "invalid subnet addr" "'$SUBNET'"; exit 2; }
+{ [ "$_pfx" -ge 1 ] && [ "$_pfx" -le 32 ]; } 2>/dev/null || { _err "invalid prefix" "'/$_pfx'"; exit 2; }
 
 _base=$(ip_to_int "$_net")
 _maskbits=$(( _pfx==0 ? 0 : (0xFFFFFFFF << (32-_pfx)) & 0xFFFFFFFF ))

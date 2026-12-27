@@ -257,7 +257,7 @@ def test_set_profile_writes_both_global_keys(tmp_path, profile):
     assert cp.returncode == 0, cp.stderr
     assert cp.stdout == (f"Updating configuration to {profile} profile...\nUpdated in {wifi.conf}:\n"
                          f"  CAL_DATA_CFG    = {cal}\n  TXPWRLIMIT_PATH = {pwr}\n")
-    assert cp.stderr == ""
+    assert cp.stderr == "Apply: reboot.\n"
     expected = copy.deepcopy(BASE)
     expected["global"].update(CAL_DATA_CFG=cal, TXPWRLIMIT_PATH=pwr)
     assert json.loads(wifi.conf.read_text()) == expected

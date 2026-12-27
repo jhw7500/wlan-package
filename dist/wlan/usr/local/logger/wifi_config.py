@@ -2,12 +2,20 @@ import sys
 import json
 import logging
 import os
+import re
 import stat
 import tempfile
 from sUTILS import Logger, _EXTRA_
 
 IFACE = "mlan0"
 WIFI_INIT_CONF_JSON = "/usr/local/etc/wifi_init_conf.json"
+
+KEY = r"[a-z][a-z0-9]*(_[a-z0-9]+)+"
+VALUE = r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|0x[0-9A-Fa-f]{1,8}|[A-Za-z0-9._/-]+\.(conf|bin|bin\.se)"
+
+def loggable(text, plain):
+    """로그에 남길 키나 값. `wifi <iface> config` 에 비밀번호를 잘못 넣어도 남지 않게, 8바이트 이상이면 모양을 아는 것만 남긴다(#651)."""
+    return text if len(text.encode("utf-8", "surrogateescape")) < 8 or re.fullmatch(plain, text) else "[redacted]"
 
 def replace_file(path, lines):
     """옆에 만든 임시 파일에 다 쓴 뒤 바꿔 넣는다. 쓰다가 실패하면 원래 파일이 그대로 남는다."""
@@ -69,12 +77,12 @@ def insert_config(conf_path, conf, val, target_block="SD9098_0"):
         replace_file(conf_path, updated_lines)
 
         #print(f"[INFO] {conf}={val} successfully written into block {target_block}.")
-        logger.message("info", f"[{IFACE}] {conf}={val} successfully written into block {target_block}", _EXTRA_())
+        logger.message("info", f"[{IFACE}] {loggable(conf, KEY)}={loggable(val, VALUE)} successfully written into block {target_block}", _EXTRA_())
         return True
 
     except Exception as e:
         print(f"[ERROR] {e}", file=sys.stderr)
-        logger.message("err", f"[{IFACE}] {conf}={val} not written into block {target_block}: {e}", _EXTRA_())
+        logger.message("err", f"[{IFACE}] {loggable(conf, KEY)}={loggable(val, VALUE)} not written into block {target_block}: {e}", _EXTRA_())
         return False
 
 if __name__ == "__main__":
