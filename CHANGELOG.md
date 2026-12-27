@@ -27,6 +27,12 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 이미 남은 비밀번호는 지우지 않는다. 의심되면 `wifi log clear all` 로 로그를 지우거나 비밀번호를 바꾼다.
   - 남는 한계: SSID 자리에 비밀번호를 치면 SSID 와 구별할 수 없어 로그에 남는다. `connectraw` 는 띄어 쓴 단어를 모두 SSID 로 받는다.
   - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_command_log.py`.
+- **펌웨어 복구 도중 무선 장치가 잠깐 나타났다 사라져도 무선이 돌아온다**(#656, SemVer patch)
+  - 무선 MAC 을 지정한 설정(유선 장치의 MAC 을 쓰는 `mac_mode=dynamic` 포함)에서 생긴다. 전에는 그 순간에 다시 시작된 `wpa_supplicant@mlanN` 이 MAC 확인(`wlan_mac_ready.sh`)에서 건너뛰기로 끝나 꺼진 채 남았다. 진짜 장치가 돌아와도 켜지지 않았고, 브리지와 로거도 함께 꺼져 있었다. 재부팅해야 풀렸다.
+  - 장치를 확인하지 못한 경우는 실패(종료 코드 255)로 알려 systemd 가 다시 시도하게 한다. 장치가 없거나, MAC 을 읽지 못하거나, MAC 이 다르거나, `wifi_init` 의 상태나 `.link` 파일을 읽지 못한 때다. MAC 이 확인되지 않은 장치로는 전처럼 시작하지 않는다.
+  - MAC 초기화가 막혀 일부러 시작하지 않는 경우(`mac-contract-blocked`, `wifi_init` 종료 코드 78)는 전처럼 건너뛴다.
+  - 장치를 끝내 확인하지 못하면 유닛이 `failed` 로 보인다(5분에 10번까지 시도). 전에는 `inactive` 였다.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_init_mac.py`.
 
 ## 0.8.21 (2026-12-27)
 

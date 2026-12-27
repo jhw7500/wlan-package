@@ -258,7 +258,7 @@ def test_ip_discovery_read_defaults_to_false(tmp_path, conf_text):
     assert run_ip_discovery_read(tmp_path, conf_text) == "false"
 
 
-def run_unit_condition(tmp_path, unit, status, *, blocked=False, actual=PEER):
+def run_unit_condition(tmp_path, unit, status, *, blocked=False, actual=PEER, wait_rc=0, systemctl_rc=0, readable_link=True):
     # Execute the actual shell condition with a harmless systemctl boundary.
     condition = next((line.split("=", 1)[1] for line in unit.read_text().splitlines()
                       if line.startswith("ExecCondition=")), None)
@@ -267,15 +267,19 @@ def run_unit_condition(tmp_path, unit, status, *, blocked=False, actual=PEER):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     systemctl = bin_dir / "systemctl"
-    systemctl.write_text(f"#!/bin/sh\nprintf '%s\\n' {status}\n")
+    systemctl.write_text(f"#!/bin/sh\nprintf '%s\\n' {status}\nexit {systemctl_rc}\n")
     systemctl.chmod(0o755)
     sysfs = tmp_path / "net/mlan0"
     sysfs.mkdir(parents=True)
-    (sysfs / "address").write_text(actual + "\n")
+    if actual is not None:
+        (sysfs / "address").write_text(actual + "\n")
     network = tmp_path / "network"
     network.mkdir()
     (network / "20-mlan0.link").write_text(
         f"[Match]\nOriginalName=mlan0\n[Link]\nMACAddress={PEER}\n")
+    if not readable_link:
+        (network / "20-mlan0.link").unlink()
+        (network / "20-mlan0.link").mkdir()
     marker = tmp_path / "mac-contract-blocked"
     if blocked:
         marker.touch()
@@ -290,7 +294,7 @@ def run_unit_condition(tmp_path, unit, status, *, blocked=False, actual=PEER):
                 "/sys/class/net", str(sysfs.parent)))
         condition = condition.replace("/usr/local/scripts/wlan_mac_ready.sh", str(helper))
     udev = bin_dir / "udevadm"
-    udev.write_text('#!/bin/sh\nexit 0\n')
+    udev.write_text(f'#!/bin/sh\nexit {wait_rc}\n')
     udev.chmod(0o755)
     return subprocess.run(shlex.split(condition.replace("%i", "mlan0")),
                           env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -308,11 +312,22 @@ def test_independent_supplicant_start_is_blocked_after_mac_failure(tmp_path, sta
     assert run_unit_condition(tmp_path, WPA_UNIT, status) == expected
 
 
-@pytest.mark.parametrize("fault", ["blocked", "recreated-with-wrong-mac"])
-def test_supplicant_condition_rejects_unverified_current_device(tmp_path, fault):
-    assert run_unit_condition(tmp_path, WPA_UNIT, 0,
-                              blocked=fault == "blocked",
-                              actual=PEER if fault == "blocked" else "00:50:43:02:fe:01") == 1
+def test_supplicant_condition_skips_the_unit_while_mac_setup_is_blocked(tmp_path):
+    # 1 to 254: systemd skips the unit and leaves it stopped, which is what a deliberate block means.
+    assert run_unit_condition(tmp_path, WPA_UNIT, 0, blocked=True) == 1
+
+
+@pytest.mark.parametrize("fault", [
+    {"wait_rc": 1},                      # the device vanished again while the firmware was being recovered (#656)
+    {"actual": None},                    # it vanished between the wait and the read
+    {"actual": "00:50:43:02:fe:01"},     # it came back with another MAC
+    {"systemctl_rc": 1},                 # the state of wifi_init could not be read
+    {"readable_link": False},            # the expected MAC could not be read
+])
+def test_a_device_that_cannot_be_verified_fails_the_unit_so_that_it_is_tried_again(tmp_path, fault):
+    """255 is the only code of a condition that makes the unit fail. Restart=always and wlan_wpa_reattach.sh
+    bring a failed unit back; a skipped one stays off, and nothing tells it from a unit an operator stopped."""
+    assert run_unit_condition(tmp_path, WPA_UNIT, 0, **fault) == 255
 
 
 def test_mac_failure_prevents_parent_auto_restart_without_becoming_success():
