@@ -252,6 +252,8 @@ wpa_handshake_state() {
 # 첫째 MAC 이 시작하지 못하면 둘째 MAC 이 mlan0 이름을 받는다(#652). 인터페이스가 있어도 통신이 되지
 # 않으므로 없는 것과 같게 본다. 둘째 MAC 으로 연결돼 있으면 한 번 알리고 그대로 둔다.
 # SDIO 기능 번호(:2)로 가린다. 장치 경로를 읽지 못하거나 모르는 모양이면 둘째로 보지 않는다.
+# 연결은 wlan_link_lib.sh 의 wlan_is_connected 와 같은 순서로 본다. supplicant 가 답하지 않아도
+# station 항목이 있으면 연결돼 있는 것이다.
 LOST=""
 LOST_FIRST_MAC="is the second MAC, the first MAC did not start"
 SECOND_MAC_NOTED=0
@@ -262,7 +264,7 @@ mac_lost() {
     fi
     [ "$IFACE" = mlan0 ] || return 1
     [[ "$(readlink "/sys/class/net/$IFACE/device")" =~ /mmc[0-9]+:[0-9a-f]+:2$ ]] || return 1
-    if ! is_wpa_completed; then
+    if ! is_wpa_completed && ! check_station_dump; then
         LOST=$LOST_FIRST_MAC
         return 0
     fi

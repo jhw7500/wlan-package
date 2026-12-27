@@ -36,8 +36,9 @@ class Board:
             "dmesg": "exit 0\n",
             "sync": "exit 0\n",
             "lsmod": "echo 'moal 1 0'\n",
-            "iw": "echo 'Station 02:00:00:00:00:01 (on mlan0)'\n",
-            "wpa_cli": '[ "$3" = status ] && echo "wpa_state=$(cat "$T/wpa_state")"\n',
+            "iw": '[ ! -e "$T/station" ] || echo "Station 02:00:00:00:00:01 (on mlan0)"\n',
+            "wpa_cli": '[ -e "$T/wpa_state" ] || exit 1\n'
+                       '[ "$3" = status ] && echo "wpa_state=$(cat "$T/wpa_state")"\n',
             "systemctl": '[ "$1" = is-active ] && exit 0\n'
                          "[ \"$2\" = wifi_init.service ] && printf 'ActiveState=active\\nExecMainStatus=0\\n'\n",
             "wifi": "exit 0\n",
@@ -58,6 +59,11 @@ class Board:
         (d / "operstate").write_text(operstate + "\n")
         if device:
             (d / "device").symlink_to(f"../../../{device}")
+
+    def connected_second_mac(self):
+        self.netdev("mlan0", SECOND, operstate="up")
+        self.put("wpa_state", "COMPLETED\n")
+        self.put("station", "")
 
     def at(self, tick, commands):
         self.put(f"at-{tick}", f'cd "$T"\n{commands}\n')
@@ -131,25 +137,37 @@ def test_first_mac_as_mlan0_is_left_alone(board):
 
 
 def test_connected_second_mac_is_reported_once_and_kept(board):
-    board.netdev("mlan0", SECOND, operstate="up")
-    board.put("wpa_state", "COMPLETED\n")
+    board.connected_second_mac()
     events = board.run(20)
     assert not policy(events)
     assert len(logged(events, NOTE)) == 1, events
 
 
+def test_connected_second_mac_is_kept_when_the_supplicant_does_not_answer(board):
+    board.connected_second_mac()
+    board.at(3, "rm wpa_state")
+    events = board.run(20)
+    assert not policy(events)
+    assert len(logged(events, NOTE)) == 1, events
+
+
+def test_second_mac_without_a_link_and_a_supplicant_asks_for_a_reboot(board):
+    board.netdev("mlan0", SECOND)
+    (board.root / "wpa_state").unlink()
+    assert len(policy(board.run(LIMIT))) == 1
+
+
 def test_second_mac_which_loses_its_link_asks_for_a_reboot(board):
-    board.netdev("mlan0", SECOND, operstate="up")
-    board.put("wpa_state", "COMPLETED\n")
-    board.at(5, "echo SCANNING > wpa_state")
+    board.connected_second_mac()
+    board.at(5, "echo SCANNING > wpa_state; rm station")
     events = board.run(12)
     assert len(policy(events)) == 1, events
 
 
 def test_connecting_in_time_starts_the_count_again(board):
     board.netdev("mlan0", SECOND)
-    board.at(5, "echo COMPLETED > wpa_state")
-    board.at(7, "echo SCANNING > wpa_state")
+    board.at(5, "echo COMPLETED > wpa_state; touch station")
+    board.at(7, "echo SCANNING > wpa_state; rm station")
     assert not policy(board.run(12))
 
 
