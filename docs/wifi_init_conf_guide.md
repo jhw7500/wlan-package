@@ -518,7 +518,7 @@ lsmod 대기(최대 15초)를 먼저 한다. 따라서 별도의 grace 플래그
 |----|------|--------|------|
 | `enabled` | bool | mlan0 `true` / mlan1 `false` | `wifi_checker@<iface>` 데몬 활성화. `wifi_apply_enabled.sh`가 systemd enable/disable로 동기화 |
 | `LIMIT_CNT` | int | `5` | 인터페이스 미존재 허용 횟수. 이 값+1회 연속 실패 시 reboot 요청 |
-| `MAX_UNSTABLE_DURATION` | int | `10` | 미연결 허용 시간 (초). 이 시간 이상 미연결이면 `wifi connect`로 재연결을 한 번 요청한다. 능동 연결 진행 중(auth/assoc/handshake)이면 개입 보류. AP 부재만으로 supplicant를 재시작하거나 시스템을 재부팅하지 않음 |
+| `MAX_UNSTABLE_DURATION` | int | `10` | 미연결 허용 시간 (초). 이 시간 이상 미연결이면 `wifi connect`로 재연결을 한 번 요청한다. 능동 연결 진행 중(auth/assoc/handshake)이면 개입 보류. AP 부재만으로 supplicant를 재시작하거나 시스템을 재부팅하지 않음(`mlan0` 이 둘째 MAC 일 때는 예외, 아래 "첫째 MAC 이 시작하지 못할 때") |
 | `MAX_REBOOT_COUNT` | int | `3` | 쿨다운 윈도우 내 최대 reboot 횟수. 초과 시 루프 감지 |
 | `REBOOT_COOLDOWN_SEC` | int | `300` | reboot 카운트 리셋 윈도우 (초) |
 | `MIN_UPTIME_SEC` | int | `30` | **커널 부팅**(`/proc/uptime`) 후 최소 대기 시간 (초). 이전에는 reboot 거부. 데몬 uptime이 아님 — boot loop 방지용 |
@@ -531,13 +531,41 @@ lsmod 대기(최대 15초)를 먼저 한다. 따라서 별도의 grace 플래그
 ### Reboot 정책 동작 흐름
 
 ```
-인터페이스 미존재 → ERR_CNT 누적 → ERR_CNT > LIMIT_CNT
+인터페이스 미존재, 또는 mlan0 이 둘째 MAC 이고 미연결 → ERR_CNT 누적 → ERR_CNT > LIMIT_CNT
 → 로그 수집 (dmesg, journald)
 → wlan_reboot_policy.sh 호출
   ├── uptime < MIN_UPTIME_SEC → 거부 (rc=10)
   ├── 쿨다운 내 count >= MAX_REBOOT_COUNT → 거부 (rc=11, 루프 감지)
   └── 통과 → reboot 실행
 ```
+
+### 첫째 MAC 이 시작하지 못할 때
+
+무선 칩에는 MAC 이 둘 있고, 첫째가 `mlan0`, 둘째가 `mlan1` 이 된다. 첫째가 시작하지 못하고 둘째만 시작하면
+둘째가 `mlan0` 이름을 받는다. 인터페이스는 있지만 통신은 되지 않는다.
+
+- `wifi_checker@mlan0` 은 `/sys/class/net/mlan0/device` 의 SDIO 기능 번호로 이 상태를 가린다(1 = 첫째, 2 = 둘째).
+  연결돼 있지 않으면 `mlan0` 이 없는 것과 같게 세고, `LIMIT_CNT` 를 넘으면(기본 약 30초) 위 흐름대로 재부팅을 요청한다.
+  `logger.log` 에 `is the second MAC, the first MAC did not start` 가 남고 재부팅 이유는 `first_mac_down` 이다.
+- 둘째 MAC 으로 연결돼 있으면 같은 문구를 한 번만 남기고 그대로 둔다. 그 연결이 끊긴 채 약 30초가 지나면 AP 가 없어서
+  끊긴 것이어도 재부팅을 요청한다.
+- `wifi_init` 이 종료 코드 78 로 끝난 부팅에서는 checker 가 쉬므로 이 판정도 하지 않는다(아래 마지막 항목).
+- 드라이버를 먼저 다시 올려 보지는 않는다. 이 상태에서 다시 올리면 풀리는지 확인된 적이 없다.
+
+### 칩이 계속 고장일 때
+
+재부팅해도 `mlan0` 이 돌아오지 않는 장치는 재부팅을 되풀이한다. 정책은 횟수를 제한하지만 끝내 멈추지는 않는다.
+무선 MAC 을 지정한 부팅은 다르다(마지막 항목).
+
+- 두 번 재부팅한 뒤 세 번째 요청은 거절된다(`rc=11`). checker 는 `REBOOT_COOLDOWN_SEC + 30` 초 물러났다가 다시
+  요청하고, 그때는 횟수가 처음부터 다시 세어져 승인된다. 기본값에서는 하루 약 270번이다(시험 보드에서 잰 간격으로 계산한 값).
+- 수리할 때까지 멈추려면 `mlan0.checker.enabled` 를 `false` 로 두고 재부팅한다. `mlan1` 의 감시를 켠 장치는
+  `mlan1.checker.enabled` 도 끈다. 송신 멈춤 복구를 포함해 checker 가 하는 복구가 모두 꺼진다.
+- `REBOOT_COOLDOWN_SEC` 을 올리면 횟수가 준다(`3600` 이면 하루 약 45번). 대신 재부팅으로 낫던 장치도 앞 요청과 한 시간이 안 되는
+  간격으로 세 번째 고장이 나면 한 시간을 기다린다. 기다리는 동안에는 재연결 같은 checker 의 다른 복구도 하지 않는다.
+- 켜 둔 무선 인터페이스에 MAC 을 지정한 부팅(유선 장치의 MAC 을 쓰는 `mac_mode=dynamic` 포함)에서 그 인터페이스가 제때
+  나타나지 않거나 MAC 이 다르면 `wifi_init` 이 종료 코드 78 로 끝난다. 이때는 checker 와 `wlan_fw_watch` 가 쉬므로
+  재부팅을 요청하지 않는다. 직접 재부팅해야 한다.
 
 ### Fault 단계적 복구
 

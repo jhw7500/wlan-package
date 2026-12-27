@@ -248,6 +248,33 @@ wpa_handshake_state() {
     esac
 }
 
+# 이 인터페이스의 MAC 이 없으면 참이다. LOST 에 로그에 남길 이유를 둔다.
+# 첫째 MAC 이 시작하지 못하면 둘째 MAC 이 mlan0 이름을 받는다(#652). 인터페이스가 있어도 통신이 되지
+# 않으므로 없는 것과 같게 본다. 둘째 MAC 으로 연결돼 있으면 한 번 알리고 그대로 둔다.
+# SDIO 기능 번호(:2)로 가린다. 장치 경로를 읽지 못하거나 모르는 모양이면 둘째로 보지 않는다.
+# 연결은 wlan_link_lib.sh 의 wlan_is_connected 와 같은 순서로 본다. supplicant 가 답하지 않아도
+# station 항목이 있으면 연결돼 있는 것이다.
+LOST=""
+LOST_FIRST_MAC="is the second MAC, the first MAC did not start"
+SECOND_MAC_NOTED=0
+mac_lost() {
+    if [ ! -d "/sys/class/net/$IFACE" ]; then
+        LOST="is not exist becase F/W dump..."
+        return 0
+    fi
+    [ "$IFACE" = mlan0 ] || return 1
+    [[ "$(readlink "/sys/class/net/$IFACE/device")" =~ /mmc[0-9]+:[0-9a-f]+:2$ ]] || return 1
+    if ! is_wpa_completed && ! check_station_dump; then
+        LOST=$LOST_FIRST_MAC
+        return 0
+    fi
+    if (( SECOND_MAC_NOTED == 0 )); then
+        logger -p local0.err "[$tag:$LINENO] [$IFACE] $LOST_FIRST_MAC (connected, left as it is)"
+        SECOND_MAC_NOTED=1
+    fi
+    return 1
+}
+
 # Check if station dump works (returns 0=ok, 1=fault)
 # rc 가 아니라 출력으로 판정한다. nl80211 DUMP 계열은 드라이버 에러를
 # NLMSG_ERROR 가 아니라 NLMSG_DONE 페이로드로 돌려주고, iw/libnl 의 finish
@@ -342,14 +369,16 @@ while true; do
           PRE_STATE=$STATE
           sleep 1
           continue
-    elif [[ ! -d /sys/class/net/$IFACE ]]; then
+    elif mac_lost; then
         HANDSHAKE_STATE=""; HANDSHAKE_START=0; HANDSHAKE_LAST_RETRY=0
         ((ERR_CNT++))
-        logger -p local0.err "[$tag:$LINENO] [$IFACE] is not exist becase F/W dump...(ERR_CNT:$ERR_CNT)"
+        logger -p local0.err "[$tag:$LINENO] [$IFACE] $LOST(ERR_CNT:$ERR_CNT)"
         if [ "$ERR_CNT" -gt "$LIMIT_CNT" ]; then
             TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
             LOG_FILE="$LOG_DIR/module_${TIMESTAMP}.log"
-            if [ -n "$BUS_LINK" ] && [ ! -d "$BUS_LINK" ]; then
+            if [ "$LOST" = "$LOST_FIRST_MAC" ]; then
+                CAUSE="first_mac_down"
+            elif [ -n "$BUS_LINK" ] && [ ! -d "$BUS_LINK" ]; then
                 CAUSE="link"
             else
                 CAUSE="fw_crash"
