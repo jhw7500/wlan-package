@@ -2883,13 +2883,19 @@ note_iface_enabled() {
     [ "$(wifi_init_get_iface_enabled "$1" "$default")" = true ]
 }
 
-# wpa_supplicant 설정. 꺼진 인터페이스는 부팅이 supplicant 를 켜지 않는다(wifi_apply_enabled.sh).
+# wpa_supplicant 설정. 부팅은 두 키가 모두 켜져 있을 때만 supplicant 를 시작한다(wifi_init.sh, wifi_apply_enabled.sh).
 # $1=로밍 데몬이 새 값을 먼저 쓰는 경우의 설명(wifi_roam.py reload_supplicant_conf_if_changed). 없으면 빈 문자열
 note_wpa_apply() {
-    if note_iface_enabled "$IFACE"; then
+    local key=".$IFACE.wpa_supplicant.enabled" value="" off=""
+    note_iface_enabled "$IFACE" || off=".$IFACE.enabled"
+    if wifi_init_json_key_exists "$WIFI_INIT_CONF_JSON" "$key"; then
+        value=$(wifi_init_json_read_raw "$WIFI_INIT_CONF_JSON" "$key") || value=""
+    fi
+    [ "$(wifi_init_normalize_bool "$value" true)" = true ] || off="${off:+$off and }$key"
+    if [ -z "$off" ]; then
         note_apply "'wifi $NUM restart' or reboot.${1:+ $1}"
     else
-        note_apply "'wifi $NUM restart', or reboot after $IFACE is enabled (.$IFACE.enabled is not true).${1:+ $1}"
+        note_apply "'wifi $NUM restart', or reboot after setting $off to true.${1:+ $1}"
     fi
 }
 

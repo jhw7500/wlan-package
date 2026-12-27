@@ -310,13 +310,36 @@ def test_global_txpwr_is_not_promised_to_a_disabled_interface(board):
 
 @pytest.mark.parametrize("args", [("ssid", "lab"), ("psk", "0123456789"), ("key", "SAE"), ("freq", "36")], ids=" ".join)
 def test_disabled_interface_is_not_told_that_a_reboot_is_enough(board, args):
-    expected = "Apply: 'wifi 1 restart', or reboot after mlan1 is enabled (.mlan1.enabled is not true)."
+    expected = "Apply: 'wifi 1 restart', or reboot after setting .mlan1.enabled to true."
     res = board.wifi("1", *args)
     assert res.returncode == 0, res.stderr
     assert [line.split(" Until then")[0] for line in notes(res)] == [expected]
 
     board.edit(lambda d: d["mlan1"].update(enabled=True))
     assert notes(board.wifi("1", *args))[0].startswith(WPA.format(n=1))
+
+
+@pytest.mark.parametrize("args", [("ssid", "lab"), ("psk", "0123456789"), ("key", "SAE"), ("freq", "36")], ids=" ".join)
+def test_reboot_is_not_enough_when_the_supplicant_is_off(board, args):
+    """부팅은 `.wpa_supplicant.enabled` 가 꺼져 있으면 supplicant 를 시작하지 않는다(wifi_init.sh)."""
+    board.edit(lambda d: d["mlan0"]["wpa_supplicant"].update(enabled=False))
+    res = board.wifi("0", *args)
+    assert res.returncode == 0, res.stderr
+    assert [line.split(" Until then")[0] for line in notes(res)] == [
+        "Apply: 'wifi 0 restart', or reboot after setting .mlan0.wpa_supplicant.enabled to true."]
+
+
+def test_every_key_that_keeps_the_supplicant_off_is_named(board):
+    board.edit(lambda d: d["mlan1"]["wpa_supplicant"].update(enabled=False))  # 출하 설정에서 mlan1 은 꺼져 있다
+    assert notes(board.wifi("1", "psk", "0123456789")) == [
+        "Apply: 'wifi 1 restart', or reboot after setting .mlan1.enabled and .mlan1.wpa_supplicant.enabled to true."]
+
+
+@pytest.mark.parametrize("value,starts", [
+    (True, True), (None, True), ("on", True), (1, True), ("?", True), (0, False), ("off", False), ("No", False)])
+def test_supplicant_switch_is_read_like_the_boot_reads_it(board, value, starts):
+    board.edit(lambda d: d["mlan0"]["wpa_supplicant"].update(enabled=value))
+    assert notes(board.wifi("0", "psk", "0123456789"))[0].startswith(WPA.format(n=0)) is starts
 
 
 @pytest.mark.parametrize("args", [("cal", "0"), ("standard", "ac")], ids=" ".join)

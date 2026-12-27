@@ -25,6 +25,7 @@ def run_logged(tmp_path, *args):
     bindir, wpa, log = tmp_path / "bin", tmp_path / "wpa", tmp_path / "log"
     bindir.mkdir()
     wpa.mkdir()
+    (tmp_path / "run").mkdir(mode=0o700)  # stage-psk 는 주인과 권한이 맞는 폴더에만 저장한다
     conf = tmp_path / "wifi_init_conf.json"
     shutil.copyfile(CONFIG / "wifi_init_conf.json", conf)
     log.write_text("")
@@ -34,7 +35,7 @@ def run_logged(tmp_path, *args):
     for stub in bindir.iterdir():
         stub.chmod(0o755)
     env = dict(os.environ, PATH=f"{bindir}:/usr/bin:/bin", WIFI_RUN_DIR=str(tmp_path / "run"),
-               WIFI_INIT_CONF_JSON=str(conf), WPA_CONF_DIR=str(wpa))
+               WIFI_INIT_CONF_JSON=str(conf), WPA_CONF_DIR=str(wpa), WIFI_RUNTIME_STAGE_EXPECT_UID=str(os.getuid()))
     res = subprocess.run(["bash", str(WIFI_SH), *args], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=30)
     text = log.read_text()
     lines = [line.split("cmd : ", 1)[1].rstrip() for line in text.splitlines() if "cmd : " in line]
@@ -76,7 +77,6 @@ def dispatch_labels(selector):
     (("0", "connect", "lab", SECRET), "wifi 0 connect lab [redacted]"),
     (("0", "ssid", "lab", SECRET), "wifi 0 ssid lab [redacted]"),
     (("0", "psk", SECRET), "wifi 0 psk [redacted]"),
-    (("0", "stage-psk", SECRET), "wifi 0 stage-psk [redacted]"),
     (("set", "psk", SECRET), "wifi set psk [redacted]"),
     (("0", "config", "psk", SECRET), "wifi 0 config psk [redacted]"),
     (("0", "mac", "base", SECRET), "wifi 0 mac base [redacted]"),
@@ -87,6 +87,15 @@ def test_password_never_reaches_the_log(tmp_path, args, logged):
 
     assert res.returncode != 0
     assert line == logged
+    assert SECRET not in everything
+
+
+def test_a_stored_password_is_not_logged_either(tmp_path):
+    res, line, everything = run_logged(tmp_path, "0", "stage-psk", SECRET)
+
+    assert res.returncode == 0, res.stderr
+    assert (tmp_path / "run/mlan0.runtime-psk").read_text() == SECRET
+    assert line == "wifi 0 stage-psk [redacted]"
     assert SECRET not in everything
 
 
