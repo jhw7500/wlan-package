@@ -1077,9 +1077,9 @@ secure_wpa_conf() {
   cpchk /opt/wlan/config/wpa_supplicant/wpa_supplicant-mlan0.conf /etc/wpa_supplicant/wpa_supplicant-mlan0.conf
   cpchk /opt/wlan/config/wpa_supplicant/wpa_supplicant-mlan1.conf /etc/wpa_supplicant/wpa_supplicant-mlan1.conf
   cleanup_mlan1_supplicant_bgscan /etc/wpa_supplicant/wpa_supplicant-mlan1.conf
-  # 파일이 없으면 위의 복사가 실패한 것이다. 이미 모아 두었으므로 나머지 단계는 마친다.
-  [ ! -e /etc/wpa_supplicant/wpa_supplicant-mlan0.conf ] || secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan0.conf || exit 1
-  [ ! -e /etc/wpa_supplicant/wpa_supplicant-mlan1.conf ] || secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan1.conf || exit 1
+  # 일반 파일이 아니면 위의 복사가 실패했거나(이미 모아 두었다) 운영자가 막아 둔 것이다. 나머지 단계는 마친다.
+  [ ! -f /etc/wpa_supplicant/wpa_supplicant-mlan0.conf ] || secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan0.conf || exit 1
+  [ ! -f /etc/wpa_supplicant/wpa_supplicant-mlan1.conf ] || secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan1.conf || exit 1
   cpchk /opt/wlan/config/systemd/network/20-mlan0.network /etc/systemd/network/20-mlan0.network
   cpchk /opt/wlan/config/systemd/network/21-mlan1.network /etc/systemd/network/21-mlan1.network
   cpchk /opt/wlan/config/systemd/network/22-eth0.network /etc/systemd/network/22-eth0.network

@@ -195,19 +195,38 @@ def test_the_report_keeps_the_exit_code_when_every_copy_worked(tmp_path, ending,
     assert (res.returncode, res.stderr, log) == (code, "", "")
 
 
-def test_a_supplicant_conf_that_could_not_be_copied_does_not_stop_the_other_steps(tmp_path):
-    """새 장비에는 옛 파일이 없다. 권한을 다질 파일이 없다고 끝내면 네트워크 설정 같은 뒤의 단계를 건너뛴다."""
+def supplicant_steps(tmp_path):
+    """`wpa_supplicant` 설정 두 개를 두고 권한을 다지는 줄과 그 줄이 부르는 함수. 경로는 tmp_path 아래로 바꾼다."""
     source = text()
     part = source[source.index("  cpchk /opt/wlan/config/wpa_supplicant/wpa_supplicant-mlan0.conf"):
                   source.index("  cpchk /opt/wlan/config/systemd/network/20-mlan0.network")]
     functions = "".join(re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", source, re.M | re.S).group(0)
                         for name in ("cpchk", "cleanup_mlan1_supplicant_bgscan", "secure_wpa_conf"))
-    confs = [tmp_path / f"etc/wpa_supplicant-mlan{n}.conf" for n in (0, 1)]
-    part = part.replace("/etc/wpa_supplicant/", f"{tmp_path}/etc/")
-    res, _ = run(tmp_path, f'{functions}\n{part}\necho "went on"', full_disk=True)
+    part = part.replace("/etc/wpa_supplicant/", f"{tmp_path}/etc/").replace("/opt/wlan/config/wpa_supplicant/", f"{tmp_path}/opt/")
+    return f'{functions}\n{part}\necho "went on"', [tmp_path / f"etc/wpa_supplicant-mlan{n}.conf" for n in (0, 1)]
+
+
+def test_a_supplicant_conf_that_could_not_be_copied_does_not_stop_the_other_steps(tmp_path):
+    """새 장비에는 옛 파일이 없다. 권한을 다질 파일이 없다고 끝내면 네트워크 설정 같은 뒤의 단계를 건너뛴다."""
+    steps, confs = supplicant_steps(tmp_path)
+    res, _ = run(tmp_path, steps, full_disk=True)
 
     assert "went on" in res.stdout, res.stderr
     assert res.returncode == 1 and all(str(conf) in res.stderr.splitlines()[-1] for conf in confs)
+
+
+@pytest.mark.parametrize("masked", [0, 1])
+def test_a_masked_supplicant_conf_does_not_stop_the_other_steps(tmp_path, masked):
+    """`/dev/null` 은 있지만 일반 파일이 아니다. 권한을 다지려다 끝내면 원인도 없이 뒤의 단계를 건너뛴다."""
+    steps, confs = supplicant_steps(tmp_path)
+    confs[0].parent.mkdir(exist_ok=True)
+    confs[masked].symlink_to("/dev/null")
+    confs[1 - masked].write_text("network={\n}\n")
+    confs[1 - masked].chmod(0o644)
+    res, _ = run(tmp_path, steps.replace("chown root:root", "true"))
+
+    assert (res.returncode, "went on" in res.stdout, os.readlink(confs[masked])) == (0, True, "/dev/null"), res.stderr
+    assert confs[1 - masked].stat().st_mode & 0o777 == 0o600
 
 
 def test_a_file_masked_with_dev_null_stays_masked(tmp_path):
