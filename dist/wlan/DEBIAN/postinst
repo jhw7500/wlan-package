@@ -143,8 +143,10 @@ install_file() {
     local src="$1" dest="$2" mode="${3:-}" target tmp
     target=$dest
     [ ! -L "$dest" ] || target=$(readlink -f -- "$dest")
+    # 운영자가 /dev/null 링크로 막아 둔 설정은 그대로 둔다. mv 로 바꾸면 장치 노드가 일반 파일이 된다.
+    [ "$target" != /dev/null ] || return 0
     tmp="$target.dpkg-new"
-    if [ -n "$target" ] && mkdir -p -- "${target%/*}" && rm -f -- "$tmp" \
+    if [ -n "$target" ] && { [ ! -e "$target" ] || [ -f "$target" ]; } && mkdir -p -- "${target%/*}" && rm -f -- "$tmp" \
        && if [ "$src" = - ]; then cat > "$tmp"; else cp -- "$src" "$tmp"; fi \
        && { [ ! -e "$target" ] || { chmod "$(stat -c '%a' -- "$target")" "$tmp" && chown "$(stat -c '%u:%g' -- "$target")" "$tmp"; }; } \
        && { [ -z "$mode" ] || chmod "$mode" "$tmp"; } \
@@ -155,6 +157,18 @@ install_file() {
     INSTALL_FILE_FAILED+=("$dest")
     logger -p local0.err "[$tag:$LINENO] [$KEY] could not install $dest; the old file is unchanged" || true
     return 1
+}
+
+# configure 의 EXIT trap. 어느 단계에서 끝나도 빠진 파일을 마지막 줄에 알린다. 실패로 끝내야 dpkg 가 알리고,
+# 원인을 없앤 뒤 다시 설치하면 정상으로 돌아온다(#653).
+report_copy_failures() {
+    local rc=$? failed
+    [ "${#INSTALL_FILE_FAILED[@]}" -gt 0 ] || exit "$rc"
+    failed=$(printf '%s, ' "${INSTALL_FILE_FAILED[@]}")
+    failed="${#INSTALL_FILE_FAILED[@]} file(s) not installed, the old ones are unchanged: ${failed%, }. Check the free space (df -h) and install the package again."
+    logger -p local0.crit "[$tag:$LINENO] [$KEY] $failed" || true
+    printf 'ERROR: %s\n' "$failed" >&2
+    exit 1
 }
 
 # Helper-only sourcing skips package actions. Explicit noop retains the existing
@@ -254,6 +268,7 @@ configure)
     OPCD_WAS_ACTIVE=1
   fi
   # <<< opcd-upgrade-state-capture
+  trap report_copy_failures EXIT
   installer_progress_start
 
   # CRITICAL: Verify binaries and config exist BEFORE making any system changes.
@@ -1062,8 +1077,9 @@ secure_wpa_conf() {
   cpchk /opt/wlan/config/wpa_supplicant/wpa_supplicant-mlan0.conf /etc/wpa_supplicant/wpa_supplicant-mlan0.conf
   cpchk /opt/wlan/config/wpa_supplicant/wpa_supplicant-mlan1.conf /etc/wpa_supplicant/wpa_supplicant-mlan1.conf
   cleanup_mlan1_supplicant_bgscan /etc/wpa_supplicant/wpa_supplicant-mlan1.conf
-  secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan0.conf || exit 1
-  secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan1.conf || exit 1
+  # 파일이 없으면 위의 복사가 실패한 것이다. 이미 모아 두었으므로 나머지 단계는 마친다.
+  [ ! -e /etc/wpa_supplicant/wpa_supplicant-mlan0.conf ] || secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan0.conf || exit 1
+  [ ! -e /etc/wpa_supplicant/wpa_supplicant-mlan1.conf ] || secure_wpa_conf /etc/wpa_supplicant/wpa_supplicant-mlan1.conf || exit 1
   cpchk /opt/wlan/config/systemd/network/20-mlan0.network /etc/systemd/network/20-mlan0.network
   cpchk /opt/wlan/config/systemd/network/21-mlan1.network /etc/systemd/network/21-mlan1.network
   cpchk /opt/wlan/config/systemd/network/22-eth0.network /etc/systemd/network/22-eth0.network
@@ -1410,16 +1426,6 @@ secure_wpa_conf() {
   sync
   installer_progress_step
   installer_progress_done
-  # >>> copy-failure-report
-  # 앞의 단계는 모두 마쳤다. 여기서 실패로 끝내야 dpkg 가 알리고, 원인을 없앤 뒤 다시 설치하면 정상으로 돌아온다(#653).
-  if [ "${#INSTALL_FILE_FAILED[@]}" -gt 0 ]; then
-    copy_failed=$(printf '%s, ' "${INSTALL_FILE_FAILED[@]}")
-    copy_failed="${#INSTALL_FILE_FAILED[@]} file(s) not installed, the old ones are unchanged: ${copy_failed%, }. Check the free space (df -h) and install the package again."
-    logger -p local0.crit "[$tag:$LINENO] [$KEY] $copy_failed" || true
-    printf 'ERROR: %s\n' "$copy_failed" >&2
-    exit 1
-  fi
-  # <<< copy-failure-report
   ;;
 
 upgrade)
