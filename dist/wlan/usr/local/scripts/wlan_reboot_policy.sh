@@ -162,7 +162,7 @@ reset_cause_id() {
     wifi_checker)
       case "$REASON" in
         *station_dump_fault*) echo 0x11 ;;   # station dump 장애 지속
-        *)                    echo 0x10 ;;   # link / fw_crash: 무선 IF 소실
+        *)                    echo 0x10 ;;   # link / fw_crash / first_mac_down: 무선 IF 소실
                                              # (wifi_checker의 다른 새 CAUSE가 생기면 여기에 추가)
       esac ;;
     wlan_fw_watch)    echo 0x12 ;;           # 드라이버 wedge, 리로드 실패

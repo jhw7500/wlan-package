@@ -572,9 +572,10 @@ def test_blocked_stderr_cannot_stall_failed_log_warning(tmp_path):
 @pytest.mark.parametrize(
     "args, expected",
     [
-        # wifi_checker: link / fw_crash → 0x10, station_dump_fault → 0x11
+        # wifi_checker: link / fw_crash / first_mac_down → 0x10, station_dump_fault → 0x11
         (["--source", "wifi_checker", "--iface", "mlan0", "--reason", "wifi_checker fatal: link"], "0x10"),
         (["--source", "wifi_checker", "--iface", "mlan0", "--reason", "wifi_checker fatal: fw_crash"], "0x10"),
+        (["--source", "wifi_checker", "--iface", "mlan0", "--reason", "wifi_checker fatal: first_mac_down"], "0x10"),
         (["--source", "wifi_checker", "--iface", "mlan0", "--reason", "wifi_checker fatal: station_dump_fault"], "0x11"),
         # wlan_fw_watch 드라이버 wedge → 0x12
         (["--source", "wlan_fw_watch", "--reason", "wlan_fw_watch fatal: wifi_status=11 terminal"], "0x12"),
