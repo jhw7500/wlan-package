@@ -881,13 +881,22 @@ apply_final_mac() {
     return 1
 }
 
+# MAC 이 다르면 실패한다. 장치가 아직 없거나 확인하지 못했으면 부팅을 계속한다. 드라이버가 카드를 다시 인식하면
+# mlan* 이 늦게 나타나는데, 여기서 막으면 자동 복구가 모두 쉬어 무선이 꺼진 채 남는다(#661). 확인하지 못한 장치로는
+# 연결하지 않는다. supplicant 가 시작할 때마다 wlan_mac_ready.sh 가 다시 확인한다.
 verify_final_mac() {
-    local iface="$1" expected="$2" enabled="$3"
+    local iface="$1" expected="$2" enabled="$3" rc=0
     [ "$enabled" = "true" ] && [ -n "$expected" ] || return 0
-    if ! mac_verify_live_address "$iface" "$expected"; then
-        ip link set "$iface" down || true
-        return 1
-    fi
+    mac_verify_live_address "$iface" "$expected" || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        2)
+            logger -p local0.warn "[$tag:$LINENO] [$iface] MAC $expected not verified yet; boot continues, checked again before connecting" || true
+            return 0
+            ;;
+    esac
+    ip link set "$iface" down || true
+    return 1
 }
 
 iface_enabled_value() {

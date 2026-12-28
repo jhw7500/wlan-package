@@ -121,9 +121,11 @@ wifi_init_conf.json
 > - 빈 문자열이면 해당 소스 생략(기존 `/opt/wlan/mac` 디렉토리 대체).
 > - **쓸 MAC이 하나도 없으면**(dynamic peer 없음 + base 없음) `wbridge.mac_clone_require_peer=true`(기본)일 때 bridge iface `.link`의 `MACAddress`를 **제거**해 드라이버 기본 MAC으로 되돌린다. 아래 [클론 MAC 잔재](#클론-mac-잔재--mac_clone_require_peer) 참고.
 
-> **적용 계층·시점**: `update_mac.sh`가 systemd `.link`(`/etc/systemd/network/2X-<iface>.link`)의 `MACAddress=`를 기록한다. `wifi_init.sh`는 기록 후 udev 설정을 reload하고 무선 드라이버를 다시 로드한다. 선택한 MAC이 있는 활성 무선 인터페이스는 udev 초기화 완료를 최대 5초 기다린 뒤 `/sys/class/net/<iface>/address`가 선택값과 같은지 확인한다. JSON·`.link`·`ID_NET_LINK_FILE`만으로 실제 적용 성공을 판단하지 않는다. JSON 저장만으로 live MAC은 바뀌지 않으며, `wifi_init`의 target 적용 경로는 `mod_para`에 `mac_addr=`를 주입하지 않는다. `.link`가 없거나 비어 있으면 `update_mac.sh`가 `[Match]/[Link]`를 갖춘 파일을 재생성하고, 변경 시 최대 5개 회전 백업(`.bak.1`~`.bak.5`, 동일 MAC 중복 제외)을 유지한다. 비활성 무선 인터페이스와 기존 eth0의 live MAC 검증은 이 경로의 범위 밖이다.
+> **적용 계층·시점**: `update_mac.sh`가 systemd `.link`(`/etc/systemd/network/2X-<iface>.link`)의 `MACAddress=`를 기록한다. `wifi_init.sh`는 기록 후 udev 설정을 reload하고 무선 드라이버를 다시 로드한다. 선택한 MAC이 있는 활성 무선 인터페이스는 udev 초기화 완료를 최대 5초 기다린 뒤 `/sys/class/net/<iface>/address`가 선택값과 같은지 확인한다. 그때까지 장치가 없거나 확인하지 못하면 부팅을 계속하고, `wpa_supplicant@<iface>`가 시작할 때 다시 확인한다. 확인하지 못한 장치로는 연결하지 않는다(#661). JSON·`.link`·`ID_NET_LINK_FILE`만으로 실제 적용 성공을 판단하지 않는다. JSON 저장만으로 live MAC은 바뀌지 않으며, `wifi_init`의 target 적용 경로는 `mod_para`에 `mac_addr=`를 주입하지 않는다. `.link`가 없거나 비어 있으면 `update_mac.sh`가 `[Match]/[Link]`를 갖춘 파일을 재생성하고, 변경 시 최대 5개 회전 백업(`.bak.1`~`.bak.5`, 동일 MAC 중복 제외)을 유지한다. 비활성 무선 인터페이스와 기존 eth0의 live MAC 검증은 이 경로의 범위 밖이다.
 
-> **MAC 설정 실패 복구**: 계획 충돌·`.link` 기록 실패·udev reload/초기화 실패·실제 무선 MAC 불일치는 `wifi_init.service`를 status **78**의 failed 상태로 남긴다. 자동 parent 재시작과 비상 재부팅은 하지 않고, supplicant의 별도 start도 차단한다. 유선/시리얼에서 journal의 `expected`/`actual` 또는 실패 원인을 확인해 설정을 수정한 뒤 `systemctl restart wifi_init.service`를 실행한다. 정상 기동은 실제 MAC, 새 supplicant의 `COMPLETED`, 통신 복구를 함께 확인한다. MFG 프로파일은 이 MAC 적용·검증 경로를 건너뛴다.
+> **MAC 설정 실패 복구**: 계획 충돌·`.link` 기록 실패·udev reload 실패·실제 무선 MAC 불일치는 `wifi_init.service`를 status **78**의 failed 상태로 남긴다. 자동 parent 재시작과 비상 재부팅은 하지 않고, supplicant의 별도 start도 차단한다. 유선/시리얼에서 journal의 `expected`/`actual` 또는 실패 원인을 확인해 설정을 수정한 뒤 `systemctl restart wifi_init.service`를 실행한다. 정상 기동은 실제 MAC, 새 supplicant의 `COMPLETED`, 통신 복구를 함께 확인한다. MFG 프로파일은 이 MAC 적용·검증 경로를 건너뛴다.
+
+> **무선 장치가 제때 나타나지 않은 부팅**: 78 이 아니다. `wifi_init`은 성공으로 끝나고, 늦게 나타난 장치는 연결 전에 MAC 을 확인하고 무선 설정을 받는다. 이때 MAC 이 다르면 `wpa_supplicant@<iface>`가 `failed` 가 되고 연결하지 않는다. 끝내 나타나지 않으면 checker 가 재부팅을 요청한다(4절).
 
 ---
 
@@ -549,13 +551,13 @@ lsmod 대기(최대 15초)를 먼저 한다. 따라서 별도의 grace 플래그
   `logger.log` 에 `is the second MAC, the first MAC did not start` 가 남고 재부팅 이유는 `first_mac_down` 이다.
 - 둘째 MAC 으로 연결돼 있으면 같은 문구를 한 번만 남기고 그대로 둔다. 그 연결이 끊긴 채 약 30초가 지나면 AP 가 없어서
   끊긴 것이어도 재부팅을 요청한다.
-- `wifi_init` 이 종료 코드 78 로 끝난 부팅에서는 checker 가 쉬므로 이 판정도 하지 않는다(아래 마지막 항목).
+- `wifi_init` 이 종료 코드 78 로 끝난 부팅에서는 checker 가 쉬므로 이 판정도 하지 않는다(2절 「MAC 설정 실패 복구」).
 - 드라이버를 먼저 다시 올려 보지는 않는다. 이 상태에서 다시 올리면 풀리는지 확인된 적이 없다.
 
 ### 칩이 계속 고장일 때
 
 재부팅해도 `mlan0` 이 돌아오지 않는 장치는 재부팅을 되풀이한다. 정책은 횟수를 제한하지만 끝내 멈추지는 않는다.
-무선 MAC 을 지정한 부팅은 다르다(마지막 항목).
+무선 MAC 을 지정한 부팅(유선 장치의 MAC 을 쓰는 `mac_mode=dynamic` 포함)도 같다.
 
 - 두 번 재부팅한 뒤 세 번째 요청은 거절된다(`rc=11`). checker 는 `REBOOT_COOLDOWN_SEC + 30` 초 물러났다가 다시
   요청하고, 그때는 횟수가 처음부터 다시 세어져 승인된다. 기본값에서는 하루 약 270번이다(시험 보드에서 잰 간격으로 계산한 값).
@@ -563,9 +565,8 @@ lsmod 대기(최대 15초)를 먼저 한다. 따라서 별도의 grace 플래그
   `mlan1.checker.enabled` 도 끈다. 송신 멈춤 복구를 포함해 checker 가 하는 복구가 모두 꺼진다.
 - `REBOOT_COOLDOWN_SEC` 을 올리면 횟수가 준다(`3600` 이면 하루 약 45번). 대신 재부팅으로 낫던 장치도 앞 요청과 한 시간이 안 되는
   간격으로 세 번째 고장이 나면 한 시간을 기다린다. 기다리는 동안에는 재연결 같은 checker 의 다른 복구도 하지 않는다.
-- 켜 둔 무선 인터페이스에 MAC 을 지정한 부팅(유선 장치의 MAC 을 쓰는 `mac_mode=dynamic` 포함)에서 그 인터페이스가 제때
-  나타나지 않거나 MAC 이 다르면 `wifi_init` 이 종료 코드 78 로 끝난다. 이때는 checker 와 `wlan_fw_watch` 가 쉬므로
-  재부팅을 요청하지 않는다. 직접 재부팅해야 한다.
+- 부팅 때 확인한 MAC 이 지정한 값과 다르면 `wifi_init` 이 종료 코드 78 로 끝난다. 이때는 checker 와 `wlan_fw_watch` 가
+  쉬므로 재부팅을 요청하지 않는다. 설정을 고치고 `wifi_init.service` 를 다시 시작해야 한다.
 
 ### Fault 단계적 복구
 

@@ -9,8 +9,9 @@
 THERMAL_DEBUG_CONF="/lib/firmware/cts/config/debug.conf"
 
 # /run/wifi/netdev_ready_<iface> : "<ifindex> <ignore_routes_with_linkdown>". wifi_init 이 설정을 다 넣은
-#     장치의 표식이다. 지금 ifindex 와 다르면 그 뒤에 장치가 다시 생긴 것이다. 없으면 복구 쪽은 아무것도
-#     하지 않는다. wifi_init 만 만들고, wifi_init 시작과 과열 차단(wifi_logger_temp.sh)이 지운다.
+#     장치의 표식이다. 지금 ifindex 와 다르면 그 뒤에 장치가 다시 생긴 것이다. 넣을 때 장치가 없었으면 0 이고,
+#     늦게 나타난 장치가 설정을 받는다(#661). 파일이 없으면 복구 쪽은 아무것도 하지 않는다. wifi_init 만
+#     만들고, wifi_init 시작과 과열 차단(wifi_logger_temp.sh)이 지운다.
 # /run/wifi/netdev_applied_<iface> : 복구 뒤 설정을 다시 넣은 장치의 ifindex.
 # /run/wifi/netdev_units_<iface> : 장치가 사라질 때 돌고 있던 유닛. 한 줄에 하나.
 wlan_netdev_ready_path() { printf '%s/netdev_ready_%s\n' "${WIFI_RUN_DIR:-/run/wifi}" "$1"; }
@@ -22,8 +23,7 @@ wlan_netdev_ifindex() { cat "/sys/class/net/$1/ifindex" 2>/dev/null || true; }
 # $1 iface, $2 설정을 받은 장치의 ifindex, $3 넣은 ignore_routes_with_linkdown. 지금 장치에서 읽지 않는다.
 # 설정을 넣는 도중에 장치가 바뀌었으면 새 장치의 값은 부팅이 넣은 값이 아니다.
 wlan_netdev_mark_ready() {
-    local iface="$1" index="$2" linkdown="$3" path
-    [ -n "$index" ] || return 0
+    local iface="$1" index="${2:-0}" linkdown="$3" path
     path=$(wlan_netdev_ready_path "$iface")
     mkdir -p -- "${path%/*}" && printf '%s %s\n' "$index" "$linkdown" > "$path.tmp" && mv -f -- "$path.tmp" "$path"
 }
