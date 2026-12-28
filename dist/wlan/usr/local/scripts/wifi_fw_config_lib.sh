@@ -941,6 +941,7 @@ _wifi_fw_verify_mcs_connected_locked() {
 
     if _wifi_fw_verify_mcs_get "$he_on" "$ht" "$vht" "$he" "$mcs_get" "$ax_get"; then
         wifi_fw_mcs_clear_pending "$iface" 2>/dev/null || true
+        _wifi_fw_unapplied_clear "$iface" mcs_tier
         wifi_fw_log local0.info "[$iface] deferred mcstiercfg verified after association (GET-only)"
         return 0
     fi

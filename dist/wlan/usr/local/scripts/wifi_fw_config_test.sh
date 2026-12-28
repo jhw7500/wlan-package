@@ -1301,7 +1301,13 @@ expect_eq "reassociation keeps verification pending" yes \
     "$([ -e "$WIFI_MCS_PENDING_DIR/mcs_verify_pending_mlan0" ] && echo yes || echo no)"
 expect_eq "reassociation attempt marker is present" yes \
     "$([ -e "$WIFI_MCS_PENDING_DIR/mcs_reassociate_once_mlan0" ] && echo yes || echo no)"
+# 늦게 나타난 장치는 부팅 때의 SET 이 모두 실패한 기록을 갖고 온다(#661). 연결 뒤 값을 확인했으면 그 기록만 지운다.
+mkdir -p "$WIFI_FW_UNAPPLIED_DIR"
+printf '%s\n' 'antcfg=kept' 'mcs_tier=not verified after 5 attempts' > "$WIFI_FW_UNAPPLIED_DIR/fwcfg_unapplied_mlan0"
 expect_rc "post-reassociation GET verifies stored MCS" 0 wifi_fw_verify_mcs_connected "$CONF" mlan0
+expect_eq "connected verification clears only the MCS unapplied record" "antcfg=kept" \
+    "$(cat "$WIFI_FW_UNAPPLIED_DIR/fwcfg_unapplied_mlan0" 2>/dev/null)"
+rm -f "$WIFI_FW_UNAPPLIED_DIR/fwcfg_unapplied_mlan0"
 expect_eq "post-reassociation verification performs no extra SET" "$((connected_recovery_set_count + 1))" "$(cat "$STATE/mlan0.mcs_set_count")"
 expect_eq "post-reassociation verification performs no extra wifi connect" 1 \
     "$(wc -l < "$STATE/wifi_calls")"

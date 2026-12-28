@@ -544,6 +544,22 @@ def test_a_device_that_appears_after_the_boot_settings_receives_them(board):
     assert board.lines("calls") == [], "같은 장치에 다시 넣었다"
 
 
+@pytest.mark.parametrize("late", [True, False])
+def test_every_recovery_is_logged_with_the_device_it_replaced(board, late):
+    """늦게 부팅한 장치의 펌웨어 복구가 '부팅 뒤 나타남'으로 읽히면 복구가 있었는지 로그로 알 수 없다(#661)."""
+    if late:
+        (board.t / "net/mlan0/ifindex").unlink()
+    else:
+        board.ifindex("mlan0", 2)
+    _boot(board, "")
+    for index in (3, 8):
+        board.ifindex("mlan0", index)
+        assert board.run("settings", "mlan0").returncode == 0
+    log = board.lines("log")
+    assert sum("device recreated (ifindex 3 -> 8)" in line for line in log) == 1, log
+    assert sum("appeared after boot setup" in line for line in log) == late, log
+
+
 @pytest.mark.parametrize("peer_route,fallback,address,want", [
     (True, False, "192.0.2.10/24", ("1", "1")),
     (False, True, "192.0.2.10/24", ("1", "0")),

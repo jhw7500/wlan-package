@@ -93,7 +93,8 @@ apply_settings() {
     flock "$lock_fd" || return 1
     settings_needed || return 0
     index=$(wlan_netdev_ifindex "$iface")
-    before=$(cut -d' ' -f1 "$ready")
+    # 마지막으로 설정을 받은 장치. 이 부팅에서 다시 넣은 적이 없으면 부팅이 넣은 장치다.
+    before=$(cat "$applied" 2>/dev/null) || before=$(cut -d' ' -f1 "$ready")
     linkdown=$(cut -d' ' -f2 "$ready")
 
     # 드라이버는 장치를 먼저 만들고 복구를 마친다(0=정상). 3초까지 기다린다.

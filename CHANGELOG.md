@@ -66,10 +66,11 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
   - 이제 장치가 없거나 MAC 을 확인하지 못하면 MAC 을 지정하지 않은 부팅처럼 계속한다. `wpa_supplicant@` 가 시작할 때 다시 확인하고, 확인하지 못하거나 다르면 시작하지 않는다. 장치가 끝내 나타나지 않으면 `wifi_checker` 가 재부팅 정책을 부른다.
   - 확인한 MAC 이 다르면 전처럼 78 로 끝난다. 부팅이 끝난 뒤 늦게 나타난 장치의 MAC 이 다르면 `wifi_init` 은 성공으로 남고 `wpa_supplicant@` 만 `failed` 가 된다. 정상 부팅의 순서와 대기 시간은 그대로다.
   - 부팅이 무선 설정(송신 출력 한도, NSS, MCS 등)을 넣을 때 장치가 없었으면, 늦게 나타난 장치가 연결하기 전에 다시 넣는다. 전에는 MAC 을 지정하지 않은 부팅에서 이 설정이 빠진 채 연결될 수 있었고, 그런 부팅에서는 뒤이은 펌웨어 복구 때도 유닛과 설정을 되돌리지 않았다(#622. 복구 쪽은 코드로만 확인했다).
+  - 부팅 때 넣지 못한 MCS 상한(`mcs_tier`)을 연결 뒤에 확인하면 `wifi 0 info` 의 미반영 표시에서 지운다. 전에는 값이 들어간 뒤에도 남을 수 있었다.
   - 달라지는 동작: MAC 을 지정한 장치도 무선 칩이 계속 고장이면 재부팅을 되풀이한다. 횟수와 멈추는 방법은 `docs/wifi_init_conf_guide.md` 4절에 있다.
   - 2026-12-28 랩 보드에서 시험용 패키지와 펌웨어의 답을 버리는 시험용 `mlan` 으로 `mlan0` 을 늦게(부팅 뒤 약 37초, 평소 약 16초) 나타나게 하거나 끝내 나타나지 않게 했다. MAC 을 지정한 부팅에서 고치기 전 스크립트는 두 경우 모두 78 로 끝났고, 부팅 뒤 300초까지 무선이 꺼진 채 재부팅하지 않았다. 고친 뒤에는 늦게 나타난 두 번 모두 지정한 MAC 으로 연결됐고, 읽어 본 무선 설정이 정상 부팅과 같았다. 끝내 나타나지 않은 한 번은 스스로 재부팅한 뒤 연결됐다.
   - 같은 시험에서 MAC 을 지정하지 않은 늦은 부팅은 고치기 전에 송신 출력 한도 5개가 빠진 채 연결됐고, 고친 뒤에는 정상 부팅과 같았다(각각 한 번). MAC 이 다른 경우는 PC 시험으로만 확인했다.
-  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_init_mac.py`, `dist/wlan/usr/local/scripts/tests/test_netdev_restore.py`.
+  - 고정하는 테스트: `dist/wlan/usr/local/scripts/tests/test_wifi_init_mac.py`, `dist/wlan/usr/local/scripts/tests/test_netdev_restore.py`, `dist/wlan/usr/local/scripts/wifi_fw_config_test.sh`.
 
 ## 0.8.21 (2026-12-27)
 
