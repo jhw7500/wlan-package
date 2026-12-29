@@ -35,8 +35,8 @@ bridge_local_hairpin=""
 # 재학습을 강제 (wlan-driver-v2#47 — 로밍 후 2~5s 하향 갭 대응). 빈값=미전달(드라이버 기본
 # 0=off). 신규 param이므로 parmtype 게이트 후에만 insmod 인자 추가.
 bridge_roam_announce=""
-# loop_guard: 브리지 두 대의 peer 가 같은 유선 세그먼트·같은 ESS 에 있을 때 생기는 유니캐스트
-# 순환을 드라이버가 끊는 방향별 중복 억제(wlan-driver-v2#117). 빈값=미전달(드라이버 기본 1=on).
+# loop_guard: 브리지 두 대의 peer 가 같은 유선 세그먼트·같은 ESS 에 있을 때 생기는 유니캐스트·
+# 브로드캐스트 순환을 드라이버가 끊는 방향별 중복 억제(wlan-driver-v2#117·#172). 빈값=미전달(드라이버 기본 1=on).
 # "0" 이면 재부팅·wifi_init 재시작 뒤에도 꺼진 채 유지(#448). 신규 param이므로 parmtype 게이트
 # 후에만 insmod 인자 추가(구버전 .ko 부팅 안전).
 bridge_loop_guard=""

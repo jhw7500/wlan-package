@@ -1,9 +1,9 @@
 # source-repository: wlan-driver-v2
 # source-remote: https://github.com/jhw7500/wlan-driver-v2.git
-# source-commit: 47a21a7197d7c6e48c6c3ddf396fd0356b803a5d
+# source-commit: 98c92a42f1fe682b66ccac734159aba260e6c043
 # source-scope: declared commit tracks required layout and is contained by local origin/*; supplied outputs are external
 # source-verification: supplied metadata matched; no remote/build attestation; exact board-qualified payload bytes locked below
 a19d09b90b7a3275ffbe199881eb6d72c19039ada848ff90aba4fe355b54d360  opt/wlan/driver/mlan_imx93.ko
-0625b5b06a23823fe621653f6f356f761162833a1f92b499a6dc9be25b7c6622  opt/wlan/driver/moal_imx93.ko
+544e67c97a6983ed99f167404699b521ae2d9bacf9d3fba90c1af526e6131795  opt/wlan/driver/moal_imx93.ko
 515b94525afa07aa3648de2b9de377cf4b40b5a301920628cb2c1046a0974d35  opt/wlan/bin/mlanutl_imx93
 a05ba158efb0262791a471b90c0e0e616316097ccf6e17f6a170778ee4758813  usr/lib/firmware/cts/sd9098_wlan_v1.bin
