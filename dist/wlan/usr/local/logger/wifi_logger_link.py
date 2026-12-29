@@ -667,10 +667,15 @@ def check_tx_spike(link_data):
 # 이어지고, 브로드캐스트는 계속 올라온다(2026-10-21 cts-wlan 실측 10s 창, ping 5/s:
 # 좀비 fw 유니캐스트 20/31 · 호스트 2/0, 정상 51/50/53 · 51/50/52). 그래서 유니캐스트끼리 비교한다.
 # - 펌웨어 유니캐스트 = dot11ReceivedFragmentCount − dot11GroupReceivedFrameCount
-# - 호스트 유니캐스트 = netdev + 브리지 w2p − 2 × 호스트 브로드캐스트. 브리지가 eth0 으로 넘긴
-#   프레임은 moal_recv_packet 의 rx_packets++ 앞에서 빠지고, 그룹 프레임은 복제+스택 배달로
-#   양쪽에 잡힌다. 펌웨어가 센 그룹 프레임이 호스트에 다 오지는 않으므로(11:34 실측 그룹 173 >
+# - 호스트 유니캐스트 = netdev + 브리지 w2p − 2 × 호스트 브로드캐스트. 무선 IP 가 있으면 브리지가
+#   eth0 으로 넘긴 IPv4 유니캐스트는 moal_recv_packet 의 rx_packets++ 앞에서 빠지고, 그룹 프레임은
+#   복제+스택 배달로 양쪽에 잡힌다. 펌웨어가 센 그룹 프레임이 호스트에 다 오지는 않으므로(11:34 실측 그룹 173 >
 #   브리지 111) 호스트 브로드캐스트는 min(그룹, netdev, 브리지) 로 상한을 잡는다.
+# - 이 값은 실제보다 작을 수 있다. 남에게 가는 ARP 응답 같은 유니캐스트도 양쪽에 잡혀(드라이버
+#   moal_bridge.c 의 clone+스택 배달) 브로드캐스트로 보고 빼게 된다. 호스트가 받은 수가 펌웨어
+#   유니캐스트의 3/4 이상이면 다 도착했을 수도 있으므로 의심으로 보지 않는다(#667: 랩 시험에 남은
+#   경고 70건은 0.95 이상, 위 좀비는 0.5 이하). 대신 브로드캐스트가 그만큼 많은 창의 좀비는 놓친다.
+#   bridge_local_hairpin=1 이면 보드가 eth0 으로 보낸 프레임도 w2p 에 들어가 조금 더 놓칠 수 있다.
 RX_MISMATCH_ENABLED = True  # 코드 폴백 — 템플릿 <iface>.logger.rx_mismatch_enabled 와 fail-same
 RX_MISMATCH_WINDOW_SEC = 10.0
 RX_MISMATCH_MIN_FW = 20
@@ -720,8 +725,9 @@ def _read_bridge_w2p(iface):
 class RxMismatchDetector:
     """창(window_sec)마다 펌웨어/호스트 유니캐스트 증가량을 비교해 사건당 의심 1줄, 해소 1줄을
     (level, text) 로 돌려준다. 의심 = 호스트가 펌웨어의 1/4 미만, 해소 = 1/2 이상. 펌웨어 유니캐스트가
-    min_fw 미만인 창은 판정하지 않는다. 의심 보고는 report_gap_sec 에 1번이고, 보고하지 않은
-    사건은 해소도 남기지 않는다."""
+    min_fw 미만인 창은 판정하지 않는다. 호스트가 받은 전체 수(netdev·브리지 중 큰 쪽)가 펌웨어
+    유니캐스트의 3/4 이상인 창은 의심으로 보지 않는다. 의심 보고는 report_gap_sec 에 1번이고,
+    보고하지 않은 사건은 해소도 남기지 않는다."""
 
     def __init__(self, window_sec, min_fw, report_gap_sec):
         self.window_sec = window_sec
@@ -758,7 +764,9 @@ class RxMismatchDetector:
         if fw_uc < self.min_fw:
             return None
         d_bcn = bcn - base[5] if bcn is not None and base[5] is not None else None
-        suspect = host_uc * 4 < fw_uc and (d_bcn is None or d_bcn > 0)
+        maybe_delivered = max(d_net, d_br) * 4 >= fw_uc * 3
+        suspect = (host_uc * 4 < fw_uc and not maybe_delivered
+                   and (d_bcn is None or d_bcn > 0))
         gap_elapsed = (self._last_report is None
                        or now - self._last_report >= self.report_gap_sec)
         if self._since is not None:

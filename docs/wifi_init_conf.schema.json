@@ -1608,7 +1608,7 @@
             "rx_mismatch_enabled": {
               "type": "boolean",
               "default": true,
-              "description": "RX 불일치 감지 로그. 10초 창마다 펌웨어 유니캐스트 수신 대비 호스트 수신이 1/4 미만이면 같은 MAC 중복·키 불일치 의심을 logger.log 에 warn 1줄(최대 1분 1줄), 1/2 이상으로 회복되면 info 1줄 남긴다. 디버깅 보조 — 복구 동작 없음",
+              "description": "RX 불일치 감지 로그. 10초 창마다 펌웨어 유니캐스트 수신 대비 호스트 유니캐스트 수신이 1/4 미만이면 같은 MAC 중복·키 불일치 의심을 logger.log 에 warn 1줄(최대 1분 1줄), 1/2 이상으로 회복되면 info 1줄 남긴다. 무선 인터페이스와 브리지가 받은 수 가운데 큰 쪽이 펌웨어 유니캐스트의 3/4 이상인 창은 경고하지 않는다. 디버깅 보조 — 복구 동작 없음",
               "x-ui-editable": "yes",
               "x-apply-timing": "daemon-restart",
               "x-consumer": "wifi_logger_link.py"
@@ -2679,7 +2679,7 @@
             "rx_mismatch_enabled": {
               "type": "boolean",
               "default": true,
-              "description": "RX 불일치 감지 로그. 10초 창마다 펌웨어 유니캐스트 수신 대비 호스트 수신이 1/4 미만이면 같은 MAC 중복·키 불일치 의심을 logger.log 에 warn 1줄(최대 1분 1줄), 1/2 이상으로 회복되면 info 1줄 남긴다. 디버깅 보조 — 복구 동작 없음",
+              "description": "RX 불일치 감지 로그. 10초 창마다 펌웨어 유니캐스트 수신 대비 호스트 유니캐스트 수신이 1/4 미만이면 같은 MAC 중복·키 불일치 의심을 logger.log 에 warn 1줄(최대 1분 1줄), 1/2 이상으로 회복되면 info 1줄 남긴다. 무선 인터페이스와 브리지가 받은 수 가운데 큰 쪽이 펌웨어 유니캐스트의 3/4 이상인 창은 경고하지 않는다. 디버깅 보조 — 복구 동작 없음",
               "x-ui-editable": "yes",
               "x-apply-timing": "daemon-restart",
               "x-consumer": "wifi_logger_link.py"
