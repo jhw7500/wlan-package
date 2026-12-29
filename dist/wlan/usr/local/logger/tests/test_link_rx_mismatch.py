@@ -102,6 +102,63 @@ def test_real_group_frames_not_delivered_is_not_suspect(det):
     assert run(det, [(233, 173, 166, 111, 92)]) == [None]
 
 
+# ---- 판정기: 호스트가 받은 것이 유니캐스트인지 알 수 없는 창 (#667) ---------------
+
+# 랩 보드에서 경고가 남은 10초 창 (펌웨어 유니캐스트+그룹, 그룹, netdev, 브리지, 비콘).
+# 유니캐스트 ARP 응답은 드라이버가 스택과 eth0 양쪽에 넘겨 netdev·브리지에 모두 잡힌다. 펌웨어만 센
+# 그룹 프레임은 보드가 보낸 ARP 요청을 AP 가 되돌린 것으로 보인다(추정).
+_COPIED_UNICAST = [
+    (40 + 60, 60, 40, 40, 77),
+    (1706 + 1933, 1933, 1707, 1707, 105),
+    (1331 + 2092, 2092, 1332, 1332, 104),
+    (20 + 20, 20, 20, 20, 105),  # 가장 많이 나온 모양 — 이 수만으로는 정상인지 가를 수 없다
+]
+
+
+@pytest.mark.parametrize("window", _COPIED_UNICAST)
+def test_real_unicast_copied_to_stack_and_wire_is_not_suspect(det, window):
+    assert run(det, [window]) == [None]
+
+
+def test_copied_unicast_with_other_broadcasts_is_not_suspect(det):
+    """다른 장비의 브로드캐스트 30개가 함께 와도 유니캐스트 40개는 도착했다."""
+    assert run(det, [(40 + 70, 70, 70, 70, 100)]) == [None]
+
+
+def test_undelivered_group_frames_without_bridge_is_not_suspect(det):
+    """브리지가 없어도 같다 — 유니캐스트 20개가 왔고 그룹 20개는 펌웨어만 셌다."""
+    assert run(det, [(20 + 20, 20, 20, 0, 100)], bridge=False) == [None]
+
+
+@pytest.mark.parametrize("netdev,bridge,suspect", [
+    (14, 14, True), (15, 15, False),  # 펌웨어 유니캐스트 20 의 3/4 = 15
+    (12, 14, True), (12, 15, False),  # 브리지 쪽이 더 많을 때
+    (14, 12, True), (15, 12, False),  # netdev 쪽이 더 많을 때
+])
+def test_undecidable_boundary_uses_larger_host_counter(netdev, bridge, suspect):
+    ev = run(_det(), [(20 + 15, 15, netdev, bridge, 99)])[0]
+    assert (ev is not None) is suspect
+
+
+def test_undecidable_window_does_not_open_episode(det):
+    """판정하지 않은 창 뒤의 정상 창에서 해소 줄이 나오면 안 된다."""
+    assert run(det, [_COPIED_UNICAST[0], _NORMAL[0]]) == [None, None]
+
+
+def test_undecidable_window_keeps_open_episode(det):
+    """의심 중에 판정할 수 없는 창이 와도 해소로 보지 않는다."""
+    events = run(det, [_SYN_ZOMBIE, _COPIED_UNICAST[0], _NORMAL[0]])
+    assert events[0] is not None and events[1] is None
+    assert events[2] == ("info", "RX_MISMATCH cleared after 30s: fw_unicast=+51 host_unicast=+52")
+
+
+def test_zombie_reported_after_undecidable_window(det):
+    """브로드캐스트가 몰려 건너뛴 창 다음에 좀비가 이어지면 그 창에서 보고한다."""
+    events = run(det, [(20 + 20, 20, 20, 20, 99), _ZOMBIE[0]])
+    assert events[0] is None
+    assert events[1] is not None and events[1][0] == "warn"
+
+
 # ---- 판정기: 집계 규칙 ------------------------------------------------------
 
 def test_bridged_unicast_is_not_mismatch(det):
