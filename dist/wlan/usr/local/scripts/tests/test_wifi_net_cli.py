@@ -131,3 +131,22 @@ def test_ip_apply_typo_points_to_the_command_that_only_applies_saved_changes(tmp
     assert f"wifi {iface} net apply" in res.stderr
     assert "wifi ip apply" not in res.stderr
     assert saved.read_text() == before
+
+
+@pytest.mark.parametrize("word,job", [("restart", "restart"), ("start", "start"), ("up", "start"), ("1", "start")])
+@pytest.mark.parametrize("reset_rc", [0, 1])
+def test_bridge_start_clears_the_start_count_first(wifi, tmp_path, word, job, reset_rc):
+    """브리지는 5분에 3번까지만 시작된다. 사용자가 요청한 시작은 앞서 센 횟수를 지우고 한다(#679).
+
+    systemd 가 이미 내려놓은 유닛이면 지울 것이 없어 1 로 끝난다. 그때도 시작은 한다.
+    """
+    stub = tmp_path / "bin/systemctl"
+    stub.write_text(stub.read_text().replace("exit 0\n", f'[ "$1" = reset-failed ] && exit {reset_rc}\nexit 0\n'))
+    res, changes = wifi("0", "br", word)
+    assert res.returncode == 0, res.stderr
+    assert changes == ["systemctl reset-failed wifi_bridge@mlan0", f"systemctl {job} wifi_bridge@mlan0"]
+
+
+def test_bridge_stop_only_stops(wifi):
+    res, changes = wifi("0", "br", "stop")
+    assert (res.returncode, changes) == (0, ["systemctl stop wifi_bridge@mlan0"])

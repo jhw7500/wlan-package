@@ -140,6 +140,8 @@ case "$1" in
   is-active)
     [ "$(cat "$STATE_DIR/wpa-service-state" 2>/dev/null || echo active)" = active ]
     exit $? ;;
+  # 내려간 유닛을 systemd 가 이미 내려놓았으면 실제로도 1 이다("Unit ... not loaded").
+  reset-failed) exit "$(cat "$STATE_DIR/reset-failed-rc" 2>/dev/null || echo 0)" ;;
 esac
 exit 0
 EOF
@@ -2482,6 +2484,25 @@ check_equal "wifi start inactive disconnected still starts service once" \
     "$(grep -c '^systemctl start wpa_supplicant@mlan0$' "$CALL_LOG" || true)" "1"
 check_equal "wifi start inactive disconnected uses bounded status polls" \
     "$(grep -c ' status$' "$CALL_LOG" || true)" "10"
+
+# 사용자가 시작을 요청하면 앞서 센 시작 횟수를 지운 뒤 시작한다(#679). 지울 유닛이 없어 실패해도 시작은 한다.
+for _lifecycle_op in restart start; do
+    for _reset_rc in 0 1; do
+        [ "$_lifecycle_op" = restart ] && set_wpa_service_state active || set_wpa_service_state inactive
+        set_abort_scan_mode ok-then-fail
+        set_status_mode base
+        printf '%s\n' "$_reset_rc" > "$STATE_DIR/reset-failed-rc"
+        : > "$CALL_LOG"
+        WPA_CONF_DIR="$WPA_DIR" WIFI_RUN_DIR="$RUN_DIR" ASSOC_TIMEOUT_DEFAULT=1 \
+            bash "$WIFI_SH" 0 "$_lifecycle_op" >/dev/null 2>&1
+        rc=$?
+        check_equal "wifi ${_lifecycle_op} succeeds when reset-failed exits $_reset_rc" "$rc" "0"
+        check_equal "wifi ${_lifecycle_op} clears the start count right before the start (reset-failed exits $_reset_rc)" \
+            "$(grep '^systemctl ' "$CALL_LOG" | tail -2 | tr '\n' ';')" \
+            "systemctl reset-failed wpa_supplicant@mlan0;systemctl start wpa_supplicant@mlan0;"
+    done
+done
+rm -f "$STATE_DIR/reset-failed-rc"
 
 usage_output=$(WPA_CONF_DIR="$WPA_DIR" WIFI_RUN_DIR="$RUN_DIR" \
     bash "$WIFI_SH" help 2>&1 || true)

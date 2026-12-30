@@ -410,14 +410,16 @@ def test_hook_starts_the_units_after_the_supplicant(board, state, wpa_job):
     board.states(**{"wpa_supplicant@mlan0.service": state})
     (board.t / "run/netdev_units_mlan0").write_text(f"{LOGGERS[0]}\n")
     assert board.run("mlan0", script="wlan_wpa_reattach.sh").returncode == 0
-    want = ["systemctl --no-block restart wpa_supplicant@mlan0.service"] if wpa_job else []
+    want = ["systemctl reset-failed wpa_supplicant@mlan0.service",
+            "systemctl --no-block restart wpa_supplicant@mlan0.service"] if wpa_job else []
     assert board.lines("calls") == [*want, "systemctl --no-block restart wlan_netdev_restore@mlan0.service"]
 
 
 def test_hook_leaves_units_alone_without_a_record(board):
     board.states(**{"wpa_supplicant@mlan0.service": "active"})
     board.run("mlan0", script="wlan_wpa_reattach.sh")
-    assert board.lines("calls") == ["systemctl --no-block restart wpa_supplicant@mlan0.service"]
+    assert board.lines("calls") == ["systemctl reset-failed wpa_supplicant@mlan0.service",
+                                    "systemctl --no-block restart wpa_supplicant@mlan0.service"]
 
 
 @pytest.mark.parametrize("bad", ["eth0", "", "mlan0; rm -rf /", "../mlan0"])

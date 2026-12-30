@@ -5,6 +5,19 @@ wlan-proc 패키지의 상세 변경 이력입니다. 버전당 한 줄 요약�
 
 ## Unreleased
 
+- **시작 횟수 한도 때문에 `wpa_supplicant` 와 브리지 유닛이 꺼진 채 남던 문제를 고친다**(#679, SemVer patch)
+  - `wpa_supplicant@` 는 5분에 10번까지만 시작된다. 틀린 설정으로 끝없이 재시작하지 않게 둔 한도인데, 펌웨어 복구나 `wifi 0 restart` 처럼 정상적인 이유로 시작한 횟수도 함께 셌다. 11번째 시작은 거부되고 무선이 끊긴 채 남았다.
+  - 이제 장치가 다시 생겼을 때, `wifi 0 restart`·`wifi 0 start` 를 했을 때, `wifi_init` 을 재시작했을 때는 센 횟수를 지우고 시작한다. 틀린 설정을 고치고 `wifi 0 restart` 를 할 때 5분을 기다리지 않아도 된다.
+  - `wifi_bridge@` 의 한도는 5분에 3번이다. `wifi_init` 을 한 번 재시작하면 브리지 유닛이 두 번 시작되므로, 5분 안에 `wifi_init` 을 두 번 재시작하거나 부팅 직후 `wifi 0 br restart` 를 세 번 하면 거부됐다. 유닛이 꺼져 있어도 드라이버의 전달은 계속되지만, `wifi_init` 재시작 뒤에는 송신 큐 길이가 256 이 아니라 1000 으로 남았다. `wifi 0 br restart`·`wifi 0 br start` 와 `wifi_init` 재시작도 센 횟수를 지우고 시작한다.
+  - 달라지지 않는 것: 틀린 설정을 그대로 두면 전처럼 10번에서 멈춘다. 꺼 둔 supplicant(`.mlanN.wpa_supplicant.enabled=false`)는 켜지지 않는다. 설정 키와 명령 형식은 그대로다.
+  - 보드 확인(2026-12-30, i.MX93 랩 보드 1대, 공식 0.8.23 과 고친 시험용 패키지를 같은 순서로 비교)
+    - 5분 안에 장치가 13번 다시 생긴 것과 같은 요청: 고치기 전 10번째에 거부, 고친 뒤 13번 모두 시작.
+    - 틀린 설정을 고친 뒤 `wifi 0 restart` 와 `wifi 0 start`: 고치기 전 거부(rc 7), 고친 뒤 바로 연결.
+    - `wifi 0 br restart` 4번과 이어진 `wifi_init` 재시작: 고치기 전 3번째부터 거부, 고친 뒤 모두 시작.
+    - 펌웨어 복구 6번과 `wifi_init` 재시작 5번을 5분 안에 이어서 한 경우: 고치기 전 마지막 재시작에서 supplicant 가 거부돼 무선이 끊긴 채 남았고, 고친 뒤 매번 다시 연결됐다.
+    - 틀린 설정을 그대로 둔 경우: 전후 모두 10번 시작하고 약 35초 만에 멈춘다. 끈 유닛은 전후 모두 켜지지 않는다.
+  - 고정하는 테스트: `test_wpa_netdev_reattach.py`, `test_wifi_manager_supplicant_owner.py`, `test_netdev_restore.py`, `test_wifi_net_cli.py`, `wifi_wpa_conf_writer_test.sh`.
+
 ## 0.8.23 (2026-12-30)
 
 > SemVer **patch** — 0.8.22 이후 이슈 4건(#667·#668·#673·#677). i.MX93 드라이버를 wlan-driver-v2 3004c39 로 올려 브리지의 브로드캐스트 처리와 해제된 메모리를 쓸 수 있던 드문 경우를 고치고, 정상인데 남던 MAC 중복 의심 경고를 줄인다. 설정 키와 기본값은 0.8.22 와 같다.

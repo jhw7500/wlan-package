@@ -10,7 +10,7 @@
 # add 트리거를 쓴다.
 #
 # 처리는 헬퍼(wlan_wpa_reattach.sh)에 둔다. 유닛 상태별로 필요한 동작이 달라 RUN 한 줄로는
-# 표현할 수 없기 때문이다 — active 면 restart, failed 면 reset-failed+start(단 enable 된
+# 표현할 수 없기 때문이다 — active 면 reset-failed+restart, failed 면 reset-failed+start(단 enable 된
 # 경우만), inactive 면 no-op. 특히 failed 는 systemd 기준 "not running" 이라 try-restart 가
 # no-op 이므로(실측), 단일 try-restart 로는 StartLimit 을 소진한 유닛을 되살릴 수 없다.
 # 상세 근거는 헬퍼 주석 참조.

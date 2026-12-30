@@ -34,6 +34,11 @@ _mfg_mode() {
 _wifi_start_if_enabled() {
     local u="$1"
     if systemctl is-enabled --quiet "$u" 2>/dev/null; then
+        # 앞서 시작 한도에 걸린 supplicant 와 브리지도 wifi_init 을 재시작하면 시작되게 센 횟수를
+        # 지운다(#679). wifi_init.sh 가 먼저 건 supplicant start 도 After= 때문에 이 뒤에 실행된다.
+        case "$u" in
+            wpa_supplicant@*|wifi_bridge@*) systemctl reset-failed "$u" 2>/dev/null || true ;;
+        esac
         logger -p local0.info "[$tag:$LINENO] start $u"
         systemctl start --no-block "$u" 2>/dev/null || \
             logger -p local0.err "[$tag:$LINENO] start $u failed"
