@@ -301,3 +301,24 @@ def test_package_starts_supplicant_when_manager_is_not_enabled(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert "start --no-block wpa_supplicant@mlan0.service" in calls
+
+
+@needs_jq
+def test_start_count_is_cleared_before_the_start(tmp_path):
+    """wifi_init 재시작은 앞서 한도에 걸린 supplicant 와 브리지도 시작한다(#679). 켜지 않은 유닛은 건드리지 않는다."""
+    result, calls = _run_with_systemctl(
+        tmp_path,
+        SERVICES,
+        bridge_iface="mlan0",
+        enabled_units=["wpa_supplicant@mlan0.service", "wifi_logger@mlan0.service", "wifi_bridge@mlan0.service"],
+    )
+
+    assert result.returncode == 0, result.stderr
+    changes = [call for call in calls if not call.startswith("is-")]
+    assert changes == [
+        "reset-failed wpa_supplicant@mlan0.service",
+        "start --no-block wpa_supplicant@mlan0.service",
+        "start --no-block wifi_logger@mlan0.service",
+        "reset-failed wifi_bridge@mlan0.service",
+        "start --no-block wifi_bridge@mlan0.service",
+    ]

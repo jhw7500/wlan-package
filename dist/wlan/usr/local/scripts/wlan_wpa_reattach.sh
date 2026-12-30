@@ -5,7 +5,9 @@
 # 다뤄야 하며, 하나라도 뭉뚱그리면 다른 결함이 된다:
 #
 #   active/activating — 좀비 라운드. 프로세스가 파괴된 구 ifindex 에 붙은 채 살아 있다.
-#                       restart 로 재부착시킨다.
+#                       restart 로 재부착시킨다. 이 restart 도 StartLimit 에 세므로 먼저
+#                       reset-failed 로 지운다. 지우지 않으면 5분 안의 11번째 시작이
+#                       거부되고 유닛이 failed 로 남는다(#679).
 #   failed            — 죽는 라운드에서 Restart= 가 StartLimit 을 소진한 상태. 유닛의
 #                       Requires=sys-subsystem-net-devices-%i.device 때문에 장치가 없는
 #                       동안의 재기동은 매번 즉시 실패하고, RestartSec x StartLimitBurst
@@ -66,6 +68,8 @@ state=$("$SYSTEMCTL" is-active "$unit" 2>/dev/null) || true
 case "$state" in
     active|activating)
         _info "[$iface] netdev re-created while unit $state - restart to re-attach"
+        "$SYSTEMCTL" reset-failed "$unit" \
+            || _err "[$iface] reset-failed $unit failed"
         "$SYSTEMCTL" --no-block restart "$unit" \
             || _err "[$iface] restart $unit failed"
         ;;

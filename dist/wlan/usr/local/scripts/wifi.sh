@@ -4731,6 +4731,9 @@ case "$2" in
     wifi_wpa_run_child systemctl stop "wpa_supplicant@$IFACE" \
         || { echo "Error: failed to stop WPA service for $IFACE" >&2; exit 7; }
     wifi_wpa_run_child sleep 1
+    # 앞서 센 시작 횟수를 지운다. 틀린 설정으로 한도에 걸린 유닛도 고친 뒤 바로 시작된다(#679).
+    # systemd 가 이미 내려놓은 유닛이면 지울 것이 없어 실패한다. 그때도 시작은 한다.
+    wifi_wpa_run_child systemctl reset-failed "wpa_supplicant@$IFACE" 2>/dev/null || true
     wifi_wpa_run_child systemctl start "wpa_supplicant@$IFACE" \
         || { echo "Error: failed to start WPA service for $IFACE" >&2; exit 7; }
     wifi_wpa_wait_completed_under_transition "$IFACE" \
@@ -4751,6 +4754,8 @@ case "$2" in
     fi
     wifi_wpa_abort_scan_quiesce "$IFACE" \
         || logger -p local0.warning "[$tag:$LINENO] [$IFACE] native scan quiesce unavailable before WPA start"
+    # restart 와 같은 이유로 센 횟수를 지운다(#679).
+    wifi_wpa_run_child systemctl reset-failed "wpa_supplicant@$IFACE" 2>/dev/null || true
     wifi_wpa_run_child systemctl start "wpa_supplicant@$IFACE" \
         || { echo "Error: failed to start WPA service for $IFACE" >&2; exit 7; }
     wifi_wpa_wait_completed_under_transition "$IFACE" \
@@ -4776,9 +4781,12 @@ case "$2" in
         systemctl stop wifi_bridge@$IFACE
     elif [ "$3" == "1" ] || [ "$3" == "up" ] || [ "$3" == "start" ]; then
         echo "start bridge for $IFACE..."
+        # 5분에 3번이라는 시작 한도에 걸리지 않게 앞서 센 횟수를 지운다(#679). restart 도 같다.
+        systemctl reset-failed wifi_bridge@$IFACE 2>/dev/null
         systemctl start wifi_bridge@$IFACE
     elif [ "$3" == "restart" ]; then
         echo "restart bridge for $IFACE..."
+        systemctl reset-failed wifi_bridge@$IFACE 2>/dev/null
         systemctl restart wifi_bridge@$IFACE
     elif [ "$3" == "status" ]; then
         _bridge_status "$IFACE"

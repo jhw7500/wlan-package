@@ -168,11 +168,15 @@ def _run_helper(tmp_path, state, enabled="yes", iface="mlan0"):
 
 @pytest.mark.parametrize("state", ["active", "activating"])
 def test_helper_restarts_zombie(tmp_path, state):
-    """좀비 라운드 — 프로세스가 구 ifindex 에 붙은 채 살아 있으면 restart 로 재부착."""
+    """좀비 라운드 — 프로세스가 구 ifindex 에 붙은 채 살아 있으면 restart 로 재부착.
+
+    장치가 다시 생길 때마다 하는 restart 도 StartLimit 에 센다. 먼저 지우지 않으면 5분 안의 11번째
+    시작이 거부되고 유닛이 failed 로 남는다(#679).
+    """
     rc, calls = _run_helper(tmp_path, state)
     assert rc == 0
-    assert any("restart" in c and "--no-block" in c for c in calls), calls
-    assert not any("reset-failed" in c for c in calls), "살아있는 유닛에 reset-failed 불필요"
+    unit = "wpa_supplicant@mlan0.service"
+    assert calls == [f"reset-failed {unit}", f"--no-block restart {unit}"]
 
 
 def test_helper_revives_failed_unit(tmp_path):
