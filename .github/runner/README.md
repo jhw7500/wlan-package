@@ -50,18 +50,8 @@ GitHub가 24시간 뒤에 끝낸다.
    systemctl --user daemon-reload
    ```
 
-2. 계정의 요금제와 이번 달 남은 실행 시간을 GitHub의 Billing 화면에서 확인한다. 3~5단계 사이에 시작한
-   작업은 이 시간을 쓴다.
-3. 저장소를 비공개로 바꾼다.
-4. 두 실행기를 켠다. 리뷰 실행기의 파일은 서버에 이미 설치돼 있어야 한다.
-
-   ```sh
-   systemctl --user enable --now wlan-package-ci review-runner@wlan-package
-   gh api repos/jhw7500/wlan-package/actions/runners --jq '.runners[] | [.name, .status, .busy] | @tsv'
-   ```
-
-   두 번째 명령에 `wlan-package-ci-…`와 `review-runner-wlan-package-…`가 `online`으로 나와야 한다.
-5. 작업을 보내고, 쓰지 않는 리뷰어의 워크플로를 끈다.
+2. 작업을 보낼 실행기를 정하고, 쓰지 않는 리뷰어의 워크플로를 끈다. 변수는 저장소가 비공개일 때만 쓰이므로
+   공개인 동안 검사는 그대로 GitHub 실행기에서 돈다.
 
    ```sh
    gh variable set CI_RUNNER --repo jhw7500/wlan-package --body wlan-package-ci
@@ -74,7 +64,24 @@ GitHub가 24시간 뒤에 끝낸다.
 
    마지막 명령에 위 세 파일과 `gemini-dispatch.yml`이 나와야 한다. 빠진 것이 있으면 같은 방법으로 끈다.
 
-6. PR 한 건에서 Source Gate, Build and Test, ShellCheck, Claude 리뷰, 커밋 증거 점검이 모두 시작해 끝나는지
+3. 끝나지 않은 run이 없는지 보고 저장소를 비공개로 바꾼다. 아래 명령이 아무것도 출력하지 않으면 없는 것이다.
+
+   ```sh
+   gh run list --repo jhw7500/wlan-package --limit 100 --json workflowName,status,url --jq '.[] | select(.status != "completed")'
+   ```
+
+   공개일 때 시작한 run은 이벤트에 공개로 적혀 있어, 비공개로 바꾼 뒤에 남은 작업이 시작되거나 다시 실행해도
+   GitHub 실행기로 가고 계정의 시간을 쓴다. 바꾼 뒤에 새로 시작한 run은 다음 단계에서 실행기가 켜질 때까지
+   기다린다. 그래서 자동으로 도는 작업에는 계정의 남은 실행 시간이 필요하지 않다.
+4. 두 실행기를 켠다. 리뷰 실행기의 파일은 서버에 이미 설치돼 있어야 한다.
+
+   ```sh
+   systemctl --user enable --now wlan-package-ci review-runner@wlan-package
+   gh api repos/jhw7500/wlan-package/actions/runners --jq '.runners[] | [.name, .status, .busy] | @tsv'
+   ```
+
+   두 번째 명령에 `wlan-package-ci-…`와 `review-runner-wlan-package-…`가 `online`으로 나와야 한다.
+5. PR 한 건에서 Source Gate, Build and Test, ShellCheck, Claude 리뷰, 커밋 증거 점검이 모두 시작해 끝나는지
    확인한다. 커밋 증거 점검은 시작하지 못해도 run이 `success`로 보이므로 작업 자체를 본다.
 
 ## 공개로 되돌리는 순서
