@@ -92,6 +92,8 @@ python3 -m pytest scripts/qa -q
 - 빠른 정적 확인: `python3 scripts/gen_config_defaults.py --check`와
   `python3 scripts/exec_bit_targets.py`.
 - ShellCheck CI는 `build.sh`와 지정한 DEBIAN maintainer 스크립트를 error 수준으로 검사한다.
+- 저장소가 비공개일 때 CI는 자체 실행기에서 돈다. CI가 설치하는 패키지를 바꾸면 `.github/runner/Dockerfile`도
+  함께 고친다. 실행기와 공개·비공개 전환 순서는 `.github/runner/README.md`를 따른다.
 - `Build and Test`의 실제 `.deb` 생성 단계는 서브모듈 준비 성공과 ARM64 러너 조건이 있다.
   job의 success만으로 패키지 생성을 판정하지 말고 실제 실행 단계와 산출물을 확인한다.
 

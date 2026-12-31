@@ -1,0 +1,11 @@
+[Unit]
+Description=GitHub Actions runner for wlan-package, one container per job
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/share/wlan-package-ci/run-once.sh
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target
