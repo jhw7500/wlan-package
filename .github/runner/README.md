@@ -11,6 +11,7 @@
 | Source Gate, Build and Test, ShellCheck | `ubuntu-24.04` | 저장소 변수 `CI_RUNNER`가 가리키는 이 실행기 |
 | Claude 리뷰와 대화, 커밋 증거 점검 | `ubuntu-latest` | 저장소 변수 `REVIEW_RUNNER`가 가리키는 [공용 리뷰 실행기](https://github.com/jhw7500/automation/blob/main/docs/workflows/contracts.md#review-audit-and-chat-runner-v199-chat-from-v1100) |
 | Gemini와 OpenCode의 자동 리뷰, OpenCode 댓글 명령 | `ubuntu-latest` | 끈다. `workflow-config.yml`에서 꺼 둔 리뷰어도 시작할 때마다 GitHub 실행기를 쓴다 |
+| Gemini 댓글 명령(`gemini-dispatch.yml`) | 2026-12-30에 GitHub에서 껐다 | 꺼 둔 대로 둔다. 켜면 PR, 이슈, 댓글이 생길 때마다 GitHub 실행기를 쓴다 |
 | 손으로 부르는 Gemini 이슈 분류 | `ubuntu-latest` | `ubuntu-latest`. 이것만 계정의 시간을 쓴다 |
 
 비공개인데 변수가 없으면 GitHub 제공 실행기를 쓴다.
@@ -68,7 +69,10 @@ GitHub가 24시간 뒤에 끝낸다.
    for workflow in gemini-auto-review.yml opencode-auto-review.yml opencode.yml; do
      gh workflow disable "$workflow" --repo jhw7500/wlan-package
    done
+   gh api repos/jhw7500/wlan-package/actions/workflows --jq '.workflows[] | select(.state != "active") | .path'
    ```
+
+   마지막 명령에 위 세 파일과 `gemini-dispatch.yml`이 나와야 한다. 빠진 것이 있으면 같은 방법으로 끈다.
 
 6. PR 한 건에서 Source Gate, Build and Test, ShellCheck, Claude 리뷰, 커밋 증거 점검이 모두 시작해 끝나는지
    확인한다. 커밋 증거 점검은 시작하지 못해도 run이 `success`로 보이므로 작업 자체를 본다.
@@ -93,6 +97,14 @@ GitHub가 24시간 뒤에 끝낸다.
    ```
 
 4. `0`이 나온 뒤에 저장소를 공개로 바꾼다.
+5. 비공개로 바꿀 때 끈 워크플로를 다시 켠다. 공개로 바꿔도 저절로 켜지지 않는다. `gemini-dispatch.yml`은 다른 이유로
+   먼저 껐으므로 여기서 켜지 않는다.
+
+   ```sh
+   for workflow in gemini-auto-review.yml opencode-auto-review.yml opencode.yml; do
+     gh workflow enable "$workflow" --repo jhw7500/wlan-package
+   done
+   ```
 
 ## 실행기를 고친 뒤
 
