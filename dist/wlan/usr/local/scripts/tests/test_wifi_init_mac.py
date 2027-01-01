@@ -287,7 +287,11 @@ def test_ip_discovery_read_defaults_to_false(tmp_path, conf_text):
     assert run_ip_discovery_read(tmp_path, conf_text) == "false"
 
 
-def run_unit_condition(tmp_path, unit, status, *, blocked=False, actual=PEER, wait_rc=0, systemctl_rc=0, readable_link=True):
+DRIVER_MAC = "00:50:43:02:fe:01"
+
+
+def run_unit_condition(tmp_path, unit, status, *, blocked=False, actual=PEER, wait_rc=0, systemctl_rc=0, readable_link=True,
+                       link_mac=PEER, set_mac="accepted"):
     # Execute the actual shell condition with a harmless systemctl boundary.
     condition = next((line.split("=", 1)[1] for line in unit.read_text().splitlines()
                       if line.startswith("ExecCondition=")), None)
@@ -305,7 +309,7 @@ def run_unit_condition(tmp_path, unit, status, *, blocked=False, actual=PEER, wa
     network = tmp_path / "network"
     network.mkdir()
     (network / "20-mlan0.link").write_text(
-        f"[Match]\nOriginalName=mlan0\n[Link]\nMACAddress={PEER}\n")
+        "[Match]\nOriginalName=mlan0\n[Link]\n" + (f"MACAddress={link_mac}\n" if link_mac else ""))
     if not readable_link:
         (network / "20-mlan0.link").unlink()
         (network / "20-mlan0.link").mkdir()
@@ -325,6 +329,19 @@ def run_unit_condition(tmp_path, unit, status, *, blocked=False, actual=PEER, wa
     udev = bin_dir / "udevadm"
     udev.write_text(f'#!/bin/sh\nexit {wait_rc}\n')
     udev.chmod(0o755)
+    # The driver refuses a new MAC while the firmware is connected. "ignored" models a request that reports success
+    # and changes nothing.
+    ip = bin_dir / "ip"
+    ip.write_text(f"""#!/bin/sh
+printf '%s\\n' "$*" >> {shlex.quote(str(tmp_path / "ip.log"))}
+[ "$#" -eq 5 ] && [ "$1 $2 $3 $4" = "link set mlan0 address" ] || exit 1
+case {set_mac} in
+    accepted) printf '%s\\n' "$5" > {shlex.quote(str(sysfs / "address"))} ;;
+    ignored) ;;
+    *) exit 2 ;;
+esac
+""")
+    ip.chmod(0o755)
     return subprocess.run(shlex.split(condition.replace("%i", "mlan0")),
                           env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
                                "SYSTEMD_NETWORK_DIR": str(network)},
@@ -349,7 +366,8 @@ def test_supplicant_condition_skips_the_unit_while_mac_setup_is_blocked(tmp_path
 @pytest.mark.parametrize("fault", [
     {"wait_rc": 1},                      # the device vanished again while the firmware was being recovered (#656)
     {"actual": None},                    # it vanished between the wait and the read
-    {"actual": "00:50:43:02:fe:01"},     # it came back with another MAC
+    {"actual": DRIVER_MAC, "set_mac": "refused"},  # it came back with another MAC and refuses the configured one
+    {"actual": DRIVER_MAC, "set_mac": "ignored"},  # the request succeeded but the MAC is still another one
     {"systemctl_rc": 1},                 # the state of wifi_init could not be read
     {"readable_link": False},            # the expected MAC could not be read
 ])
@@ -357,6 +375,41 @@ def test_a_device_that_cannot_be_verified_fails_the_unit_so_that_it_is_tried_aga
     """255 is the only code of a condition that makes the unit fail. Restart=always and wlan_wpa_reattach.sh
     bring a failed unit back; a skipped one stays off, and nothing tells it from a unit an operator stopped."""
     assert run_unit_condition(tmp_path, WPA_UNIT, 0, **fault) == 255
+
+
+def mac_requests(tmp_path):
+    log = tmp_path / "ip.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_supplicant_condition_sets_the_configured_mac_that_udev_could_not_set(tmp_path):
+    """After a firmware recovery the old supplicant can connect before udev sets the MAC. The driver then refuses it
+    and udev does not try again, so every later start met the same wrong MAC until a reboot (#686)."""
+    assert run_unit_condition(tmp_path, WPA_UNIT, 0, actual=DRIVER_MAC) == 0
+    assert mac_requests(tmp_path) == [f"link set mlan0 address {PEER}"]
+    assert (tmp_path / "net/mlan0/address").read_text().strip() == PEER
+
+
+@pytest.mark.parametrize("set_mac", ["refused", "ignored"])
+def test_supplicant_condition_asks_for_the_mac_once_per_start(tmp_path, set_mac):
+    assert run_unit_condition(tmp_path, WPA_UNIT, 0, actual=DRIVER_MAC, set_mac=set_mac) == 255
+    assert mac_requests(tmp_path) == [f"link set mlan0 address {PEER}"]
+
+
+@pytest.mark.parametrize("state,expected", [
+    ({}, 0),                                             # the MAC is already the configured one
+    ({"actual": PEER.upper()}, 0),                       # the same MAC in another spelling
+    ({"actual": DRIVER_MAC, "link_mac": None}, 0),       # no MAC is configured
+    ({"actual": DRIVER_MAC, "blocked": True}, 1),        # MAC setup is blocked on purpose
+    ({"actual": DRIVER_MAC, "status": 78}, 1),           # wifi_init gave up on the MAC for good
+    ({"actual": DRIVER_MAC, "wait_rc": 1}, 255),         # udev has not finished with the device
+    ({"actual": None}, 255),                             # the device is gone
+    ({"actual": DRIVER_MAC, "link_mac": "01:00:5e:00:00:01"}, 255),  # the configured MAC cannot belong to a device
+])
+def test_supplicant_condition_leaves_the_mac_alone(tmp_path, state, expected):
+    state = dict(state)
+    assert run_unit_condition(tmp_path, WPA_UNIT, state.pop("status", 0), **state) == expected
+    assert mac_requests(tmp_path) == []
 
 
 def test_mac_failure_prevents_parent_auto_restart_without_becoming_success():

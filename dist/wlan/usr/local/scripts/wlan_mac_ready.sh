@@ -24,4 +24,14 @@ link="${SYSTEMD_NETWORK_DIR:-/etc/systemd/network}/$link"
 [ -e "$link" ] || exit 0
 expected=$(mac_read_link_address "$link") || exit 255
 [ -n "$expected" ] || exit 0
+rc=0
+mac_verify_live_address "$iface" "$expected" || rc=$?
+[ "$rc" -ne 0 ] || exit 0
+if [ "$rc" -ne 1 ] || ! mac_is_assignable "$expected"; then
+    exit 255
+fi
+# 펌웨어 복구 뒤 전부터 돌던 supplicant 가 udev 보다 먼저 연결하면 펌웨어가 MAC 변경을 거절하고, udev 는
+# 다시 쓰지 않는다(#686). 지금은 supplicant 가 멈춰 있으므로 한 번 쓰고 다시 확인한다.
+logger -p local0.warn "[$tag:$LINENO] [$iface] set the configured MAC again: $expected" || true
+ip link set "$iface" address "$expected" || exit 255
 mac_verify_live_address "$iface" "$expected" || exit 255
