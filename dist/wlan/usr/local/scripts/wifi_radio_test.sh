@@ -784,16 +784,18 @@ printf '%s' "$out" | grep -q "5240 is outside freq_list" && \
   grep -q "outside freq_list" "$STATE_DIR/logger.log"
 check "T62 no reassoc + freq outside freq_list → 8 + cause shown/logged" 8 "$rc" $?
 
-# T63: 결합 대기는 실제 시간으로 끝난다 — status 응답이 느려도 timeout 2 s 근처에서 8
+# T63: 결합 대기는 실제 시간으로 끝난다 — status 응답이 0.5 s 씩 걸리면 timeout 2 s 안에 물을 수 있는 것은
+#      많아야 4번이다. 횟수로 세면 20번 묻는다. 걸린 시간은 PC 부하에 따라 달라져 판정에 쓰지 않는다.
 fresh_json
 bash "$WIFI_SH" 0 bw 40 >/dev/null 2>&1
 echo SCANNING > "$STATE_DIR/wpa_state"; echo 0.5 > "$STATE_DIR/status_delay"
 touch "$STATE_DIR/no_reassoc_event"
-t0=$(date +%s%N)
+: > "$CALL_LOG"
 bash "$WIFI_SH" 0 radio-apply 2 >/dev/null 2>&1; rc=$?
-el=$(( ($(date +%s%N) - t0) / 1000000 ))
-[ "$el" -lt 6000 ]
-check "T63 wall-clock deadline with slow status → 8 within 6 s (took ${el} ms)" 8 "$rc" $?
+# 첫 reassociate(적용)와 둘째 reassociate(롤백) 사이의 status 만 센다.
+polls=$(awk '/^wpa_cli -i mlan0 reassociate/ { n++ } n == 1 && /^wpa_cli -i mlan0 status/ { c++ } END { print c + 0 }' "$CALL_LOG")
+[ "$polls" -ge 1 ] && [ "$polls" -le 4 ]
+check "T63 wall-clock deadline with slow status → 8 after at most 4 polls (polled ${polls})" 8 "$rc" $?
 
 # T64: 결합이 진행 중(ASSOCIATING)이면 능력을 바꾸지 않고 기다린다 — 끝까지 안정되지 않으면 적용 없이 8
 fresh_json
