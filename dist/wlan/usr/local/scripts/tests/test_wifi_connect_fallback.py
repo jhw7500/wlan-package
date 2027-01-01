@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from unittest import mock
 
 _spec = importlib.util.spec_from_file_location("connect_fixture", Path(__file__).with_name("test_wifi_connect_cli.py"))
 _cli = importlib.util.module_from_spec(_spec)
@@ -1288,10 +1289,23 @@ exec /bin/rm "$@"
 
     def test_restore_is_verified_soon_after_its_connected_record(self):
         # The restored profile's event lands 30 ms after reconfigure, just after
-        # the first restore poll already saw COMPLETED. A 0.1 s poll grid checks
-        # again about 70 ms after the event; the restore wait wakes on the record.
+        # the first restore poll already saw COMPLETED. A fixed poll grid checks
+        # again when its slot ends; the restore wait wakes on the record.
         # The delayed event must not hold the stub's stdout, or reconfigure
         # would return only after the event and the first poll would see it.
+        # A 0.1 s slot leaves 25 ms against 70 ms, which a loaded host blurs, so
+        # this runs copies of the two scripts that wait, with 0.5 s slots.
+        slow = self.root / "slow-slots"
+        slow.mkdir()
+        slot_end = "[ $((now - start)) -lt 10 ] || return 0"
+        self.assertEqual(WIFI_SH.read_text().count(slot_end), 1)
+        for entry in SCRIPTS_DIR.iterdir():
+            if entry.name in (WIFI_SH.name, "wifi_connect_fallback_lib.sh"):
+                (slow / entry.name).write_text(entry.read_text()
+                                               .replace(slot_end, slot_end.replace("10", "50"))
+                                               .replace("sleep 0.1\n", "sleep 0.5\n"))
+            else:
+                (slow / entry.name).symlink_to(entry)
         stub = self.stub / "wpa_cli"
         text = stub.read_text()
         delayed = '( sleep "$delay"; echo "$lid" > "$D/fire.tmp" && mv -f "$D/fire.tmp" "$D/fire" ) &'
@@ -1311,7 +1325,8 @@ exec /bin/rm "$@"
         for _ in range(3):
             self.write_conf(CONF_MODE_B)
             (self.state / "timeline").write_text("")
-            result = self.run_connect("unreachable")
+            with mock.patch.object(_cli, "WIFI_SH", slow / WIFI_SH.name):
+                result = self.run_connect("unreachable")
             self.assertEqual(result.returncode, 8, result.stdout + result.stderr)
             self.assertIn("fallback restored", result.stdout + result.stderr)
             events = [line.split() for line in (self.state / "timeline").read_text().splitlines()]
@@ -1319,7 +1334,7 @@ exec /bin/rm "$@"
             fire = float(events[fires[-1]][1])
             check = next(float(t) for kind, t in events[fires[-1]:] if kind == "status")
             gaps.append(round((check - fire) * 1000))
-        self.assertLessEqual(sorted(gaps)[1], 40, gaps)
+        self.assertLessEqual(sorted(gaps)[1], 250, gaps)
 
     def test_staged_ssid_and_frequency_restore_previous_verified_profile(self):
         for command, value in (("ssid", "unreachable"), ("freq", "5180")):

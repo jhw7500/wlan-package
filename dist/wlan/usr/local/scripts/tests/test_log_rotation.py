@@ -3,6 +3,7 @@
 출하 logrotate.rsyslog 의 경로만 임시 트리로 옮겨 실제 logrotate 로 돌린다. 옵션(maxsize 50M,
 rotate, dateformat)은 출하 값 그대로 쓴다. postinst 함수와 journald_snapshot.sh 도 원문을 돌린다.
 """
+import ctypes
 import gzip
 import os
 import re
@@ -126,8 +127,12 @@ def rotation(tmp_path):
 
 
 def _next_second():
-    now = int(time.time())
-    while int(time.time()) == now:
+    # logrotate 는 time() 으로 회전본 이름을 만든다. time() 은 time.time() 보다 몇 ms 늦게 새 초로 넘어가므로
+    # time.time() 으로 기다리면 앞 회전과 이름이 같을 수 있다. 같은 시계로 기다린다.
+    clock = ctypes.CDLL(None).time
+    clock.restype = ctypes.c_long
+    now = clock(None)
+    while clock(None) == now:
         time.sleep(0.02)
 
 
